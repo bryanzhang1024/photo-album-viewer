@@ -6,5 +6,6 @@ export default function useCosListMemory(key) {
   if (!parent) return null;
   if (!parent.variants) parent.variants = {};
   if (!parent.variants[key]) parent.variants[key] = {};
+  parent.variants[key].onChange = parent.onChange;
   return parent.variants[key];
 }

@@ -186,3 +186,164 @@ test('同人物两标签的排序选择与滚动上下文互不串用', async ()
   await switchTab(0);expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
   await switchTab(1);expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
 });
+
+function quit(view) {
+  fireEvent(window, new Event('beforeunload'));
+  view.unmount();
+}
+
+test.each(['grid', 'list'])('退出再启动恢复同目录双标签的独立位置（%s）', async mode => {
+  localStorage.setItem('photoViewerSettings', JSON.stringify({ defaultViewMode: mode }));
+  installMock([folder(), folder()]);
+  const label = mode === 'grid' ? '文件网格' : '文件列表';
+  let view = render(<App />); await ready(label); scroll(1600);
+  await switchTab(1, label); scroll(2800);
+  // 不派发最后一次 scroll，退出必须读真实 DOM。
+  viewport().scrollTop = 2900;
+  quit(view);
+  view = render(<App />); await ready(label);
+  await waitFor(() => expect(viewport().scrollTop).toBe(2900));
+  await switchTab(0, label);
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('退出重启保留搜索与位置，并删除已关闭标签的存档', async () => {
+  installMock([folder(), folder('B')]);
+  const view = render(<App />); await ready();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } }); await ready(); scroll(1500);
+  quit(view);
+  render(<App />); await ready();
+  expect(screen.getByRole('searchbox')).toHaveValue('.jpg');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1500));
+  fireEvent.click(screen.getAllByRole('tab')[1].querySelector('button'));
+  fireEvent(window, new Event('beforeunload'));
+  expect(JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs).toHaveLength(1);
+});
+
+test('重启后同人物不同排序的标签保持各自的排序和位置', async () => {
+  const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
+  installMock([location, location]);
+  const view = render(<App />); await ready(); scroll(1600);
+  await switchTab(1); fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'imageCount' } });
+  await ready(); scroll(1800); quit(view);
+  render(<App />); await ready();
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1800));
+  await switchTab(0);
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('COS 深分页在进程会话重建后仍补齐数据并恢复', async () => {
+  pageCap = 60;
+  installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
+  const view = render(<App />); await ready();
+  scroll(viewport().scrollHeight - 500);
+  await waitFor(() => expect(viewport().scrollHeight).toBeGreaterThan(5000));
+  scroll(6200); quit(view);
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(6200));
+  expect(viewport().querySelector('[data-key="set-100"]')).toBeTruthy();
+});
+
+test('COS 超过1000张的照片退出重启后仍补齐并恢复', async () => {
+  photoTotal = 1500; photoCap = 1000;
+  installMock([{ kind: 'cos-set', setId: 'large-set', name: '大套图' }]);
+  const view = render(<App />); await ready();
+  for (let i = 0; i < 9; i++) {
+    const height = viewport().scrollHeight;
+    scroll(height - 500);
+    await waitFor(() => expect(viewport().scrollHeight).toBeGreaterThan(height));
+  }
+  scroll(61000); quit(view);
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(61000));
+  expect(viewport().querySelector('[data-key="/cos/1040.jpg"]')).toBeTruthy();
+});
+
+test('滚动期间会保存位置，无须依赖退出事件；写入失败仍可切标签', async () => {
+  installMock([folder(), folder()]);
+  const view = render(<App />); await ready(); scroll(1600);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+  const saved = localStorage.getItem('pav.tabs.v1');
+  // 模拟突然结束：保留已经落盘的值，忽略卸载时补写。
+  const writer = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  await switchTab(1); scroll(2800); await switchTab(0);
+  expect(viewport().scrollTop).toBe(1600);
+  view.unmount(); writer.mockRestore();
+  localStorage.setItem('pav.tabs.v1', saved);
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('最后返回套图的旧token不覆盖重启后滚动位置', async () => {
+  installMock([{ kind: 'cos-sets', viewKind: 'all', returnSetId: 'set-0', returnToken: 'old' }]);
+  const view = render(<App />); await ready(); scroll(1600); quit(view);
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('重启换窗口宽度按内容锚点定位，不依赖旧像素高度', async () => {
+  installMock([folder()]); const view = render(<App />); await ready(); scroll(1600); quit(view);
+  const browsing = JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0].browsing;
+  const anchor = browsing.memories.find(([, , m]) => m.grid)[2].grid.anchor;
+  jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(650);
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(1600));
+  expect([...viewport().querySelectorAll('[data-key]')].some(el => el.dataset.key === anchor)).toBe(true);
+});
+
+test('重启时锚点删除或列表变短仍回到有效内容', async () => {
+  installMock([folder()]); const view = render(<App />); await ready(); scroll(7000); quit(view);
+  removed = new Set(Array.from({ length: 100 }, (_, i) => i + 80));
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
+  expect(viewport().scrollTop).toBeLessThanOrEqual(viewport().scrollHeight - 500);
+  expect(viewport().querySelectorAll('.grid-card').length).toBeGreaterThan(0);
+});
+
+test('来源暂不可用退出不覆盖保存锚点，下次可用时仍能恢复', async () => {
+  const invoke = installMock([folder()]); const view = render(<App />); await ready(); scroll(1600); quit(view);
+  const original = invoke.getMockImplementation();
+  invoke.mockImplementation((channel, ...args) => channel === 'get-directory-level-v1' ? Promise.reject(new Error('暂不可用')) : original(channel, ...args));
+  const failed = render(<App />); await screen.findByText('暂不可用'); quit(failed);
+  invoke.mockImplementation(original); render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('同人物双标签的不同编号来源重启后与位置对应', async () => {
+  const loc = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
+  const invoke = installMock([loc, loc]); const original = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel, ...args) => {
+    const result = await original(channel, ...args);
+    return channel === 'cos-list-sets' ? { ...result, orderInfo: { sequenceId: args[0].sequenceId || 's1', knownCount: 180, sources: [{ id: 's1', label: '来源一', count: 180 }, { id: 's2', label: '来源二', count: 180 }] } } : result;
+  });
+  const view = render(<App />); await ready(); scroll(1600);
+  await switchTab(1); fireEvent.change(screen.getByRole('combobox', { name: '编号来源' }), { target: { value: 's2' } }); await ready(); scroll(1800); quit(view);
+  render(<App />); await ready(); expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('s2');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1800));
+  await switchTab(0); expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('s1');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('正在加载下一页时退出仍捕获已有内容的最后实际位置', async () => {
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
+  const original = invoke.getMockImplementation(); let block = true;
+  invoke.mockImplementation((channel, ...args) => channel === 'cos-list-sets' && args[0].offset > 0 && block ? new Promise(() => {}) : original(channel, ...args));
+  const view = render(<App />); await ready();
+  scroll(viewport().scrollHeight - 500); await act(async () => {});
+  viewport().scrollTop = 1200; quit(view); block = false;
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1200));
+});
+
+test('署名页的喜欢筛选与对应滚动位置一起重启恢复', async () => {
+  const invoke = installMock([{ kind: 'cos-cosers' }]); const original = invoke.getMockImplementation();
+  const people = sets.map(set => ({ id: `person:${set.id}`, name: set.displayName, setCount: 2, liked: true }));
+  invoke.mockImplementation((channel, ...args) => channel === 'cos-list-cosers' ? Promise.resolve({ items: people.slice(args[0].offset, args[0].offset + args[0].limit), total: people.length, likedCount: 180 }) : original(channel, ...args));
+  const view = render(<App />); await ready();
+  fireEvent.click(screen.getByRole('button', { name: '喜欢 180' })); await ready(); scroll(1600); quit(view);
+  render(<App />); await ready();
+  expect(screen.getByRole('button', { name: '喜欢 180' })).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
