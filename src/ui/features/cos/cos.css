@@ -170,12 +170,7 @@
   border-color: rgba(255, 159, 10, 0.32);
 }
 
-/* Reuse the existing translucent round favorite control; person likes remain white. */
-.card-heart.person-heart { opacity: 1; }
-.card-heart.person-heart.favorited { color: #fff; }
-.card-heart.person-heart::before { content: ''; position: absolute; inset: -7px; }
-.card-heart.person-heart:active, .person-like-toggle:active { transform: scale(.96); }
-.person-like-toggle.active svg { fill: currentColor; }
+/* Person likes use the same card-heart and header favorited rules as existing favorites. */
 .cos-person-filter { display: flex; background: var(--chrome); border-radius: var(--radius-control); padding: 2px; }
 .cos-person-filter button { color: var(--text-dim); background: transparent; border: 0; border-radius: 4px; font: inherit; padding: 4px 10px; cursor: pointer; }
 .cos-person-filter button[aria-pressed='true'] { background: var(--selection); color: var(--text); }

@@ -247,7 +247,7 @@ test('人物页默认来源顺序，保留原排序并向换套传递来源', as
   await screen.findByText('流萤');
   expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
   expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('web');
-  expect(screen.getByRole('button', { name: '取消喜欢人物' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '取消喜欢人物' })).toHaveClass('favorited');
   fireEvent.click(screen.getByText('流萤'));
   expect(onOpenSet.mock.calls[0][1]).toMatchObject({ sequenceId: 'web', sortBy: 'sourceOrder', sortDirection: 'desc' });
 });
