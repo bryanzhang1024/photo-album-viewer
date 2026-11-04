@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 
-// 由 App 按标签和页面持有；只在本次运行中保留，不写用户数据库或 localStorage。
+// 由 App 按标签和页面持有并随标签会话持久化。
 export const ScrollMemoryContext = createContext(null);
 
 /** 在虚拟列表完成测量和数据加载后恢复锚点，同时同步它的可视行计算。 */
@@ -29,6 +29,7 @@ export default function useScrollMemory(ref, {
       offset: el.scrollTop - offsetForIndex(index),
       count: items.length
     };
+    memory.onChange?.();
   };
   latest.current = remember;
 
@@ -55,8 +56,13 @@ export default function useScrollMemory(ref, {
 
   useLayoutEffect(() => {
     const el = ref.current;
-    // 即使最后一次滚动事件尚未送达，切走前也读取真实位置。
-    return () => latest.current?.(el);
+    // Capture on shutdown while this DOM and its latest layout still exist.
+    const capture = () => latest.current?.(el);
+    window.addEventListener('pav:capture-scroll', capture);
+    return () => {
+      capture();
+      window.removeEventListener('pav:capture-scroll', capture);
+    };
   }, [ref]);
 
   return remember;

@@ -66,7 +66,7 @@ export function useCosSort(pageKey, field = 'name', legacyPageKey = null, memory
   });
   const setSort = useCallback((next) => {
     setSortState(next);
-    if (memory) memory.cosSort = next;
+    if (memory) { memory.cosSort = next; memory.onChange?.(); }
     try {
       window.localStorage.setItem(SORT_KEY(pageKey), JSON.stringify(next));
     } catch (_error) {
@@ -111,7 +111,7 @@ export function useCosSource(personId, memory = null) {
     if (memory?.cosSource !== undefined) return memory.cosSource;
     try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
   });
-  const setSource = next => { setSourceState(next); if (memory) memory.cosSource = next; write(key, next); };
+  const setSource = next => { setSourceState(next); if (memory) { memory.cosSource = next; memory.onChange?.(); } write(key, next); };
   if (memory) memory.cosSource = source;
   return [source, setSource];
 }

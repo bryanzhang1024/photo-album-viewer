@@ -23,6 +23,7 @@ import FavoritesPage from './features/favorites/FavoritesPage';
 import { applyTheme } from './data/settings';
 import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
+import { loadBrowsing, saveBrowsing } from './data/tabBrowsing';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -46,6 +47,8 @@ function loadTabSession() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed?.tabs) || parsed.tabs.length === 0) return null;
+    const pageQueries = {};
+    const scrollMemories = new Map();
     const tabs = parsed.tabs
       .filter((entry) => Array.isArray(entry?.history) && entry.history.length > 0
         && entry.history.every((item) => item && typeof item.kind === 'string'))
@@ -55,11 +58,19 @@ function loadTabSession() {
           Math.max(0, Number(entry.historyIndex) || 0),
           entry.history.length - 1
         );
-        return { id: `tab-${tabSequence}`, history: entry.history, historyIndex };
+        const id = `tab-${tabSequence}`;
+        loadBrowsing(entry.browsing, id, pageQueries, scrollMemories);
+        // A saved return jump is a completed navigation action, not a restart instruction.
+        const history = entry.history.map(location => {
+          if (location.kind !== 'cos-sets') return location;
+          const { returnSetId, returnToken, ...rest } = location;
+          return rest;
+        });
+        return { id, history, historyIndex };
       });
     if (tabs.length === 0) return null;
     const activeIndex = Math.min(Math.max(0, Number(parsed.activeIndex) || 0), tabs.length - 1);
-    return { tabs, activeTabId: tabs[activeIndex].id };
+    return { tabs, activeTabId: tabs[activeIndex].id, pageQueries, scrollMemories };
   } catch (_error) {
     return null;
   }
@@ -91,8 +102,17 @@ export default function App() {
   const [tabs, setTabs] = useState(() => bootSession?.tabs ?? [createTab({ kind: 'roots' })]);
   const [activeTabId, setActiveTabId] = useState(() => bootSession?.activeTabId ?? tabs[0].id);
   const [menu, setMenu] = useState(null);
-  const [pageQueries, setPageQueries] = useState({});
-  const scrollMemories = useRef(new Map());
+  const [pageQueries, setPageQueries] = useState(() => bootSession?.pageQueries || {});
+  const scrollMemories = useRef(bootSession?.scrollMemories || new Map());
+  const saveTimer = useRef(null);
+  const saveSession = useRef(null);
+  const scheduleSave = useRef(null);
+  if (!scheduleSave.current) scheduleSave.current = () => {
+    if (saveTimer.current === null) saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      saveSession.current?.();
+    }, 250);
+  };
   const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef(null);
   const breakpoint = useBreakpoint();
@@ -108,6 +128,7 @@ export default function App() {
   if (!scrollMemories.current.has(memoryKey)) scrollMemories.current.set(memoryKey, {});
   const scrollMemory = scrollMemories.current.get(memoryKey);
   scrollMemory.tabId = activeTabId;
+  scrollMemory.onChange = scheduleSave.current;
   const source = location.kind === 'folder'
     ? sources.find((item) => item.sourceId === location.sourceId)
     : null;
@@ -173,18 +194,39 @@ export default function App() {
     recordLocation(location.sourceId, location.relativePath || '');
   }, [location]);
 
-  // 标签页自动落盘：数量、顺序、当前标签与各自历史位置。
-  useEffect(() => {
+  // Save from current refs, including hook mutations that do not cause an App render.
+  saveSession.current = () => {
     try {
-      const activeIndex = Math.max(0, tabs.findIndex((tab) => tab.id === activeTabId));
+      const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
       window.localStorage.setItem(TAB_SESSION_KEY, JSON.stringify({
-        tabs: tabs.map((tab) => ({ history: tab.history, historyIndex: tab.historyIndex })),
+        tabs: tabs.map(tab => ({ history: tab.history, historyIndex: tab.historyIndex,
+          browsing: saveBrowsing(tab.id, pageQueries, scrollMemories.current) })),
         activeIndex
       }));
     } catch (_error) {
-      // 存储不可用时只在本次运行内保留
+      // Failed writes leave the previous complete session intact; in-memory navigation continues.
     }
-  }, [tabs, activeTabId]);
+  };
+  useEffect(() => { saveSession.current(); }, [tabs, activeTabId, pageQueries]);
+  useEffect(() => {
+    const flush = () => {
+      // Capture before serializing, even when the final DOM scroll event was not delivered.
+      window.dispatchEvent(new Event('pav:capture-scroll'));
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      saveSession.current?.();
+    };
+    const hidden = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      flush();
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, []);
 
   const changeViewMode = (mode) => {
     setViewMode(mode);
