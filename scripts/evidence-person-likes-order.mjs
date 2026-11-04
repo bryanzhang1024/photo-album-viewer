@@ -69,7 +69,7 @@ try {
   const historical = list.orderInfo.sources.find(s => s.kind !== 'uploader_directory');const old = await ipc('cos-list-sets', { ...options, sequenceId: historical.id });check('不同来源单独排序且不重复单位', old.orderInfo.knownCount === historical.count && new Set(old.items.map(s => s.id)).size === list.total, { known: old.orderInfo.knownCount });
   await tabs([{ kind: 'cos-cosers' }]);await until('document.querySelectorAll(".person-heart").length>0', '人物按钮');
   const first = await evaluate('document.querySelector("main .person-heart").closest(".grid-card").dataset.key');
-  const buttonStyle = await evaluate('(()=>{const s=getComputedStyle(document.querySelector("main .person-heart"));return {color:s.color,background:s.backgroundColor,radius:s.borderRadius}})()');check('复用半透明深底圆形白心', buttonStyle.color === 'rgb(255, 255, 255)' && buttonStyle.radius === '50%', buttonStyle);
+  const buttonStyle = await evaluate('(()=>{const s=getComputedStyle(document.querySelector("main .person-heart"));return {color:s.color,background:s.backgroundColor,radius:s.borderRadius}})()');check('已喜欢人物沿用共用红色状态', buttonStyle.color === 'rgb(255, 93, 115)' && buttonStyle.radius === '50%', buttonStyle);
   await click(`.grid-card[data-key="${first}"] .person-heart`);await until(`window.electronAPI.invoke('cos-get-person-state').then(s=>!s.likedIds.includes(${JSON.stringify(first)}))`, '取消喜欢');
   check('点心形不会打开人物套图', await evaluate('document.querySelector(".page-header-title-compact")?.textContent === "按署名"'));
   check('人物喜欢不修改原收藏', !favoritesBefore || hash(path.join(profile, 'favorites.json')) === favoritesBefore);
@@ -95,6 +95,15 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   // Restart renderer and reopen a page to prove preferences come back via the real main-process file.
   await tabs([{ kind: 'cos-cosers' }]);const persisted = JSON.parse(fs.readFileSync(path.join(profile, 'cos-person-preferences-v1.json')));check('人物喜欢实际独立落盘且原收藏完整', persisted.imported && Object.values(persisted.people).filter(p => p.liked).length === 33 && (!favoritesBefore || hash(path.join(profile, 'favorites.json')) === favoritesBefore));
+  // Compare real ordinary/person card idle/hover/liked/cancelled states on two tiny fixtures.
+  const heartGuard = await new Promise(resolve => {
+    const guard = spawn(process.execPath, [path.join(root, 'scripts/evidence-heart-consistency.mjs')], {
+      env: { ...process.env, PAV_APP: app, PAV_EVID_TEMP: task, PAV_EVID_PREFIX: `${prefix}-heart-guard` }, stdio: ['ignore', 'pipe', 'pipe']
+    });
+    guard.stdout.on('data', d => log.push(String(d)));guard.stderr.on('data', d => log.push(String(d)));
+    guard.on('error', () => resolve(false));guard.on('exit', code => resolve(code === 0));
+  });
+  check('人物与普通卡片的四种状态及页头收藏状态一致', heartGuard);
 } catch (e) { failure = e;console.error(e.stack); }
 finally {
   try { ws?.close(); } catch (_) {}

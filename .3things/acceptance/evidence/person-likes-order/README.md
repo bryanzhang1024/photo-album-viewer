@@ -18,3 +18,9 @@ PAV_APP='/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer'
 ```
 
 脚本结束会退出本次隔离测试进程，成功时删除对应隔离profile；失败时留诊断。日用应用与其标签保持独立，不用脚本重置真实profile。
+
+## 4.10.1 按钮一致性修复
+
+用户16:26纠正后，人物卡常显白色的旧期望作废。`scripts/evidence-heart-consistency.mjs`在只含2套生成夹具的真实Electron中比较普通/人物卡的默认、悬停、喜欢、取消四状态及页头；旧4.10.0已实际跑失败，4.10.1必须通过，且不扫用户图库。相关16项UI测试和完整.app构建仍需通过。
+
+全量证据脚本已去掉“喜欢仍白色”的错误期望，并串入上述四状态真实窗口回归。此patch只跑相关状态和组件检查，不重复旧26项导航/全库恢复。最终回执、截图与红绿数据见外部报告目录 `喜欢按钮统一修复.md` 和 `heart-consistency-evidence/`。

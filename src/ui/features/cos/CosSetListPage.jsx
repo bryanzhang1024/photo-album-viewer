@@ -121,7 +121,7 @@ export default function CosSetListPage({
       density={density}
       onDensityChange={setDensity}
       extra={(<>
-        {personPage ? <button className={`icon-button person-like-toggle${people.isLiked(entity.id, entity.liked) ? ' active' : ''}`} type="button" disabled={people.busy} aria-label={people.isLiked(entity.id, entity.liked) ? '取消喜欢人物' : '喜欢人物'} aria-pressed={people.isLiked(entity.id, entity.liked)} title={people.isLiked(entity.id, entity.liked) ? '取消喜欢人物' : '喜欢人物并置顶'} onClick={() => people.toggle(entity.id, people.isLiked(entity.id, entity.liked))}><HeartIcon /></button> : null}
+        {personPage ? <button className={`icon-button person-like-toggle${people.isLiked(entity.id, entity.liked) ? ' favorited' : ''}`} type="button" disabled={people.busy} aria-label={people.isLiked(entity.id, entity.liked) ? '取消喜欢人物' : '喜欢人物'} aria-pressed={people.isLiked(entity.id, entity.liked)} title={people.isLiked(entity.id, entity.liked) ? '取消喜欢人物' : '喜欢人物并置顶'} onClick={() => people.toggle(entity.id, people.isLiked(entity.id, entity.liked))}><HeartIcon /></button> : null}
         {personPage && sort.field === 'sourceOrder' ? <select className="ctrl-select cos-source-select" aria-label="编号来源" value={sequenceId || orderInfo?.sequenceId || ''} onChange={e => { setJumpIndex(null); setSequenceId(e.target.value); }}>
           {orderInfo?.sources?.length ? orderInfo.sources.map(source => <option key={source.id} value={source.id}>{source.label} · {source.count} 套</option>) : <option value="">暂无可核对来源</option>}
         </select> : null}
