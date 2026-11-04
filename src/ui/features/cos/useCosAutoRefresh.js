@@ -9,6 +9,7 @@ export default function useCosAutoRefresh(reload) {
   useEffect(() => {
     const onRefresh = () => reload?.();
     window.addEventListener('pav:refresh', onRefresh);
+    window.addEventListener('pav:people-updated', onRefresh);
     const api = window.electronAPI;
     let off = null;
     if (typeof api?.on === 'function') {
@@ -16,7 +17,10 @@ export default function useCosAutoRefresh(reload) {
         if (payload?.done) reload?.();
       });
     }
+    const offUpdated = api?.on?.(CHANNELS.COS_LIBRARY_UPDATED, () => reload?.());
     return () => {
+      window.removeEventListener('pav:people-updated', onRefresh);
+      if (typeof offUpdated === 'function') offUpdated();
       window.removeEventListener('pav:refresh', onRefresh);
       if (typeof off === 'function') off();
       else api?.removeListener?.(CHANNELS.COS_INDEX_PROGRESS);

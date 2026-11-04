@@ -50,12 +50,13 @@ export function minWidthForDensity(density, windowWidth = Number.POSITIVE_INFINI
 }
 
 /** 排序偏好：每类页面各记一份（全部作品 / 某个署名下的套图 / 某套照片）。 */
-export function useCosSort(pageKey, field = 'name') {
+export function useCosSort(pageKey, field = 'name', legacyPageKey = null, memory = null) {
   const [sort, setSortState] = useState(() => {
+    if (memory?.cosSort) return memory.cosSort;
     try {
-      const raw = window.localStorage.getItem(SORT_KEY(pageKey));
+      const raw = window.localStorage.getItem(SORT_KEY(pageKey)) || (legacyPageKey ? window.localStorage.getItem(SORT_KEY(legacyPageKey)) : null);
       const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed && typeof parsed.field === 'string') {
+      if (parsed && ['sourceOrder', 'name', 'imageCount', 'lastModified'].includes(parsed.field)) {
         return { field: parsed.field, direction: parsed.direction === 'desc' ? 'desc' : 'asc' };
       }
     } catch (_error) {
@@ -65,12 +66,14 @@ export function useCosSort(pageKey, field = 'name') {
   });
   const setSort = useCallback((next) => {
     setSortState(next);
+    if (memory) memory.cosSort = next;
     try {
       window.localStorage.setItem(SORT_KEY(pageKey), JSON.stringify(next));
     } catch (_error) {
       // 存储不可用时只在本页生效
     }
-  }, [pageKey]);
+  }, [pageKey, memory]);
+  if (memory) memory.cosSort = sort;
   return [sort, setSort];
 }
 
@@ -99,4 +102,16 @@ export function useCosFit(setId) {
     }
   }, [setId]);
   return [fit, setFit];
+}
+
+/** Source choice belongs to the person, while scroll positions remain tab-local. */
+export function useCosSource(personId, memory = null) {
+  const key = `pav.cos.source.v1:${personId}`;
+  const [source, setSourceState] = useState(() => {
+    if (memory?.cosSource !== undefined) return memory.cosSource;
+    try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
+  });
+  const setSource = next => { setSourceState(next); if (memory) memory.cosSource = next; write(key, next); };
+  if (memory) memory.cosSource = source;
+  return [source, setSource];
 }

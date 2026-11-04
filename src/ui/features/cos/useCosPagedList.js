@@ -4,8 +4,10 @@ import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 const PAGE_SIZE = 60;
 
 /** Cos 列表分页：换条件重载，滚到底继续加载；reload 用于 ⌘R 与索引更新后重取。 */
-export default function useCosPagedList(fetcher, options) {
-  const scrollMemory = useContext(ScrollMemoryContext);
+export default function useCosPagedList(fetcher, options, memoryOverride) {
+  const parentMemory = useContext(ScrollMemoryContext);
+  const scrollMemory = memoryOverride === undefined ? parentMemory : memoryOverride;
+  const [metadata, setMetadata] = useState(null);
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -14,9 +16,12 @@ export default function useCosPagedList(fetcher, options) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const key = JSON.stringify(options);
+  const generation = useRef(0);
+  const revision = useRef(null);
 
   useEffect(() => {
     let alive = true;
+    const currentGeneration = ++generation.current;
     setItems([]);
     setTotal(0);
     setLoading(true);
@@ -26,6 +31,8 @@ export default function useCosPagedList(fetcher, options) {
     fetcher({ ...optionsRef.current, offset: 0, limit })
       .then((result) => {
         if (!alive) return;
+        revision.current = result.orderInfo?.revision || null;
+        setMetadata(result);
         setItems(result.items || []);
         setTotal(result.total || 0);
       })
@@ -37,6 +44,7 @@ export default function useCosPagedList(fetcher, options) {
       });
     return () => {
       alive = false;
+      if (generation.current === currentGeneration) generation.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher, key, tick, scrollMemory]);
@@ -48,16 +56,20 @@ export default function useCosPagedList(fetcher, options) {
     });
     if (loading || items.length >= total) return;
     setLoading(true);
+    const currentGeneration = generation.current;
     fetcher({ ...optionsRef.current, offset: items.length, limit: PAGE_SIZE })
       .then((result) => {
+        if (generation.current !== currentGeneration) return;
+        if ((result.orderInfo?.revision || null) !== revision.current) { setTick(value => value + 1); return; }
+        setMetadata(result);
         setItems((prev) => [...prev, ...(result.items || [])]);
         setTotal(result.total || 0);
       })
-      .catch((reason) => setError(reason?.message || '加载失败'))
-      .finally(() => setLoading(false));
+      .catch((reason) => { if (generation.current === currentGeneration) setError(reason?.message || '加载失败'); })
+      .finally(() => { if (generation.current === currentGeneration) setLoading(false); });
   }, [fetcher, items.length, total, loading]);
 
   const reload = useCallback(() => setTick((value) => value + 1), []);
 
-  return { items, total, loading, error, loadMore, reload, hasMore: items.length < total };
+  return { metadata, items, total, loading, error, loadMore, reload, hasMore: items.length < total };
 }

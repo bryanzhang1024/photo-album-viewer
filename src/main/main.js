@@ -23,6 +23,7 @@ const { createPathApprovalService, isFilesystemRootPath } = require('./services/
 const { buildAppMenu } = require('./services/AppMenu');
 const { createDirectoryWatchService } = require('./services/DirectoryWatchService');
 const { CosLibraryService } = require('./services/CosLibraryService');
+const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
 const {
   createNavigationTargetForSource,
@@ -102,6 +103,11 @@ function scheduleCosPrewarm() {
 }
 
 const cosLibraryService = new CosLibraryService({
+  personPreferences: new CosPersonPreferencesService({
+    configPath: path.join(app.getPath('userData'), 'cos-person-preferences-v1.json'),
+    metadataDir: '/Volumes/1TB/99-管理/任务/cos-library-data',
+    requireReceipt: true
+  }),
   configPath: path.join(app.getPath('userData'), 'cos-library-roots-v1.json'),
   cachePath: path.join(app.getPath('userData'), 'cos-library-catalog-v1.json')
 });

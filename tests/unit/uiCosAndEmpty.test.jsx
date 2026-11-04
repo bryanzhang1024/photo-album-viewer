@@ -100,7 +100,7 @@ describe('Cos 各页与空态（R23 / R28）', () => {
     await userEvent.click(screen.getByText('流萤').closest('.grid-card'));
     expect(onOpenSet).toHaveBeenCalledWith(
       expect.objectContaining({ id: 's1' }),
-      expect.objectContaining({ sortBy: 'name', coserId: 'coser1' })
+      expect.objectContaining({ sortBy: 'sourceOrder', coserId: 'coser1' })
     );
   });
 

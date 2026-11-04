@@ -19,6 +19,10 @@ export default function GridCard({
   selected = false,
   contain = false,
   favorited = false,
+  favoriteLabel = null,
+  personLike = false,
+  detail = null,
+  favoriteDisabled = false,
   badge = null,
   name,
   meta,
@@ -48,9 +52,11 @@ export default function GridCard({
         {badge ? <span className="card-badge">{badge}</span> : null}
         {onToggleFavorite ? (
           <button
-            className={`card-heart${favorited ? ' favorited' : ''}`}
+            className={`card-heart${personLike ? ' person-heart' : ''}${favorited ? ' favorited' : ''}`}
+            disabled={favoriteDisabled}
             type="button"
-            aria-label={favorited ? '取消收藏' : '收藏'}
+            aria-label={favoriteLabel || (favorited ? '取消收藏' : '收藏')}
+            title={favoriteLabel || (favorited ? '取消收藏' : '收藏')}
             aria-pressed={favorited}
             onClick={(event) => {
               event.stopPropagation();
@@ -63,6 +69,7 @@ export default function GridCard({
       </div>
       {showName ? <div className="grid-card-name">{name}</div> : null}
       {meta ? <div className="grid-card-meta">{meta}</div> : null}
+      {detail ? <div className="grid-card-detail">{detail}</div> : null}
     </article>
   );
 }

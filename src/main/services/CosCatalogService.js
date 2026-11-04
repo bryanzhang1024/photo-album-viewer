@@ -95,6 +95,7 @@ class CosCatalogService {
     this.characterSets = new Map();
     this.coserSets = new Map();
     this.characterLookSets = new Map();
+    this.personGroupsCache = null;
   }
 
   async buildIndex(roots, options = {}) {
@@ -257,6 +258,7 @@ class CosCatalogService {
   }
 
   addRecordToIndexes(record) {
+    this.personGroupsCache = null;
     record.characters.forEach((character) => {
       this.addToSetMap(this.characterSets, character, record.id);
       const lookMap = this.ensureMap(this.characterLookSets, character);
@@ -377,6 +379,83 @@ class CosCatalogService {
     };
   }
 
+  setPersonData(data) {
+    this.personData = data;
+    this.personGroupsCache = null;
+    this.personByName = new Map((data?.identity?.people || []).map(p => [p.canonical_name, p]));
+    this.personAliases = new Map();
+    for (const match of data?.identity?.automatic_matches || []) {
+      if (match.status !== 'confirmed' || !match.set_id || !match.original_alias || !match.canonical_name) continue;
+      this.personAliases.set(`${match.set_id}\0${match.original_alias}`, {
+        person_id: match.person_id || makeEntityId('coser', match.canonical_name), canonical_name: match.canonical_name
+      });
+    }
+    this.sourcePositions = new Map();
+    for (const row of data?.order?.sets || []) {
+      const positions = new Map();
+      for (const p of row.positions || []) {
+        if (p.status !== 'verified' || !Number.isFinite(p.position_number) || p.position_number < 0) continue;
+        const previous = positions.get(p.sequence_id);
+        if (!previous || p.position_number < previous.position_number) positions.set(p.sequence_id, p);
+      }
+      this.sourcePositions.set(row.id, positions);
+    }
+  }
+
+  personGroups() {
+    if (this.personGroupsCache) return this.personGroupsCache;
+    const groups = new Map();
+    for (const record of this.sets.values()) {
+      for (const credit of record.cosers.length ? record.cosers : [UNKNOWN_COSER_ID]) {
+        const person = this.personAliases?.get(`${record.id}\0${credit}`) || this.personByName?.get(credit);
+        const id = person?.person_id || (credit === UNKNOWN_COSER_ID ? credit : makeEntityId('coser', credit));
+        if (!groups.has(id)) groups.set(id, { id, name: person?.canonical_name || (credit === UNKNOWN_COSER_ID ? '未署名' : credit), setIds: new Set(), aliases: new Set() });
+        groups.get(id).setIds.add(record.id);
+        groups.get(id).aliases.add(credit);
+      }
+    }
+    this.personGroupsCache = groups;
+    return groups;
+  }
+
+  isPersonLiked(id) { return (this.personData?.likedIds || []).includes(id); }
+
+  listPeople(options = {}) {
+    const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
+    const singletonIds = new Set();
+    let singletonCount = 0;
+    const items = [];
+    for (const g of this.personGroups().values()) {
+      const liked = this.isPersonLiked(g.id);
+      if (options.likedOnly && !liked) continue;
+      if (query && ![g.name, ...g.aliases].some(n => n.toLocaleLowerCase().includes(query))) continue;
+      if (options.groupSingletons && !query && !liked && g.id !== UNKNOWN_COSER_ID && g.setIds.size === 1) {
+        singletonCount += 1;
+        for (const id of g.setIds) singletonIds.add(id);
+      } else items.push({ id: g.id, name: g.name, liked, setCount: g.setIds.size, coverMediaId: this.firstCover(g.setIds) });
+    }
+    if (singletonIds.size) items.push({ id: SINGLETON_COSERS_ID, name: '其他', liked: false, coserCount: singletonCount, setCount: singletonIds.size, coverMediaId: this.firstCover(singletonIds) });
+    const rank = item => item.liked ? 0 : item.id === SINGLETON_COSERS_ID ? 1 : item.id === UNKNOWN_COSER_ID ? 2 : 3;
+    items.sort((a, b) => rank(a) - rank(b) || naturalCompare(a.name, b.name) || naturalCompare(a.id, b.id));
+    return { ...paginate(items, options), likedCount: [...this.personGroups().keys()].filter(id => this.isPersonLiked(id)).length };
+  }
+
+  orderInfo(options = {}, filtered = this.matchingSets(options)) {
+    const full = this.matchingSets({ ...options, query: '' });
+    const sources = (this.personData?.order?.sources || []).map(source => ({
+      id: source.sequence_id,
+      label: source.publisher || source.label_prefix || source.source_path?.split('/').filter(Boolean).slice(-2).join(' / ') || '历史来源',
+      kind: source.kind,
+      count: full.filter(r => this.sourcePositions?.get(r.id)?.has(source.sequence_id)).length
+    })).filter(s => s.count > 0).sort((a, b) =>
+      Number(b.kind === 'uploader_directory') - Number(a.kind === 'uploader_directory') || b.count - a.count || naturalCompare(a.id, b.id));
+    const sequenceId = options.sequenceId || sources[0]?.id || null;
+    const knownCount = filtered.filter(r => this.sourcePositions?.get(r.id)?.has(sequenceId)).length;
+    return { sequenceId, sources, knownCount, unknownCount: filtered.length - knownCount,
+      globalUnknownCount: filtered.filter(r => !this.sourcePositions?.get(r.id)?.size).length,
+      revision: this.personData?.revision || null, error: this.personData?.error || null };
+  }
+
   listCharacters(options = {}) {
     const items = [...this.characterSets.entries()]
       .map(([name, setIds]) => this.makeEntityCard('character', name, setIds))
@@ -386,6 +465,7 @@ class CosCatalogService {
   }
 
   listCosers(options = {}) {
+    if (this.personData) return this.listPeople(options);
     const query = typeof options.query === 'string' ? options.query.trim() : '';
     const shouldGroupSingletons = options.groupSingletons === true && !query;
     const singletonEntries = shouldGroupSingletons
@@ -476,12 +556,33 @@ class CosCatalogService {
       candidates = candidates.filter((record) => ids.has(record.id));
     }
 
+    if (this.personData && options.coserId) {
+      let ids;
+      if (isSingletonGroup) {
+        ids = new Set();
+        for (const g of this.personGroups().values()) if (!this.isPersonLiked(g.id) && g.id !== UNKNOWN_COSER_ID && g.setIds.size === 1) for (const id of g.setIds) ids.add(id);
+      } else {
+        const group = this.personGroups().get(options.coserId) || [...this.personGroups().values()].find(g => g.name === coser || g.aliases.has(coser));
+        ids = group?.setIds || new Set();
+      }
+      // Reapply physical/type/character filters while replacing the old name-based person filter.
+      candidates = this.matchingSets({ ...options, coserId: null, query: '' }).filter(r => ids.has(r.id));
+    }
     const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
     return candidates.filter((record) => !query || record.searchText.includes(query));
   }
 
   orderedSets(options = {}, candidates = this.matchingSets(options)) {
     const direction = options.sortDirection === 'desc' ? -1 : 1;
+    if (options.sortBy === 'sourceOrder') {
+      const info = this.orderInfo(options, candidates);
+      return candidates.sort((a, b) => {
+        const left = this.sourcePositions?.get(a.id)?.get(info.sequenceId)?.position_number;
+        const right = this.sourcePositions?.get(b.id)?.get(info.sequenceId)?.position_number;
+        if ((left === undefined) !== (right === undefined)) return left === undefined ? 1 : -1;
+        return (left !== undefined ? direction * (left - right) : 0) || naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
+      });
+    }
     return candidates.sort((left, right) => {
       const primary = options.sortBy === 'imageCount' ? left.imageCount - right.imageCount
         : options.sortBy === 'lastModified' ? (left.lastModified || 0) - (right.lastModified || 0)
@@ -491,9 +592,10 @@ class CosCatalogService {
   }
 
   listSets(options = {}) {
-    const items = this.orderedSets(options)
-      .map((record) => this.toSetDto(record));
-    return paginate(items, options);
+    const records = this.orderedSets(options);
+    const info = options.sortBy === 'sourceOrder' ? this.orderInfo(options, records) : null;
+    const items = records.map(record => ({ ...this.toSetDto(record), ...(info ? { sourceOrder: this.sourcePositions?.get(record.id)?.get(info.sequenceId)?.position_number ?? null, hasOtherSourceOrder: Boolean(this.sourcePositions?.get(record.id)?.size) } : {}) }));
+    return { ...paginate(items, options), ...(info ? { orderInfo: info } : {}) };
   }
 
   listSetIds(options = {}) {
@@ -523,7 +625,8 @@ class CosCatalogService {
       for (const item of entities) {
         const key = options.viewKind === 'looks' || item.id === UNKNOWN_COSER_ID
           ? item.id : entityName(item.id, options.viewKind === 'characters' ? 'character' : 'coser');
-        for (const id of index?.get(key) || []) allowedIds.add(id);
+        const ids = options.viewKind === 'cosers' && this.personData ? this.personGroups().get(item.id)?.setIds : index?.get(key);
+        for (const id of ids || []) allowedIds.add(id);
       }
     }
     return this.matchingSets({ ...options, query: classification ? '' : options.query })

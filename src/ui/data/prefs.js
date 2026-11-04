@@ -2,6 +2,7 @@ const DEFAULT_VIEW = 'grid';
 const DEFAULT_SORT_FIELD = 'name';
 
 const SORT_DEFAULT_DIRECTION = {
+  sourceOrder: 'desc',
   name: 'asc',
   imageCount: 'desc',
   childCount: 'desc',

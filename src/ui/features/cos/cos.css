@@ -169,3 +169,19 @@
   background: rgba(255, 159, 10, 0.1);
   border-color: rgba(255, 159, 10, 0.32);
 }
+
+/* Reuse the existing translucent round favorite control; person likes remain white. */
+.card-heart.person-heart { opacity: 1; }
+.card-heart.person-heart.favorited { color: #fff; }
+.card-heart.person-heart::before { content: ''; position: absolute; inset: -7px; }
+.card-heart.person-heart:active, .person-like-toggle:active { transform: scale(.96); }
+.person-like-toggle.active svg { fill: currentColor; }
+.cos-person-filter { display: flex; background: var(--chrome); border-radius: var(--radius-control); padding: 2px; }
+.cos-person-filter button { color: var(--text-dim); background: transparent; border: 0; border-radius: 4px; font: inherit; padding: 4px 10px; cursor: pointer; }
+.cos-person-filter button[aria-pressed='true'] { background: var(--selection); color: var(--text); }
+.cos-order-info { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 6px 12px; padding: 8px 22px; color: var(--text-dim); font-size: 11px; border-bottom: 1px solid var(--separator); }
+.cos-order-info button { border: 0; padding: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.cos-source-select { max-width: 210px; }
+.grid-card-detail { margin-top: 2px; color: var(--text-dim); font-size: var(--font-caption); line-height: 16px; }
+.grid-section-label { position: absolute; left: 22px; right: 22px; font-size: 11px; color: var(--text-dim); border-top: 1px solid var(--separator); padding-top: 7px; }
+@media (max-width: 959px) { .cos-source-select { max-width: 170px; } .page-header:has(.cos-source-select) { flex-wrap: wrap; height: auto; min-height: 42px; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; } }
