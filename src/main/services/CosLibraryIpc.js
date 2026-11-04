@@ -37,6 +37,9 @@ function registerCosLibraryIpcHandlers({
     }
   };
 
+  ipcMain.handle(CHANNELS.COS_GET_PERSON_STATE, withService(async () => service.getPersonState()));
+  ipcMain.handle(CHANNELS.COS_SET_PERSON_LIKED, withService(async (_event, id, liked) => service.setPersonLiked(id, liked)));
+
   ipcMain.handle(CHANNELS.COS_GET_STATUS, withService(async () => service.getStatus()));
 
   ipcMain.handle(CHANNELS.COS_SELECT_ROOT, withService(async (event) => {

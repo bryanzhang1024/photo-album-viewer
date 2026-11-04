@@ -234,3 +234,39 @@ describe('Cos 页头与操作（S2/S3）', () => {
     await waitFor(() => expect(container.querySelector('.grid-card.selected')).toBeTruthy());
   });
 });
+
+test('人物页默认来源顺序，保留原排序并向换套传递来源', async () => {
+  window.localStorage.clear();
+  const onOpenSet = jest.fn();
+  installMock((channel) => {
+    if (channel === 'cos-get-person-state') return { likedIds: ['person:a'] };
+    if (channel === 'cos-list-sets') return { items: [{ ...SET, sourceOrder: 10 }], total: 1, orderInfo: { sequenceId: 'web', sources: [{ id: 'web', label: '来源A', count: 1 }], knownCount: 1, unknownCount: 0, globalUnknownCount: 0, revision: 'r1' } };
+    return base(channel);
+  });
+  render(<CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }} onOpenSet={onOpenSet} />);
+  await screen.findByText('流萤');
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
+  expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('web');
+  expect(screen.getByRole('button', { name: '取消喜欢人物' })).toBeInTheDocument();
+  fireEvent.click(screen.getByText('流萤'));
+  expect(onOpenSet.mock.calls[0][1]).toMatchObject({ sequenceId: 'web', sortBy: 'sourceOrder', sortDirection: 'desc' });
+});
+
+test('稳定人物ID接入后保留旧署名页明确保存的排序', async () => {
+  window.localStorage.clear(); window.localStorage.setItem('pav.cos.sort.v1:sets:cosers:coser:A', JSON.stringify({ field: 'imageCount', direction: 'desc' }));
+  installMock(channel => channel === 'cos-list-sets' ? { items: [SET], total: 1 } : channel === 'cos-get-person-state' ? { likedIds: [] } : base(channel));
+  render(<CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }} />);
+  await screen.findByText('流萤'); expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
+});
+
+test('旧标签保存的coser名称ID仍使用同一稳定人物喜欢状态', async () => {
+  window.localStorage.clear();
+  const { calls } = installMock((channel) => {
+    if (channel === 'cos-get-person-state' || channel === 'cos-set-person-liked') return { likedIds: ['person:a'], personIds: { 'coser:A': 'person:a' } };
+    if (channel === 'cos-list-sets') return { items: [SET], total: 1 };
+    return base(channel);
+  });
+  render(<CosSetListPage viewKind="cosers" entity={{ id: 'coser:A', name: 'A' }} />);
+  fireEvent.click(await screen.findByRole('button', { name: '取消喜欢人物' }));
+  await waitFor(() => expect(calls.some(([c, id, liked]) => c === 'cos-set-person-liked' && id === 'person:a' && liked === false)).toBe(true));
+});

@@ -164,3 +164,25 @@ test('套内超过 1000 张时，分批补足 IPC 上限之外的数据再恢复
   await waitFor(() => expect(viewport().scrollTop).toBe(61000));
   expect(viewport().querySelector('[data-key="/cos/1040.jpg"]')).toBeTruthy();
 });
+
+test('人物套图返回恢复同一页面身份，并定位最后看的套图而非首页', async () => {
+  const entity = { id: 'person:a', name: 'A', liked: true, setCount: 180, coverMediaId: null };
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'cosers', entity }]);
+  const original = invoke.getMockImplementation();
+  invoke.mockImplementation((channel, ...args) => channel === 'cos-list-set-ids' ? Promise.resolve(sets.map(s => s.id)) : original(channel, ...args));
+  render(<App />);await ready();scroll(1600);await act(async () => {});
+  const card = document.querySelector('main [data-key="set-30"]');expect(card).toBeTruthy();fireEvent.click(card);
+  await screen.findByRole('button', { name: '下一套' }); await ready();fireEvent.keyDown(window, { key: 'ArrowRight' });await act(async () => {});
+  fireEvent.keyDown(window, { key: 'Escape' });await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
+  expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-set-ids' && o?.includeUnavailable === true)).toBe(true);
+});
+
+test('同人物两标签的排序选择与滚动上下文互不串用', async () => {
+  const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
+  installMock([location, location]);render(<App />);await ready();
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
+  await switchTab(1);fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'imageCount' } });
+  await switchTab(0);expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
+  await switchTab(1);expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
+});

@@ -100,7 +100,8 @@ export default function App() {
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0];
   const location = activeTab.history[activeTab.historyIndex];
-  const pageKey = JSON.stringify([activeTabId, location]);
+  const pageIdentity = location.kind === 'cos-sets' ? { kind: location.kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || null } : location;
+  const pageKey = JSON.stringify([activeTabId, pageIdentity]);
   const searchQuery = pageQueries[pageKey] || '';
   const setSearchQuery = (query) => setPageQueries((prev) => ({ ...prev, [pageKey]: query }));
   const memoryKey = JSON.stringify([pageKey, searchQuery]);
@@ -193,6 +194,9 @@ export default function App() {
   };
 
   const navigate = (next, options = {}) => {
+    if (location.kind === 'cos-set' && location.origin?.returnToken && next.kind === 'cos-sets' && next.entity?.id === location.origin.entityId) {
+      next = { ...next, returnSetId: location.setId, returnToken: `${location.origin.returnToken}:${location.setId}` };
+    }
     if (options.newTab) {
       const tab = createTab(next);
       setTabs((prev) => [...prev, tab]);
@@ -820,6 +824,8 @@ export default function App() {
             />
           ) : location.kind === 'cos-sets' ? (
             <CosSetListPage
+              returnSetId={location.returnSetId}
+              returnToken={location.returnToken}
               viewKind={location.viewKind}
               entity={location.entity}
               onNavigate={navigate}
@@ -833,7 +839,8 @@ export default function App() {
                 origin: {
                   viewKind: location.viewKind || 'all',
                   entityId: location.entity?.id || null,
-                  entityName: location.entity?.name || ''
+                  entityName: location.entity?.name || '',
+                  ...(location.viewKind === 'cosers' ? { returnToken: Date.now() } : {})
                 }
               }, navigateOptions || {})}
             />

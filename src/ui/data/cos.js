@@ -1,5 +1,8 @@
 import { invoke, CHANNELS } from './ipc';
 
+export const getPersonState = () => invoke(CHANNELS.COS_GET_PERSON_STATE);
+export const setPersonLiked = (id, liked) => invoke(CHANNELS.COS_SET_PERSON_LIKED, id, liked);
+
 export const getStatus = () => invoke(CHANNELS.COS_GET_STATUS);
 export const refresh = () => invoke(CHANNELS.COS_REFRESH);
 export const selectRoot = () => invoke(CHANNELS.COS_SELECT_ROOT);

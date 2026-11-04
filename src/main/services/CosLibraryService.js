@@ -63,6 +63,7 @@ class CosLibraryService {
     if (!options.configPath || !options.cachePath) {
       throw new TypeError('CosLibraryService requires configPath and cachePath');
     }
+    this.people = options.personPreferences || null;
     this.configPath = options.configPath;
     this.cachePath = options.cachePath;
     this.fs = options.fs || fs.promises;
@@ -86,6 +87,8 @@ class CosLibraryService {
   }
 
   async initializeOnce() {
+    await this.people?.initialize();
+    if (this.people) this.catalog.setPersonData(this.people.getData());
     const config = await readJson(this.fs, this.configPath).catch(() => null);
     this.roots = Array.isArray(config?.roots)
       ? config.roots
@@ -96,6 +99,7 @@ class CosLibraryService {
     await this.updateRootStatuses();
 
     const cache = await readJson(this.fs, this.cachePath).catch(() => null);
+    this.people?.importFallback(cache?.personMetadata);
     if (cache && [1, 2].includes(cache.version)) {
       try {
         if (cache.rootCatalogs) {
@@ -201,6 +205,7 @@ class CosLibraryService {
   }
 
   async refreshOnce(options = {}) {
+    await this.people?.reloadMetadata();
     await this.updateRootStatuses();
     let refreshed = 0;
     const failures = [];
@@ -245,6 +250,7 @@ class CosLibraryService {
       for (const record of part.sets.values()) next.ingestRecord(record);
       next.errors.push(...part.getErrors());
     }
+    if (this.people) next.setPersonData(this.people.getData());
     this.catalog = next;
     this.summary = { ...EMPTY_SUMMARY, ...next.getSummary() };
     this.revision += 1;
@@ -260,6 +266,7 @@ class CosLibraryService {
   async saveCache() {
     await writeJsonAtomic(this.fs, this.cachePath, {
       version: 2,
+      ...(this.people ? { personMetadata: this.people.metadata } : {}),
       rootCatalogs: Object.fromEntries(this.rootCatalogs),
       createdAt: this.lastIndexedAt,
       summary: this.summary,
@@ -306,6 +313,34 @@ class CosLibraryService {
       facets: this.catalog.getFacets(),
       errors: this.catalog.getErrors()
     };
+  }
+
+  getPersonState() {
+    const data = this.people?.getData();
+    const personIds = {};
+    const groups = this.catalog.personGroups();
+    const aliases = new Map();
+    for (const group of groups.values()) {
+      for (const alias of [group.name, ...group.aliases]) {
+        const legacy = `coser:${alias}`;
+        if (!aliases.has(legacy)) aliases.set(legacy, new Set());
+        aliases.get(legacy).add(group.id);
+      }
+    }
+    for (const [legacy, ids] of aliases) if (!groups.has(legacy) && ids.size === 1) personIds[legacy] = [...ids][0];
+    return { personIds, likedIds: data?.likedIds || [], error: data?.error || null, revision: data?.revision || null,
+      releaseId: data?.releaseId || null, fileHashes: data?.fileHashes || [], readAt: data?.readAt || null };
+  }
+
+  async setPersonLiked(id, liked) {
+    id = this.getPersonState().personIds[id] || id;
+    if (!this.people || !this.catalog.personGroups().has(id)) throw new Error('找不到可标记的人物');
+    await this.people.setLiked(id, liked);
+    this.catalog.setPersonData(this.people.getData());
+    this.revision += 1;
+    const state = this.getPersonState();
+    this.publish('people', state);
+    return state;
   }
 
   listCharacters(options) {

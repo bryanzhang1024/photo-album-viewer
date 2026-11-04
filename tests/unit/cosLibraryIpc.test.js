@@ -178,3 +178,12 @@ describe('CosLibraryIpc', () => {
   });
 
 });
+
+test('person preference IPC uses the library service and broadcasts the saved state', async () => {
+  const ipcMain = createIpcMain(); const service = { initialized: true, getPersonState: jest.fn(() => ({ likedIds: ['person:a'] })), setPersonLiked: jest.fn(async () => ({ likedIds: [] })) };
+  registerCosLibraryIpcHandlers({ ipcMain, service });
+  expect(typeof ipcMain.handlers.get('cos-get-person-state')).toBe('function');
+  expect(await ipcMain.handlers.get('cos-get-person-state')(null)).toEqual({ likedIds: ['person:a'] });
+  expect(await ipcMain.handlers.get('cos-set-person-liked')(null, 'person:a', false)).toEqual({ likedIds: [] });
+  expect(service.setPersonLiked).toHaveBeenCalledWith('person:a', false);
+});

@@ -34,6 +34,8 @@ module.exports = {
     SCAN_DIRECTORY_TREE: 'scan-directory-tree',
     SCAN_NAVIGATION_PROGRESS: 'scan-navigation-progress',
     FAVORITES_UPDATED: 'favorites-updated',
+    COS_GET_PERSON_STATE: 'cos-get-person-state',
+    COS_SET_PERSON_LIKED: 'cos-set-person-liked',
     COS_GET_STATUS: 'cos-get-status',
     COS_SELECT_ROOT: 'cos-select-root',
     COS_REMOVE_ROOT: 'cos-remove-root',
