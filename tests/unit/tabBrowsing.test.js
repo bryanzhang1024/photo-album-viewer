@@ -5,14 +5,14 @@ const key = JSON.stringify([page, 'query']);
 const grid = { anchor: 'image:a', top: 45, index: 1, offset: 5, count: 120 };
 
 test('存档仅含数据，重建标签身份，保留排序来源与分范围位置', () => {
-  const value = { tabId: 'old', grid, cosSort: { field: 'imageCount', direction: 'desc' }, cosSource: 's', variants: { scope: { grid, onChange: () => {} } }, onChange: () => {}, lastReturnToken: 'temporary' };
+  const value = { tabId: 'old', grid, cosSort: { field: 'imageCount', direction: 'desc' }, cosSource: 's', likedOnly: true, variants: { scope: { grid, onChange: () => {} } }, onChange: () => {}, lastReturnToken: 'temporary' };
   const saved = saveBrowsing('old', { [page]: 'query' }, new Map([[key, value]]));
   expect(JSON.stringify(saved)).not.toContain('temporary');
   const queries = {}, memories = new Map();
   loadBrowsing(JSON.parse(JSON.stringify(saved)), 'new', queries, memories);
   const nextPage = JSON.stringify(['new', location]);
   expect(queries[nextPage]).toBe('query');
-  expect(memories.get(JSON.stringify([nextPage, 'query']))).toEqual({ tabId: 'new', grid, cosSort: value.cosSort, cosSource: 's', variants: { scope: { grid } } });
+  expect(memories.get(JSON.stringify([nextPage, 'query']))).toEqual({ tabId: 'new', grid, cosSort: value.cosSort, cosSource: 's', likedOnly: true, variants: { scope: { grid } } });
   expect(saveBrowsing('other', { [page]: 'query' }, new Map([[key, value]]))).toEqual({ version: 1, queries: [], memories: [] });
 });
 

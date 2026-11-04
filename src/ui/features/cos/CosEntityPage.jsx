@@ -72,8 +72,8 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const controls = (
     <>
     {kind === 'cosers' ? <div className="cos-person-filter" aria-label="人物筛选">
-      <button type="button" aria-pressed={!likedOnly} onClick={() => { setLikedOnly(false); if (parentMemory) parentMemory.likedOnly = false; }}>全部</button>
-      <button type="button" aria-pressed={likedOnly} onClick={() => { setLikedOnly(true); if (parentMemory) parentMemory.likedOnly = true; }}>喜欢 {metadata?.likedCount ?? people.count ?? 0}</button>
+      <button type="button" aria-pressed={!likedOnly} onClick={() => { setLikedOnly(false); if (parentMemory) { parentMemory.likedOnly = false; parentMemory.onChange?.(); } }}>全部</button>
+      <button type="button" aria-pressed={likedOnly} onClick={() => { setLikedOnly(true); if (parentMemory) { parentMemory.likedOnly = true; parentMemory.onChange?.(); } }}>喜欢 {metadata?.likedCount ?? people.count ?? 0}</button>
     </div> : null}
     <CosHeaderControls
       density={density}

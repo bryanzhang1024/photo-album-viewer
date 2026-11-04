@@ -258,11 +258,21 @@ try {
       await shot(`restart-${kind}-before`);
       await restart(); await restored(`${kind} 重启后保留位置`, entity);
       await shot(`restart-${kind}-after`);
+      if (kind === 'cos-cosers') {
+        await click('.cos-person-filter button:nth-child(2)'); await ready();
+        await wheel(500); const liked = await snapshot();
+        await shot('restart-liked-before');
+        await restart();
+        await check('重启后保留全部／喜欢筛选', `document.querySelector('.cos-person-filter button:nth-child(2)').getAttribute('aria-pressed')==='true'`);
+        await restored('喜欢人物列表重启后恢复对应位置', liked);
+        await shot('restart-liked-after');
+      }
     }
     await tabs([folder]);
     await click('button[aria-label="图标视图"]'); await ready();
     await evaluate(`(()=>{const e=document.querySelector('input[type=search]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'.png');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await until(`document.querySelector('input[type=search]')?.value==='.png'`, '搜索');
+    await ready();
     await wheel(1700); const searched = await snapshot();
     await restart();
     await check('重启后保留对应搜索词', `document.querySelector('input[type=search]').value==='.png'`);

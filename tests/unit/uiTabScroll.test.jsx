@@ -336,3 +336,14 @@ test('正在加载下一页时退出仍捕获已有内容的最后实际位置',
   render(<App />); await ready();
   await waitFor(() => expect(viewport().scrollTop).toBe(1200));
 });
+
+test('署名页的喜欢筛选与对应滚动位置一起重启恢复', async () => {
+  const invoke = installMock([{ kind: 'cos-cosers' }]); const original = invoke.getMockImplementation();
+  const people = sets.map(set => ({ id: `person:${set.id}`, name: set.displayName, setCount: 2, liked: true }));
+  invoke.mockImplementation((channel, ...args) => channel === 'cos-list-cosers' ? Promise.resolve({ items: people.slice(args[0].offset, args[0].offset + args[0].limit), total: people.length, likedCount: 180 }) : original(channel, ...args));
+  const view = render(<App />); await ready();
+  fireEvent.click(screen.getByRole('button', { name: '喜欢 180' })); await ready(); scroll(1600); quit(view);
+  render(<App />); await ready();
+  expect(screen.getByRole('button', { name: '喜欢 180' })).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});

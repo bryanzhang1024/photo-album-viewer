@@ -46,3 +46,29 @@ PAV_APP='/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer'
 本轮 Node 22.23.2 下 `npm test -- --runInBand`：61 个测试集、601 项测试全部通过；`npm run check:unwired`、`npm run build`、`git diff --check` 通过。合并后的 src、tests、scripts、package.json、package-lock.json、CHANGELOG 与原 `codex/tab-scroll-position` 完全一致。已有安装仍为 4.9.1；本轮只同步源码，未重装、未重新声称完成窗口验收或用户跨应用验收。构建仍因缺少 Developer ID 证书跳过签名，不生成 DMG/ZIP、不创建发布。GitHub 现有 Windows 工作流仅支持手动触发，此次 push 不自动运行 CI。
 
 本轮测试与构建日志在 `/Volumes/1TB/99-管理/临时/tasks/pav-merge-491/`，用于核对本次合并，后续验收完成后可清理。
+
+
+## 2026-11-04 · 4.10.2 重启恢复交付
+
+用户「软件重启滚动位置会掉」，随后「可以」「批准，开始实施」，并提醒并发协调。计划见 `../../../plan-restart-scroll.md`。喜欢按钮任务先交付4.10.1，本修复纳入main ecab3a9后以4.10.2交付，未覆盖其样式和资料。
+
+根因：标签会话只保存导航，滚动Map和页面搜索只在内存。现将校验后的锚点、偏移、加载范围、搜索、全部／喜欢筛选及标签内COS排序/来源随标签保存；连续滚动250ms合并写入，退出前同步读取真实容器位置。旧标签身份在启动时重映射，临时返回跳转不在重启时重放；旧会话继续可读。
+
+- 红反例：新增5项重启回归先失败；4.10.0真实相同核心20项为9/20通过（尚未增加最后2项喜欢筛选检查），11项跨重启检查失败，报告无工具错误。`restart-baseline-verification.json`记录确切路径及各项结果。
+- 自动回归：Node22.23.2下65个测试集645项全量通过；其中32项滚动/存档回归含超过1000张补页、同人物不同排序及来源、窗口列数改变、删除锚点/短列表、来源暂不可用、存储写入失败、加载下一页时退出及最后DOM位置。合入4.10.1并补齐喜欢筛选后55项相关回归再次通过。
+- 完整构建：`npm run build`通过；`npm run check:unwired`、`git diff --check`通过。没有构建DMG/ZIP。
+- 最终构建版与安装版均22/22真实窗口检查通过：同目录双标签、网格/列表、COS五页列表、套内照片、署名/角色页、搜索、全部／喜欢筛选与立即退出。每次退出等到进程结束，再以同profile启动新PID；文件列表和最后DOM位置另用真实主进程app.quit验证。截图1280×900，前后位置误差至多1px。参见 `restart-built-verification.json`、`restart-installed-verification.json`及同前缀截图。
+- 合并能力：最终包另跑27项人物喜欢/套图顺序集成检查，以及生成2套夹具的普通/人物卡四状态和页头对照，全部通过；原喜欢值恢复。证据位于外部软件报告的implementation-evidence/restart-merged-built-verification.json和heart-consistency-evidence/restart-built-verification.json。
+- 超1000张的恢复由组件回归验证；本轮真实在线套图未满足脚本的1200张门槛，未宣称完成此项真实媒体运行检查。
+
+安装：当前主机Mac-Studio.local，`/Applications/Photo Album Viewer.app`版本4.10.2，asar与最终构建相同；已正常退出4.10.1后替换并启动，原收藏与人物偏好文件SHA256不变。日用原13标签保留。
+
+本轮单份恢复应用：`/Volumes/1TB/99-管理/临时/backups/pav-restart-scroll-20261104/Photo Album Viewer 4.10.1.app`，manifest同目录；用户确认4.10.2可日用后可清理。回滚只替换应用，不触碰图库或用户profile。
+
+测试、构建、安装哈希记录位于`/Volumes/1TB/99-管理/临时/tasks/pav-restart-scroll-20261104/`。成功的隔离profile和生成照片已清理；日志保留至本轮用户验收完成后可清理。构建仍有既有bundle体积警告，缺少Developer ID导致跳过签名；这是分发限制，本机运行验收通过。
+
+复验：在仓库根使用项目Node22运行 `PAV_EVID_RESTART=1 PAV_EVID_PREFIX=restart-built PAV_EVID_TEMP='<agent-tmp任务目录>' node scripts/evidence-tab-scroll.mjs`；安装版额外指定 `PAV_APP='/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer'` 和 `PAV_EVID_PREFIX=restart-installed`。证据脚本在新文档启动前播种夹具，避免退出补写把夹具覆盖；不依赖手工关闭保存功能。
+
+日用复验：保留原13个标签，在署名页滚动后用原生⌘Q退出，再正常打开并激活窗口，前后同一排「大大卷卷小卷／宮本桜／封疆疆v／小野寺地瓜／屿鱼」和偏移视觉一致。CUA后台打开时曾显示读取中，激活后显示已恢复；主进程采样为空闲，未据此修改产品加载逻辑。最后补齐原有全部／喜欢条件的序列化（该新增回归先红后绿），避免把喜欢列表的锚点恢复到全部列表。用户日用窗口已重新打开，未继续占用操控。
+
+证据脚本另修正两处验收时序：新文档夹具标记到达且搜索结果网格就绪后才操作；心形对照启用页面焦点模拟，并等待悬停透明度达到1，避免把动画刚起始的0读成稳定终态。实际四状态标准保持不变。

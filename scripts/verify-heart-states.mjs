@@ -12,6 +12,7 @@ export async function verifyHeartCard({ selector, evaluate, send, until, onState
     await until(`Boolean(${button})`, '心形重载');
     const point = await evaluate(`(()=>{const r=${button}.closest('.grid-card').querySelector('.grid-card-cover').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });await settle();
+    await until(`(()=>{const e=${button};return e && getComputedStyle(e).opacity==='1'})()`, '心形悬停动画完成');
   };
   const toggle = async desired => {
     if ((await snapshot()).pressed === desired) return;

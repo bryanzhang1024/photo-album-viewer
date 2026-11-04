@@ -18,6 +18,7 @@ function cleanMemory(value, includeVariants = true) {
   if (['sourceOrder', 'name', 'imageCount', 'lastModified'].includes(value.cosSort?.field)
     && ['asc', 'desc'].includes(value.cosSort?.direction)) clean.cosSort = { field: value.cosSort.field, direction: value.cosSort.direction };
   if (typeof value.cosSource === 'string') clean.cosSource = value.cosSource;
+  if (typeof value.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   if (includeVariants && value.variants && typeof value.variants === 'object') {
     clean.variants = Object.fromEntries(Object.entries(value.variants).map(([key, memory]) => [key, cleanMemory(memory, false)]));
   }
