@@ -49,6 +49,54 @@ export function saveBrowsing(tabId, queries, memories) {
   return { version: 1, queries: savedQueries, memories: savedMemories };
 }
 
+/** Cache data-only JSON per tab; dirty browsing records are grouped in one pass.
+ * The caller marks mutations and clears dirty IDs only after a successful write.
+ * Session format stays pav.tabs.v1, so older installations can still read it.
+ */
+export function createSessionSerializer() {
+  const cache = new Map();
+  return (tabs, activeIndex, queries, memories, dirtyTabs) => {
+    const open = new Set(tabs.map(tab => tab.id));
+    for (const id of cache.keys()) if (!open.has(id)) cache.delete(id);
+    const changed = new Map();
+    for (const tab of tabs) {
+      if (!cache.has(tab.id) || dirtyTabs.has(tab.id)) {
+        changed.set(tab.id, { version: 1, queries: [], memories: [] });
+      }
+    }
+    if (changed.size) {
+      for (const [key, query] of Object.entries(queries)) {
+        try {
+          const [id, identity] = JSON.parse(key);
+          if (changed.has(id) && identity && typeof identity.kind === 'string' && typeof query === 'string') {
+            changed.get(id).queries.push([identity, query]);
+          }
+        } catch (_) { /* Ignore malformed records, as loadBrowsing does. */ }
+      }
+      for (const [key, memory] of memories) {
+        try {
+          const [pageKey, query] = JSON.parse(key);
+          const [id, identity] = JSON.parse(pageKey);
+          if (changed.has(id) && identity && typeof identity.kind === 'string' && typeof query === 'string') {
+            changed.get(id).memories.push([identity, query, cleanMemory(memory)]);
+          }
+        } catch (_) { /* One malformed key must not prevent saving other pages. */ }
+      }
+    }
+    const entries = tabs.map(tab => {
+      const previous = cache.get(tab.id);
+      const historyJson = previous?.history === tab.history ? previous.historyJson : JSON.stringify(tab.history);
+      const browsingJson = changed.has(tab.id) ? JSON.stringify(changed.get(tab.id)) : previous.browsingJson;
+      const json = previous && historyJson === previous.historyJson && browsingJson === previous.browsingJson && tab.historyIndex === previous.historyIndex
+        ? previous.json
+        : `{"history":${historyJson},"historyIndex":${JSON.stringify(tab.historyIndex)},"browsing":${browsingJson}}`;
+      cache.set(tab.id, { history: tab.history, historyJson, historyIndex: tab.historyIndex, browsingJson, json });
+      return json;
+    });
+    return `{"tabs":[${entries.join(',')}],"activeIndex":${JSON.stringify(activeIndex)}}`;
+  };
+}
+
 export function loadBrowsing(saved, tabId, queries, memories) {
   if (saved?.version !== 1) return;
   for (const entry of Array.isArray(saved.queries) ? saved.queries : []) {

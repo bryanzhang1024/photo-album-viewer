@@ -1,0 +1,26 @@
+{
+  "note": "Node actual serializer, 15 rounds; exact serialized string equality against pre-change main; excludes storage and UI",
+  "results": [
+    {
+      "pagesPerTab": 10,
+      "totalMemories": 130,
+      "oldMedianMs": 2.0377920000000103,
+      "dirtyOneTabMedianMs": 0.2177909999999983,
+      "unchangedMedianMs": 0.0071669999999954825
+    },
+    {
+      "pagesPerTab": 100,
+      "totalMemories": 1300,
+      "oldMedianMs": 19.045833999999985,
+      "dirtyOneTabMedianMs": 1.6179590000000132,
+      "unchangedMedianMs": 0.057999999999992724
+    },
+    {
+      "pagesPerTab": 1000,
+      "totalMemories": 13000,
+      "oldMedianMs": 196.37366599999996,
+      "dirtyOneTabMedianMs": 15.949041999999963,
+      "unchangedMedianMs": 0.5078340000000026
+    }
+  ]
+}

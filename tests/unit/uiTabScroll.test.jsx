@@ -271,13 +271,68 @@ test('滚动期间会保存位置，无须依赖退出事件；写入失败仍�
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
   const saved = localStorage.getItem('pav.tabs.v1');
   // 模拟突然结束：保留已经落盘的值，忽略卸载时补写。
-  const writer = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  const writer = jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
   await switchTab(1); scroll(2800); await switchTab(0);
   expect(viewport().scrollTop).toBe(1600);
   view.unmount(); writer.mockRestore();
   localStorage.setItem('pav.tabs.v1', saved);
   render(<App />); await ready();
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('连续切标签合并保存，落盘的是最终标签与各标签最后位置', async () => {
+  installMock([folder(), folder('B')]);
+  const view = render(<App />); await ready();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+  const writer = jest.spyOn(window.localStorage, 'setItem');
+  const sessionWrites = () => writer.mock.calls.filter(([key]) => key === 'pav.tabs.v1');
+  scroll(1600);
+  await switchTab(1); scroll(2800);
+  await switchTab(0);
+  await switchTab(1);
+  expect(sessionWrites()).toHaveLength(0);
+  await waitFor(() => expect(sessionWrites()).toHaveLength(1));
+  const saved = JSON.parse(sessionWrites()[0][1]);
+  expect(saved.activeIndex).toBe(1);
+  expect(saved.tabs.map(tab => tab.browsing.memories[0][2].grid.top)).toEqual([1600, 2800]);
+  view.unmount();
+});
+
+test('合并保存尚未执行就退出时，仍保存最新搜索、标签和真实滚动位置', async () => {
+  installMock([folder(), folder('B')]);
+  const view = render(<App />); await ready();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } }); await ready();
+  scroll(1500); await switchTab(1);
+  viewport().scrollTop = 2900;
+  quit(view);
+  const saved = JSON.parse(localStorage.getItem('pav.tabs.v1'));
+  expect(saved.activeIndex).toBe(1);
+  expect(saved.tabs[0].browsing.queries.some(([, query]) => query === '.jpg')).toBe(true);
+  expect(saved.tabs[1].browsing.memories[0][2].grid.top).toBe(2900);
+  render(<App />); await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(2900));
+  await switchTab(0);
+  expect(screen.getByRole('searchbox')).toHaveValue('.jpg');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1500));
+});
+
+test('一次存储失败保留旧存档，恢复写入后保存最新位置与搜索', async () => {
+  installMock([folder(), folder('B')]);
+  const view = render(<App />); await ready();
+  scroll(1200); fireEvent(window, new Event('beforeunload'));
+  const previous = localStorage.getItem('pav.tabs.v1');
+  const writer = jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } }); await ready();
+  scroll(1800); fireEvent(window, new Event('beforeunload'));
+  expect(localStorage.getItem('pav.tabs.v1')).toBe(previous);
+  writer.mockRestore();
+  fireEvent(window, new Event('pagehide'));
+  const saved = JSON.parse(localStorage.getItem('pav.tabs.v1'));
+  expect(saved.tabs[0].browsing.queries.some(([, query]) => query === '.jpg')).toBe(true);
+  expect(saved.tabs[0].browsing.memories.find(([, query]) => query === '.jpg')[2].grid.top).toBe(1800);
+  quit(view); render(<App />); await ready();
+  expect(screen.getByRole('searchbox')).toHaveValue('.jpg');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1800));
 });
 
 test('最后返回套图的旧token不覆盖重启后滚动位置', async () => {

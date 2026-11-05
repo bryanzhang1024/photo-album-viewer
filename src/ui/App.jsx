@@ -23,7 +23,7 @@ import FavoritesPage from './features/favorites/FavoritesPage';
 import { applyTheme } from './data/settings';
 import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
-import { loadBrowsing, saveBrowsing } from './data/tabBrowsing';
+import { createSessionSerializer, loadBrowsing } from './data/tabBrowsing';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -104,6 +104,9 @@ export default function App() {
   const [menu, setMenu] = useState(null);
   const [pageQueries, setPageQueries] = useState(() => bootSession?.pageQueries || {});
   const scrollMemories = useRef(bootSession?.scrollMemories || new Map());
+  const dirtyTabs = useRef(new Set());
+  const serializeSession = useRef(null);
+  if (!serializeSession.current) serializeSession.current = createSessionSerializer();
   const saveTimer = useRef(null);
   const saveSession = useRef(null);
   const scheduleSave = useRef(null);
@@ -123,12 +126,21 @@ export default function App() {
   const pageIdentity = location.kind === 'cos-sets' ? { kind: location.kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || null } : location;
   const pageKey = JSON.stringify([activeTabId, pageIdentity]);
   const searchQuery = pageQueries[pageKey] || '';
-  const setSearchQuery = (query) => setPageQueries((prev) => ({ ...prev, [pageKey]: query }));
+  const setSearchQuery = (query) => {
+    dirtyTabs.current.add(activeTabId);
+    setPageQueries((prev) => ({ ...prev, [pageKey]: query }));
+  };
   const memoryKey = JSON.stringify([pageKey, searchQuery]);
-  if (!scrollMemories.current.has(memoryKey)) scrollMemories.current.set(memoryKey, {});
+  if (!scrollMemories.current.has(memoryKey)) {
+    scrollMemories.current.set(memoryKey, {});
+    dirtyTabs.current.add(activeTabId);
+  }
   const scrollMemory = scrollMemories.current.get(memoryKey);
   scrollMemory.tabId = activeTabId;
-  scrollMemory.onChange = scheduleSave.current;
+  scrollMemory.onChange = () => {
+    dirtyTabs.current.add(scrollMemory.tabId);
+    scheduleSave.current();
+  };
   const source = location.kind === 'folder'
     ? sources.find((item) => item.sourceId === location.sourceId)
     : null;
@@ -198,16 +210,14 @@ export default function App() {
   saveSession.current = () => {
     try {
       const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
-      window.localStorage.setItem(TAB_SESSION_KEY, JSON.stringify({
-        tabs: tabs.map(tab => ({ history: tab.history, historyIndex: tab.historyIndex,
-          browsing: saveBrowsing(tab.id, pageQueries, scrollMemories.current) })),
-        activeIndex
-      }));
+      window.localStorage.setItem(TAB_SESSION_KEY,
+        serializeSession.current(tabs, activeIndex, pageQueries, scrollMemories.current, dirtyTabs.current));
+      dirtyTabs.current.clear();
     } catch (_error) {
       // Failed writes leave the previous complete session intact; in-memory navigation continues.
     }
   };
-  useEffect(() => { saveSession.current(); }, [tabs, activeTabId, pageQueries]);
+  useEffect(() => { scheduleSave.current(); }, [tabs, activeTabId, pageQueries]);
   useEffect(() => {
     const flush = () => {
       // Capture before serializing, even when the final DOM scroll event was not delivered.
