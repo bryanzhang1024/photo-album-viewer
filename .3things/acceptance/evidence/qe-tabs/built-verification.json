@@ -1,0 +1,96 @@
+{
+  "at": "2026-11-05T11:52:10.092Z",
+  "app": "/Users/clover/Develop/photo-album-viewer6/dist/mac-arm64/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer",
+  "version": "4.11.0",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "ok": true,
+  "checks": [
+    {
+      "name": "e切换到标签2",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "e切换到标签3",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "e切换到标签1",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "q切换到标签3",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "q切换到标签2",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "q切换到标签1",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "新标签不继承 A 位置",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "Q 恢复 A 独立位置",
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "expected": 1600,
+        "actual": 1600
+      }
+    },
+    {
+      "name": "E 恢复 B 独立位置",
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "expected": 2800,
+        "actual": 2800
+      }
+    },
+    {
+      "name": "搜索输入 qe 保持当前标签",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "真实右键菜单内 E 不切换",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "大图 E 右旋且标签不动",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "大图 Q 左旋且标签不动",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "原 ⇧⌘] 仍切换",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "原 ⇧⌘[ 仍切换",
+      "ok": true,
+      "detail": true
+    }
+  ],
+  "error": null
+}
