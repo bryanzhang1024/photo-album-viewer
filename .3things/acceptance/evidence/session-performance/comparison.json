@@ -1,0 +1,60 @@
+{
+  "ok": true,
+  "comparison": "4.11.0 installed baseline vs 4.11.1 installed app",
+  "note": "13 tabs; synthetic session growth; isolated profiles; real folder/COS data; warm 26 switches then measure 100; same 1280x900; high-load P95 improves over 30%, small-load P95 within max(25%,16ms). Raw post-loop heaps are not directly comparable without GC; see memory checks.",
+  "identicalFolderScreenshot": true,
+  "results": [
+    {
+      "kind": "folder",
+      "pagesPerTab": 10,
+      "oldMedianMs": 29,
+      "newMedianMs": 28.799999982118607,
+      "oldP95Ms": 47.20000001788139,
+      "newP95Ms": 47.19999998807907,
+      "p95ReductionPercent": 0.0,
+      "oldWrites": 119,
+      "newWrites": 19,
+      "oldLongTasks": 0,
+      "newLongTasks": 0
+    },
+    {
+      "kind": "folder",
+      "pagesPerTab": 1000,
+      "oldMedianMs": 242,
+      "newMedianMs": 29.200000017881393,
+      "oldP95Ms": 446.80000001192093,
+      "newP95Ms": 62.39999997615814,
+      "p95ReductionPercent": 86.0,
+      "oldWrites": 153,
+      "newWrites": 18,
+      "oldLongTasks": 153,
+      "newLongTasks": 0
+    },
+    {
+      "kind": "cos",
+      "pagesPerTab": 10,
+      "oldMedianMs": 29.5,
+      "newMedianMs": 40.19999998807907,
+      "oldP95Ms": 44.70000001788139,
+      "newP95Ms": 44.900000005960464,
+      "p95ReductionPercent": -0.4,
+      "oldWrites": 120,
+      "newWrites": 21,
+      "oldLongTasks": 0,
+      "newLongTasks": 2
+    },
+    {
+      "kind": "cos",
+      "pagesPerTab": 1000,
+      "oldMedianMs": 251.59999999403954,
+      "newMedianMs": 42.19999998807907,
+      "oldP95Ms": 463.10000002384186,
+      "newP95Ms": 76.2999999821186,
+      "p95ReductionPercent": 83.5,
+      "oldWrites": 174,
+      "newWrites": 22,
+      "oldLongTasks": 174,
+      "newLongTasks": 0
+    }
+  ]
+}

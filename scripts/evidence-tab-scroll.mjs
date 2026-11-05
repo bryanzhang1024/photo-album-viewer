@@ -14,7 +14,7 @@ const task = process.env.PAV_EVID_TEMP;
 if (!task || !path.isAbsolute(task)) throw new Error('PAV_EVID_TEMP must be an agent-tmp task directory');
 const app = process.env.PAV_APP || path.join(root, 'dist/mac-arm64/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer');
 const prefix = process.env.PAV_EVID_PREFIX || 'built';
-const evidence = path.join(root, '.3things/acceptance/evidence/tab-scroll');
+const evidence = process.env.PAV_EVIDENCE_DIR || path.join(root, '.3things/acceptance/evidence/tab-scroll');
 fs.mkdirSync(evidence, { recursive: true });
 const profile = fs.mkdtempSync(path.join(task, `${prefix}-profile-`));
 const fixture = fs.mkdtempSync(path.join(task, `${prefix}-photos-`));

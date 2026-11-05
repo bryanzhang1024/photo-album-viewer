@@ -1,0 +1,18 @@
+{
+  "host": "Mac-Studio.local",
+  "version": "4.11.1",
+  "installed": "/Applications/Photo Album Viewer.app",
+  "installedAsarSha256": "ae22a36e91b894d8d02f659ea2b841c21988c773ad35aebccb6cbefdd188f090",
+  "builtAsarSha256": "ae22a36e91b894d8d02f659ea2b841c21988c773ad35aebccb6cbefdd188f090",
+  "matches": true,
+  "backup": "/Volumes/1TB/99-管理/临时/backups/pav-session-perf-20261106/Photo Album Viewer 4.11.0.app",
+  "dailyLaunchVerified": true,
+  "dailyTabCount": 13,
+  "initialActiveIndex": 6,
+  "qeRightIndex": 7,
+  "qeReturnIndex": 6,
+  "visibleItems": true,
+  "dailyVersion": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) photo-album-viewer/4.11.1 Chrome/118.0.5993.159 Electron/27.3.11 Safari/537.36",
+  "normalLaunchPid": 80179,
+  "normalLaunchWithoutDebugging": true
+}

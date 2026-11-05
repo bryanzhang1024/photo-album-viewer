@@ -1,4 +1,4 @@
-import { loadBrowsing, saveBrowsing } from '../../src/ui/data/tabBrowsing';
+import { createSessionSerializer, loadBrowsing, saveBrowsing } from '../../src/ui/data/tabBrowsing';
 const location = { kind: 'folder', sourceId: 'a', relativePath: '' };
 const page = JSON.stringify(['old', location]);
 const key = JSON.stringify([page, 'query']);
@@ -32,4 +32,51 @@ test('顶部留白对应的负行内偏移合法，不能丢弃顶部快照', ()
   const memories = new Map();
   loadBrowsing({ version: 1, memories: [[location, '', { grid: { ...grid, top: 0, index: 0, offset: -16 } }]] }, 'new', {}, memories);
   expect([...memories.values()][0].grid.offset).toBe(-16);
+});
+
+test('会话保存一次分配所有标签的记录，结果保持旧存档格式', () => {
+  const tabs = ['old', 'other'].map(id => ({ id, history: [location], historyIndex: 0 }));
+  const queries = { [page]: 'query', [JSON.stringify(['other', location])]: '' };
+  const memories = new Map([[key, { tabId: 'old', grid }], [JSON.stringify([JSON.stringify(['other', location]), '']), { tabId: 'other', grid }]]);
+  const iterator = jest.spyOn(memories, Symbol.iterator);
+  const serialize = createSessionSerializer();
+  const saved = JSON.parse(serialize(tabs, 1, queries, memories, new Set()));
+  expect(iterator).toHaveBeenCalledTimes(1);
+  expect(saved).toEqual({ tabs: tabs.map(tab => ({ history: tab.history, historyIndex: 0, browsing: saveBrowsing(tab.id, queries, memories) })), activeIndex: 1 });
+});
+
+test('只切换当前标签时复用存档，滚动变动只重建对应标签，关闭后不残留', () => {
+  const tabs = ['old', 'other'].map(id => ({ id, history: [location], historyIndex: 0 }));
+  const otherKey = JSON.stringify([JSON.stringify(['other', location]), '']);
+  let reads = 0;
+  const other = { tabId: 'other', get grid() { reads++; return grid; } };
+  const memories = new Map([[key, { tabId: 'old', grid }], [otherKey, other]]);
+  const serialize = createSessionSerializer();
+  serialize(tabs, 0, {}, memories, new Set());
+  reads = 0;
+  const iterator = jest.spyOn(memories, Symbol.iterator);
+  expect(JSON.parse(serialize(tabs, 1, {}, memories, new Set())).activeIndex).toBe(1);
+  expect(iterator).not.toHaveBeenCalled();
+  memories.get(key).grid = { ...grid, top: 123 };
+  const saved = JSON.parse(serialize(tabs, 0, {}, memories, new Set(['old'])));
+  expect(saved.tabs[0].browsing.memories[0][2].grid.top).toBe(123);
+  expect(reads).toBe(0);
+  const closed = JSON.parse(serialize(tabs.slice(1), 0, {}, memories, new Set()));
+  expect(closed.tabs).toHaveLength(1);
+  expect(closed.tabs[0].browsing.memories[0][2].grid.top).toBe(45);
+});
+
+test('历史、搜索和变体更新能保存；损坏键和已关闭标签记录不影响其它存档', () => {
+  const serialize = createSessionSerializer();
+  const tabs = [{ id: 'old', history: [location], historyIndex: 0 }];
+  const memories = new Map([[key, { grid }], ['bad-key', {}], [JSON.stringify(['bad-page', '']), {}]]);
+  serialize(tabs, 0, {}, memories, new Set());
+  const next = [{ ...tabs[0], history: [location, { kind: 'roots' }], historyIndex: 1 }];
+  memories.get(key).variants = { filtered: { likedOnly: true, grid } };
+  const queries = { [page]: 'changed', broken: 'ignored', [JSON.stringify(['closed', location])]: 'ignored' };
+  const saved = JSON.parse(serialize(next, 0, queries, memories, new Set(['old'])));
+  expect(saved.tabs[0].history).toHaveLength(2);
+  expect(saved.tabs[0].historyIndex).toBe(1);
+  expect(saved.tabs[0].browsing.queries).toEqual([[location, 'changed']]);
+  expect(saved.tabs[0].browsing.memories[0][2].variants.filtered.likedOnly).toBe(true);
 });
