@@ -15,7 +15,8 @@ export const SHORTCUTS = {
   closeTab: { keys: '⌘W', label: '关闭标签' },
   newTab: { keys: '⌘T', label: '新建标签' },
   newWindow: { keys: '⌘N', label: '新建窗口' },
-  prevTab: { keys: '⇧⌘[', label: '上个标签' },
+  prevTab: { keys: 'Q / ⇧⌘[', label: '上个标签' },
+  nextTab: { keys: 'E / ⇧⌘]', label: '下个标签' },
 
   openFolder: { keys: '⇧⌘O', label: '打开文件夹' },
 
@@ -61,7 +62,7 @@ export function statusHint(scope) {
 export const HELP_GROUPS = [
   {
     title: '浏览与标签',
-    ids: ['escapeBack', 'back', 'forward', 'up', 'search', 'gridView', 'listView', 'reload', 'newTab', 'newWindow', 'closeTab', 'prevTab', 'settings']
+    ids: ['escapeBack', 'back', 'forward', 'up', 'search', 'gridView', 'listView', 'reload', 'newTab', 'newWindow', 'closeTab', 'prevTab', 'nextTab', 'settings']
   },
   {
     title: '文件夹列表',

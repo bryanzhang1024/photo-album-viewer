@@ -538,6 +538,16 @@ export default function App() {
       // 查看器打开时，⌘[ ⌘] ⌘W ⌘F 等窗口级组合键不作用在背后的主窗口
       if (viewerOpen()) return;
       if (isEditable(event.target)) return;
+      // 主浏览界面的单键标签切换；输入法、菜单及其他处理者优先。
+      const plainKey = !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
+      const tabKey = event.key.toLowerCase();
+      if (plainKey && (tabKey === 'q' || tabKey === 'e')) {
+        if (event.isComposing || event.keyCode === 229 || event.defaultPrevented
+          || document.querySelector('[role="menu"]')) return;
+        event.preventDefault();
+        cycleTab(tabKey === 'q' ? -1 : 1);
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey)) return;
       const key = event.key;
       if (key === '{' || (key === '[' && event.shiftKey)) {

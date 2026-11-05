@@ -58,7 +58,11 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-test('同一目录的两个标签分别保留位置；鼠标和 ⇧⌘] 切换均可', async () => {
+test.each([
+  { key: ']', code: 'BracketRight', metaKey: true, shiftKey: true },
+  { key: 'e', code: 'KeyE' },
+  { key: 'q', code: 'KeyQ' }
+])('同一目录的两个标签分别保留位置；鼠标和 %j 切换均可', async (shortcut) => {
   installMock([folder(), folder()]);
   render(<App />);
   await ready();
@@ -68,7 +72,7 @@ test('同一目录的两个标签分别保留位置；鼠标和 ⇧⌘] 切换�
   scroll(2800);
   await switchTab(0);
   expect(viewport().scrollTop).toBe(1600);
-  fireEvent.keyDown(window, { key: ']', code: 'BracketRight', metaKey: true, shiftKey: true });
+  fireEvent.keyDown(window, shortcut);
   await waitFor(() => expect(screen.getAllByRole('tab')[1]).toHaveAttribute('aria-selected', 'true'));
   await waitFor(() => expect(viewport().scrollTop).toBe(2800));
 });
