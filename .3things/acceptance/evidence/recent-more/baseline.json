@@ -1,0 +1,21 @@
+{
+  "expected": 6,
+  "samplesMs": [
+    35,
+    32,
+    32,
+    35,
+    32,
+    60,
+    31
+  ],
+  "views": [
+    {
+      "index": 6,
+      "loaded": 6,
+      "targetLoaded": true,
+      "top": 0,
+      "cacheFiles": 6
+    }
+  ]
+}

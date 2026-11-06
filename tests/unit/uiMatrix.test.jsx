@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
@@ -277,6 +277,69 @@ describe('能力矩阵收尾', () => {
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     await waitFor(() => expect(attempts).toBeGreaterThan(1));
     await waitFor(() => expect(screen.queryByText('1 个位置读不到')).not.toBeInTheDocument());
+  });
+
+  test.each([0, 3, 205])('最近添加最多显示 200 套（图库有 %i 套）', async (count) => {
+    const sets = Array.from({ length: count }, (_, index) => ({
+      id: `recent-${index + 1}`, displayName: `最近套图 ${index + 1}`, imageCount: 1
+    }));
+    const calls = installMock((channel, [options]) => {
+      if (channel === 'cos-get-status') return { summary: {}, roots: [] };
+      if (channel === 'cos-list-sets') return { items: sets.slice(0, options.limit) };
+      return { items: [] };
+    });
+    const navigate = jest.fn();
+    const { container } = render(<CosHomePage onNavigate={navigate} />);
+    await waitFor(() => expect(calls).toContainEqual([
+      'cos-list-sets', { sortBy: 'lastModified', sortDirection: 'desc', limit: 200 }
+    ]));
+    await waitFor(() => expect(container.querySelectorAll('.card-grid .grid-card')).toHaveLength(Math.min(count, 200)));
+    if (count === 205) {
+      const cards = container.querySelectorAll('.card-grid .grid-card');
+      expect(cards[0]).toHaveTextContent('最近套图 1');
+      for (const position of [101, 200]) {
+        expect(cards[position - 1]).toHaveTextContent(`最近套图 ${position}`);
+        fireEvent.click(cards[position - 1]);
+        expect(navigate).toHaveBeenLastCalledWith({ kind: 'cos-set', setId: `recent-${position}` });
+      }
+    }
+  });
+
+  test('最近添加的封面进入视口才请求，失败后仍可打开套图', async () => {
+    const observers = new Map();
+    const originalObserver = window.IntersectionObserver;
+    window.IntersectionObserver = class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) { observers.set(target, this.callback); }
+      disconnect() {}
+    };
+    try {
+      const calls = installMock((channel) => {
+        if (channel === 'cos-get-status') return { summary: {}, roots: [] };
+        if (channel === 'cos-list-sets') return { items: [{ id: 'first-recent', displayName: '第一套' }, {
+          id: 'lazy-recent', displayName: '按需封面的套图', coverMediaId: 'lazy-recent-cover'
+        }] };
+        if (channel === 'cos-get-media-thumbnail') throw new Error('cover unavailable');
+        return { items: [] };
+      });
+      const navigate = jest.fn();
+      render(<CosHomePage onNavigate={navigate} />);
+      const card = (await screen.findByText('按需封面的套图')).closest('.grid-card');
+      const cover = card.querySelector('.grid-card-cover');
+      const request = ['cos-get-media-thumbnail', 'lazy-recent-cover'];
+      expect(calls).not.toContainEqual(request);
+      const notify = observers.get(cover);
+      expect(notify).toBeDefined();
+      act(() => notify([{ target: cover, isIntersecting: false }]));
+      expect(calls).not.toContainEqual(request);
+      await act(async () => notify([{ target: cover, isIntersecting: true }]));
+      expect(calls).toContainEqual(request);
+      expect(card.querySelector('.thumb-empty')).toBeInTheDocument();
+      fireEvent.click(card);
+      expect(navigate).toHaveBeenCalledWith({ kind: 'cos-set', setId: 'lazy-recent' });
+    } finally {
+      window.IntersectionObserver = originalObserver;
+    }
   });
 
   test('R23 Cos 总览显示真实统计与三个入口', async () => {

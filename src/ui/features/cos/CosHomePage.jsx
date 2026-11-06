@@ -58,7 +58,7 @@ export default function CosHomePage({ onNavigate }) {
   useEffect(() => {
     if (!status) return undefined;
     let alive = true;
-    listSets({ sortBy: 'lastModified', sortDirection: 'desc', limit: 6 })
+    listSets({ sortBy: 'lastModified', sortDirection: 'desc', limit: 200 })
       .then((result) => {
         if (alive) setRecent(result.items || []);
       })
@@ -194,7 +194,7 @@ export default function CosHomePage({ onNavigate }) {
                 name={card.name}
                 meta={card.meta}
                 badge={card.badge}
-                cover={<CosThumb mediaId={card.coverMediaId} />}
+                cover={<CosThumb mediaId={card.coverMediaId} deferRequest />}
                 onClick={() => onNavigate?.({ kind: 'cos-set', setId: card.payload.id })}
               />
             ))}
