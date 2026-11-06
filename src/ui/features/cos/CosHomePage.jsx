@@ -58,7 +58,7 @@ export default function CosHomePage({ onNavigate }) {
   useEffect(() => {
     if (!status) return undefined;
     let alive = true;
-    listSets({ sortBy: 'lastModified', sortDirection: 'desc', limit: 200 })
+    listSets({ sortBy: 'firstIntakeAt', sortDirection: 'desc', limit: 200 })
       .then((result) => {
         if (alive) setRecent(result.items || []);
       })
@@ -186,6 +186,8 @@ export default function CosHomePage({ onNavigate }) {
           </div>
 
           <div className="cos-section-head">最近添加</div>
+          {status?.intakeError && <p className="cos-dim">{status.intakeError}</p>}
+          {!recent.length && !status?.intakeError && <p className="cos-dim">暂无已确认的入库记录</p>}
           <div className="card-grid">
             {setCardItems(recent).map((card) => (
               <GridCard

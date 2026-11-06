@@ -102,10 +102,12 @@ function scheduleCosPrewarm() {
   }
 }
 
+const cosMetadataDir = '/Volumes/1TB/99-管理/任务/cos-library-data';
 const cosLibraryService = new CosLibraryService({
+  intakePath: path.join(cosMetadataDir, '首次入库.json'),
   personPreferences: new CosPersonPreferencesService({
     configPath: path.join(app.getPath('userData'), 'cos-person-preferences-v1.json'),
-    metadataDir: '/Volumes/1TB/99-管理/任务/cos-library-data',
+    metadataDir: cosMetadataDir,
     requireReceipt: true
   }),
   configPath: path.join(app.getPath('userData'), 'cos-library-roots-v1.json'),

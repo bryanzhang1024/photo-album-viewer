@@ -1,0 +1,54 @@
+{
+  "at": "2026-11-06T12:12:04.414Z",
+  "startedAt": "2026-11-06T12:11:53.032Z",
+  "app": "/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer",
+  "catalog": "/Users/clover/Library/Application Support/photo-album-viewer/cos-library-catalog-v1.json",
+  "weekWindowMs": 604800000,
+  "passed": 5,
+  "total": 5,
+  "ok": true,
+  "error": null,
+  "assertions": [
+    {
+      "name": "前 200 个 ID 完全匹配入库顺序",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "所有可见角标与首次入库时间一致",
+      "ok": true,
+      "detail": {
+        "badges": 200
+      }
+    },
+    {
+      "name": "主进程匹配 538 条",
+      "ok": true,
+      "detail": 538
+    },
+    {
+      "name": "滚动加载并点击打开第 101 套",
+      "ok": true,
+      "detail": "CS-89b6823c-1486-55ee-a4c2-8fbea2ea4969"
+    },
+    {
+      "name": "滚动加载并点击打开第 200 套",
+      "ok": true,
+      "detail": "CS-d1a4c1a4-f3e0-57a6-b3f4-f4fb7513cb10"
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "/Volumes/1TB/99-管理/临时/tasks/pav-first-intake-20261106/installed-home.png",
+      "bytes": 731261
+    },
+    {
+      "file": "/Volumes/1TB/99-管理/临时/tasks/pav-first-intake-20261106/installed-position-101.png",
+      "bytes": 879929
+    },
+    {
+      "file": "/Volumes/1TB/99-管理/临时/tasks/pav-first-intake-20261106/installed-position-200.png",
+      "bytes": 692172
+    }
+  ]
+}

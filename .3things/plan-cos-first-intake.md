@@ -1,6 +1,6 @@
 # Cos 首次入库时间与「新」角标
 
-2026-11-06 · 基线 4.12.0 · 建议目标 4.13.0 · 计划待批准。
+2026-11-06 · 基线 4.12.0 · 4.13.0 已交付。验收见 [cos-first-intake](acceptance/evidence/cos-first-intake/README.md)。
 
 ## 交付范围
 

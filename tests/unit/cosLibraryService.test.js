@@ -36,6 +36,33 @@ describe('CosLibraryService', () => {
     fs.rmSync(fixturePath, { recursive: true, force: true });
   });
 
+  test('sorts confirmed first intake separately from changes and retains the last valid ledger', async () => {
+    const intakePath = path.join(fixturePath, 'intake.json');
+    const first = path.join(rootPath, 'set-one');
+    fs.mkdirSync(path.join(rootPath, 'set-two'));
+    fs.writeFileSync(path.join(rootPath, 'set-two', 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: 'set-two' }));
+    fs.writeFileSync(intakePath, JSON.stringify({ schema: 'cos-first-intake/1', entries: [
+      { id: 'set-one', date: '2026-11-05', source: 'receipt' }
+    ] }));
+    const service = new CosLibraryService({ configPath, cachePath, intakePath });
+    await service.initialize();
+    await service.addRoot(rootPath);
+    const recent = { sortBy: 'firstIntakeAt', sortDirection: 'desc' };
+    expect(service.listSets(recent).items.map(item => item.id)).toEqual(['set-one']);
+    expect(service.getSet('set-one').firstIntakeAt).toBe(Date.parse('2026-11-05T00:00:00+08:00'));
+    fs.renameSync(first, path.join(rootPath, 'renamed'));
+    fs.writeFileSync(path.join(rootPath, 'set-two', 'extra.jpg'), 'image');
+    fs.writeFileSync(intakePath, '{}');
+    await service.refresh();
+    expect(service.getStatus().intakeError).toBeTruthy();
+    expect(service.listSets(recent).items.map(item => item.id)).toEqual(['set-one']);
+    expect(service.listSets({}).total).toBe(2);
+    const restored = new CosLibraryService({ configPath, cachePath, intakePath });
+    await restored.initialize();
+    expect(restored.listSets(recent).items.map(item => item.id)).toEqual(['set-one']);
+    await restored.backgroundRefresh;
+  });
+
   test('serves a usable cached index before the online refresh finishes', async () => {
     const seeded = new CosLibraryService({ configPath, cachePath });
     await seeded.initialize();
