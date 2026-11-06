@@ -1,0 +1,435 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-06T16:12:49.163Z",
+  "version": "4.13.1",
+  "ready": true,
+  "scenarios": [
+    {
+      "id": "startup",
+      "label": "启动到首屏可用",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "status": "measured",
+          "cacheBytes": 129803754,
+          "setCount": 10207,
+          "measurements": [
+            {
+              "name": "readFile + JSON.parse 主索引",
+              "elapsedMs": 692,
+              "maxDriftMs": 266,
+              "heapDeltaBytes": 296959864
+            },
+            {
+              "name": "fs.access（现在的做法）",
+              "elapsedMs": 0,
+              "maxDriftMs": 3,
+              "heapDeltaBytes": 3000
+            },
+            {
+              "name": "readFile + JSON.parse（以前的做法）",
+              "elapsedMs": 175,
+              "maxDriftMs": 52,
+              "heapDeltaBytes": 76532520
+            }
+          ],
+          "passed": 3,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "tab-switch",
+      "label": "高负载标签切换",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "load": "folder-10",
+          "samples": 100,
+          "p50Ms": 28.799999982118607,
+          "p95Ms": 47.19999998807907,
+          "longTasks": 0,
+          "writes": 19,
+          "writeMs": 1.900000125169754
+        },
+        {
+          "load": "folder-1000",
+          "samples": 100,
+          "p50Ms": 29.200000017881393,
+          "p95Ms": 62.39999997615814,
+          "longTasks": 0,
+          "writes": 18,
+          "writeMs": 159
+        },
+        {
+          "load": "cos-10",
+          "samples": 100,
+          "p50Ms": 40.19999998807907,
+          "p95Ms": 44.900000005960464,
+          "longTasks": 2,
+          "writes": 21,
+          "writeMs": 5.099999934434891
+        },
+        {
+          "load": "cos-1000",
+          "samples": 100,
+          "p50Ms": 42.19999998807907,
+          "p95Ms": 76.2999999821186,
+          "longTasks": 0,
+          "writes": 22,
+          "writeMs": 344.40000000596046
+        }
+      ]
+    },
+    {
+      "id": "scroll",
+      "label": "长列表滚动与恢复",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 6,
+          "p50Ms": 27.105750000000626,
+          "p95Ms": 29.08508299999994,
+          "moved": 6,
+          "passed": 9,
+          "total": 9,
+          "correctness": true
+        }
+      ]
+    },
+    {
+      "id": "thumbnails",
+      "label": "缩略图生成与队列",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "status": "measured",
+          "sampleCount": 60,
+          "sequentialSamples": 15,
+          "gridSamples": 48,
+          "measurements": {
+            "sequential": {
+              "n": 15,
+              "mean": 77.79170000155767,
+              "p50": 77.57970798015594,
+              "p90": 84.63341695070267,
+              "min": 61.43525004386902,
+              "max": 90.48595803976059
+            },
+            "concurrency": [
+              {
+                "vips": 10,
+                "outerConcurrency": 2,
+                "wallMs": 1959.8076669573784,
+                "throughputPerSecond": 24.492199315925983,
+                "failures": 0
+              },
+              {
+                "vips": 10,
+                "outerConcurrency": 3,
+                "wallMs": 1331.214332997799,
+                "throughputPerSecond": 36.05730407958232,
+                "failures": 0
+              },
+              {
+                "vips": 10,
+                "outerConcurrency": 6,
+                "wallMs": 943.9076660275459,
+                "throughputPerSecond": 50.85243157522912,
+                "failures": 0
+              },
+              {
+                "vips": 10,
+                "outerConcurrency": 10,
+                "wallMs": 941.4691249728203,
+                "throughputPerSecond": 50.984146720037934,
+                "failures": 0
+              },
+              {
+                "vips": 10,
+                "outerConcurrency": 14,
+                "wallMs": 944.4978330135345,
+                "throughputPerSecond": 50.82065656715188,
+                "failures": 0
+              },
+              {
+                "vips": 2,
+                "outerConcurrency": 2,
+                "wallMs": 1826.8813340067863,
+                "throughputPerSecond": 26.274284545195147,
+                "failures": 0
+              },
+              {
+                "vips": 2,
+                "outerConcurrency": 3,
+                "wallMs": 1251.646124958992,
+                "throughputPerSecond": 38.349497547937226,
+                "failures": 0
+              },
+              {
+                "vips": 2,
+                "outerConcurrency": 6,
+                "wallMs": 921.5348749756813,
+                "throughputPerSecond": 52.08701407124357,
+                "failures": 0
+              },
+              {
+                "vips": 2,
+                "outerConcurrency": 10,
+                "wallMs": 928.3631249666214,
+                "throughputPerSecond": 51.703906272371384,
+                "failures": 0
+              },
+              {
+                "vips": 2,
+                "outerConcurrency": 14,
+                "wallMs": 923.2795000076294,
+                "throughputPerSecond": 51.988590670109495,
+                "failures": 0
+              },
+              {
+                "vips": 1,
+                "outerConcurrency": 2,
+                "wallMs": 1872.783374965191,
+                "throughputPerSecond": 25.630300141302868,
+                "failures": 0
+              },
+              {
+                "vips": 1,
+                "outerConcurrency": 3,
+                "wallMs": 1290.7098339796066,
+                "throughputPerSecond": 37.188838836071355,
+                "failures": 0
+              },
+              {
+                "vips": 1,
+                "outerConcurrency": 6,
+                "wallMs": 952.2358750104904,
+                "throughputPerSecond": 50.407678664145266,
+                "failures": 0
+              },
+              {
+                "vips": 1,
+                "outerConcurrency": 10,
+                "wallMs": 957.1357919573784,
+                "throughputPerSecond": 50.14962391265111,
+                "failures": 0
+              },
+              {
+                "vips": 1,
+                "outerConcurrency": 14,
+                "wallMs": 952.8385829925537,
+                "throughputPerSecond": 50.37579381939775,
+                "failures": 0
+              }
+            ],
+            "best": {
+              "rate": 52.08701407124357,
+              "conc": 6,
+              "vips": 2,
+              "wall": 921.5348749756813
+            },
+            "queue": {
+              "pollingMs": 576.7369589805603,
+              "directMs": 562.5833339691162,
+              "failures": 0
+            },
+            "lru": [
+              {
+                "queueLength": 1000,
+                "perOperationMs": 0.013724789917469025
+              },
+              {
+                "queueLength": 5000,
+                "perOperationMs": 0.06763042002916336
+              },
+              {
+                "queueLength": 20000,
+                "perOperationMs": 0.25052958011627197
+              },
+              {
+                "queueLength": 50000,
+                "perOperationMs": 0.6626733350753784
+              }
+            ],
+            "cacheProbeMs": 6.782832980155945
+          }
+        }
+      ]
+    },
+    {
+      "id": "long-run",
+      "label": "长时间运行内存",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "memory": {
+            "app": "/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer",
+            "profile": "/Volumes/1TB/99-管理/临时/tasks/pav-session-perf-20261105/memory-installed-profile-N9fzjH",
+            "fixture": "/Volumes/1TB/99-管理/临时/tasks/pav-session-perf-20261105/performance-photos",
+            "window": "1280x900",
+            "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) photo-album-viewer/4.11.1 Chrome/118.0.5993.159 Electron/27.3.11 Safari/537.36",
+            "results": [
+              {
+                "kind": "folder",
+                "pagesPerTab": 1000,
+                "switches": 100,
+                "medianMs": 29,
+                "p95Ms": 62.80000001192093,
+                "maxMs": 491.09999999403954,
+                "writes": 19,
+                "writeMs": 138.10000002384186,
+                "payloadChars": 4105659,
+                "longTasks": 0,
+                "longTaskMs": 0,
+                "elapsedMs": 6835.0999999940395,
+                "heapBytes": 21700000,
+                "rawMs": [
+                  86,
+                  47.099999994039536,
+                  62.80000001192093,
+                  64,
+                  60.599999994039536,
+                  491.09999999403954,
+                  278.7000000178814,
+                  24.5,
+                  29.69999998807907,
+                  28.100000023841858,
+                  29.200000017881393,
+                  25.900000005960464,
+                  43.599999994039536,
+                  33,
+                  28.200000017881393,
+                  29.200000017881393,
+                  29.5,
+                  26.80000001192093,
+                  51.60000002384186,
+                  23.5,
+                  28.30000001192093,
+                  28.400000005960464,
+                  27.099999994039536,
+                  30.700000017881393,
+                  40.099999994039536,
+                  34.5,
+                  28.5,
+                  29.30000001192093,
+                  27.600000023841858,
+                  28.900000005960464,
+                  48,
+                  27.200000017881393,
+                  27.599999994039536,
+                  29.5,
+                  27.900000005960464,
+                  27.700000017881393,
+                  40.400000005960464,
+                  35.19999998807907,
+                  28.799999982118607,
+                  29.599999994039536,
+                  26.69999998807907,
+                  31.30000001192093,
+                  61.900000005960464,
+                  27.799999982118607,
+                  29,
+                  27.5,
+                  31,
+                  29.5,
+                  43.70000001788139,
+                  30.80000001192093,
+                  25.30000001192093,
+                  29.80000001192093,
+                  23.399999976158142,
+                  28.30000001192093,
+                  61.80000001192093,
+                  26.599999994039536,
+                  28.299999982118607,
+                  28.599999994039536,
+                  27.900000005960464,
+                  28.299999982118607,
+                  41,
+                  32.5,
+                  27.5,
+                  29.69999998807907,
+                  28.5,
+                  30.100000023841858,
+                  49.10000002384186,
+                  23.5,
+                  26.5,
+                  29.599999994039536,
+                  28.5,
+                  29.099999994039536,
+                  41.80000001192093,
+                  32.80000001192093,
+                  28.200000017881393,
+                  29.599999994039536,
+                  27.69999998807907,
+                  28.799999982118607,
+                  63.400000005960464,
+                  26.5,
+                  28.30000001192093,
+                  32.30000001192093,
+                  27.5,
+                  29.69999998807907,
+                  57.5,
+                  32.70000001788139,
+                  25.900000005960464,
+                  28.400000005960464,
+                  24.099999994039536,
+                  28.19999998807907,
+                  61.599999994039536,
+                  24.900000005960464,
+                  26.700000017881393,
+                  28.30000001192093,
+                  27.69999998807907,
+                  29,
+                  40.5,
+                  33.19999998807907,
+                  24.899999976158142,
+                  28.899999976158142
+                ],
+                "heap": {
+                  "usedSize": 18590728,
+                  "totalSize": 48889856
+                },
+                "retainedBefore": {
+                  "usedSize": 16741576,
+                  "totalSize": 19693568
+                },
+                "retainedAfter": {
+                  "usedSize": 18283268,
+                  "totalSize": 20840448
+                },
+                "retainedAfterClosing": {
+                  "usedSize": 9707436,
+                  "totalSize": 11943936
+                }
+              }
+            ]
+          },
+          "highLoadSwitches": [
+            {
+              "kind": "folder",
+              "p95Ms": 62.39999997615814,
+              "heap": {
+                "usedSize": 58227112,
+                "totalSize": 83558400
+              }
+            },
+            {
+              "kind": "cos",
+              "p95Ms": 76.2999999821186,
+              "heap": {
+                "usedSize": 56944032,
+                "totalSize": 83787776
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

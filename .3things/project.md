@@ -2,15 +2,16 @@
 
 ## 当前状态（每轮收工覆盖重写，不追加；上限 40 行）
 
-更新：2026-11-06 · 4.13.0 首次入库与「新」角标已交付
-版本：package.json / package-lock.json / CHANGELOG 均 4.13.0；/Applications/Photo Album Viewer.app 已安装并正常启动 4.13.0，asar 与构建一致。
+更新：2026-11-07 · 性能基准入口 4.13.1 已交付
+版本：package.json / package-lock.json / CHANGELOG 均 4.13.1；/Applications/Photo Album Viewer.app 已安装并正常启动 4.13.1，asar 与构建一致。
 
 **已交付**：已发布 538 条首次入库记录，首页按该日期倒序取 200 套，角标保留 7 天，后续导入使用同一发布入口。此前 Cos 总览「最近添加」从 6 套扩到最多 200 套。沿用文件夹修改时间倒序，缩略图进入视口再请求。此前 4.11.1 标签保存性能、Q/E 快捷键和重启恢复继续可用。
 **验证**：67 组 674 项、check:unwired、完整 .app 构建、同尺寸截图对照通过。真实 538 条无重复，安装版首页前 200 个 ID 顺序和角标全对，第 101、200 套可打开。
-**正在做**：等待 4.13.0 日用反馈。
+**正在做**：性能体系第一阶段已实施，统一报告入口和五类基准证据已生成；局部性能优化与重构候选等待下一阶段批准。
 **未决**：本轮压测用人工历史增长而非数小时日用录制；COS重复加载与无上限缩略图缓存留后续独立优化。此前4.9.0跨应用原图粘贴待日用验收；超1000张恢复真实样本未满足1200张门槛；C v3仍994条来源顺序未知。缺Developer ID，产物未签名。
-**批准记录**：2026-11-06 本会话用户「批准」授权 538 套回填与 4.13.0 实施、安装及本地合入。2026-11-06 本会话用户「同意，继续」确认 538 套首版回填范围。2026-11-06 本会话用户「继续」批准进入首次入库与「新」角标的计划阶段。2026-11-06 用户「可以」确认最近添加扩容范围并进入计划；「批准，按计划实施」批准实现、验证、安装和本地合入。2026-11-05本会话用户「目标：优化性能」；「继续」批准计划阶段；「执行」批准已展示的会话保存优化、对比、回归、完整构建、安装、本地提交合入，不push。保留全部历史、位置、搜索、排序、筛选与旧存档，不改媒体。此前Q/E和重启恢复批准继续有效。
+**批准记录**：2026-11-06 本会话用户「批准，进入计划阶段」批准性能量化与局部重构计划；随后「批准」批准第一阶段实施，范围为统一性能基准入口、结构化报告、启动与缩略图 JSON 输出、滚动响应采样、验证、构建、安装和本地提交。此前 538 套回填与 4.13.0、最近添加扩容、4.11.1 标签保存性能、Q/E 和重启恢复的批准继续有效。
 **下一步（带触发条件）**
+- 性能体系第二阶段：触发＝用户批准继续；补充 Renderer、React、IPC 和进程级归因，再按证据选择首个局部优化。
 - 历史回填：下一轮先核对 8 月归档、Machi／阿薰及二佐早期批次；有明确首次入库证据的再发布。
 - 4.13.0 清理：触发＝用户确认可日用；处理本轮恢复副本与任务临时物。
 - 用户日用：继续正常浏览；若仍有慢切换，保留发生时标签/目录/操作线索并按真实慢点复现。
@@ -22,6 +23,9 @@
 - 首次入库：plan-cos-first-intake.md、acceptance/evidence/cos-first-intake/；本轮恢复副本和任务临时物在管理卷的 pav-first-intake-20261106。
 - 最近添加：plan-recent-more.md；acceptance/evidence/recent-more/；用户原话清单末条。恢复副本在 /Volumes/1TB/99-管理/临时/backups/pav-recent-more-20261106/。
 - 4.11.1：plan-session-performance.md；acceptance/evidence/session-performance/；用户原话清单末条。
+- 性能体系计划：plan-performance-system.md；本轮尚未实施。
+- 性能基线证据：acceptance/evidence/performance-report.md、performance-report.json、startup.json、thumbnails.json、installation-performance.json。
+- 性能基线入口：npm run perf:report；脚本为 scripts/perf-report.cjs。
 - 4.11.1 任务临时物：/Volumes/1TB/99-管理/临时/tasks/pav-session-perf-20261105/；4.11.0恢复副本及manifest：/Volumes/1TB/99-管理/临时/backups/pav-session-perf-20261106/。
 - Q/E：plan-qe-tabs.md、acceptance/evidence/qe-tabs/；重启恢复：plan-restart-scroll.md、acceptance/evidence/tab-scroll/。
 - 资料回执：/Volumes/1TB/99-管理/任务/cos-library-data/发布回执.json。

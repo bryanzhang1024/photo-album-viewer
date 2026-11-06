@@ -77,6 +77,7 @@ async function main() {
 
   const seq = all.slice(0, N_SEQ);
   const grid = all.slice(0, N_GRID);
+  const measurements = { sequential: null, concurrency: [], best: null, queue: null, lru: [], cacheProbeMs: null };
 
   section('0. 环境');
   console.log(`  ${os.cpus()[0].model.trim()}  ${os.cpus().length} 核  ${(os.totalmem() / 1e9).toFixed(0)}GB`);
@@ -93,6 +94,7 @@ async function main() {
     t1.push(performance.now() - t0);
   }
   console.log(`  sharp 600x900 → webp80 → 落盘   ${fmt(stats(t1))}`);
+  measurements.sequential = stats(t1);
 
   section('2. 并发扫描 — 外层并发 × libvips 内部线程');
   console.log(`  ${N_GRID} 张整批；「墙钟」为总耗时，「吞吐」为张/秒\n`);
@@ -104,6 +106,7 @@ async function main() {
       const r = await timePool(grid, conc, (f) => gen(f, uniqueOut('c', f)));
       const rate = grid.length / (r.wall / 1000);
       if (rate > best.rate) Object.assign(best, { rate, conc, vips: vips || 10, wall: r.wall });
+      measurements.concurrency.push({ vips: vips || 10, outerConcurrency: conc, wallMs: r.wall, throughputPerSecond: rate, failures: r.fail });
       console.log(
         `  并发 ${String(conc).padStart(2)}  ×  ${label}   墙钟 ${String(r.wall.toFixed(0)).padStart(6)}ms   ${String((r.wall / grid.length).toFixed(0)).padStart(4)}ms/张   ${rate.toFixed(1).padStart(5)} 张/秒`
       );
@@ -111,6 +114,7 @@ async function main() {
     console.log('');
   }
   sharp.concurrency(0);
+  measurements.best = best;
   console.log(`  → 最优组合：并发 ${best.conc} × libvips ${best.vips} → ${best.rate.toFixed(1)} 张/秒`);
 
   section('3. 队列实现对比（24 张，并发 6）');
@@ -135,6 +139,7 @@ async function main() {
     console.log(`  当前实现（100ms 轮询信号量）  ${polling.toFixed(0)}ms`);
     console.log(`  直接派发（同等并发）          ${direct.wall.toFixed(0)}ms`);
     console.log(`  轮询额外开销                  +${(polling - direct.wall).toFixed(0)}ms  (${(((polling - direct.wall) / polling) * 100).toFixed(0)}%)`);
+    measurements.queue = { pollingMs: polling, directMs: direct.wall, failures: direct.fail };
   }
 
   section('4. ImageCacheManager LRU 的 O(n) 代价');
@@ -149,7 +154,9 @@ async function main() {
       const next = lruQueue.filter((k) => k !== key);
       next.unshift(key);
     }
-    console.log(`  队列长度 ${String(n).padStart(6)}  每次 updateLRU ${((performance.now() - t0) / ITER).toFixed(3)}ms  → 100 次查找 ${(((performance.now() - t0) / ITER) * 100).toFixed(0)}ms`);
+    const perOperationMs = (performance.now() - t0) / ITER;
+    measurements.lru.push({ queueLength: n, perOperationMs });
+    console.log(`  队列长度 ${String(n).padStart(6)}  每次 updateLRU ${perOperationMs.toFixed(3)}ms  → 100 次查找 ${(perOperationMs * 100).toFixed(0)}ms`);
   }
   console.log('\n  对照：改用 Set/双向链表后为 O(1)');
 
@@ -159,7 +166,18 @@ async function main() {
     for (let i = 0; i < 2000; i++) {
       fs.existsSync(path.join(OUT, 's.webp'));
     }
-    console.log(`  fs.existsSync ×2000（主进程）   ${(performance.now() - t0).toFixed(0)}ms`);
+    measurements.cacheProbeMs = performance.now() - t0;
+    console.log(`  fs.existsSync ×2000（主进程）   ${measurements.cacheProbeMs.toFixed(0)}ms`);
+  }
+
+  if (process.env.PAV_PERF_JSON) {
+    fs.writeFileSync(process.env.PAV_PERF_JSON, JSON.stringify({
+      status: 'measured',
+      sampleCount: all.length,
+      sequentialSamples: N_SEQ,
+      gridSamples: N_GRID,
+      measurements
+    }, null, 2) + '\n');
   }
 
   await fsp.rm(OUT, { recursive: true, force: true });
