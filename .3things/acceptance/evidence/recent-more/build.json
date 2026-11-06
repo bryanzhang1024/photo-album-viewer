@@ -1,0 +1,37 @@
+{
+  "expected": 200,
+  "samplesMs": [
+    36,
+    37,
+    37,
+    43,
+    36,
+    36,
+    36
+  ],
+  "views": [
+    {
+      "index": 200,
+      "loaded": 11,
+      "targetLoaded": false,
+      "top": 0,
+      "cacheFiles": 12
+    },
+    {
+      "index": 101,
+      "loaded": 30,
+      "targetLoaded": true,
+      "top": 4686,
+      "cacheFiles": 30,
+      "opened": true
+    },
+    {
+      "index": 200,
+      "loaded": 26,
+      "targetLoaded": true,
+      "top": 9272.5,
+      "cacheFiles": 44,
+      "opened": true
+    }
+  ]
+}
