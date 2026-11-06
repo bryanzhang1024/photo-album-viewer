@@ -574,6 +574,12 @@ class CosCatalogService {
 
   orderedSets(options = {}, candidates = this.matchingSets(options)) {
     const direction = options.sortDirection === 'desc' ? -1 : 1;
+    if (options.sortBy === 'firstIntakeAt') {
+      const dates = this.firstIntakeDates;
+      return candidates.filter(record => dates?.has(record.id)).sort((a, b) =>
+        direction * (dates.get(a.id) - dates.get(b.id)) || naturalCompare(a.id, b.id)
+      );
+    }
     if (options.sortBy === 'sourceOrder') {
       const info = this.orderInfo(options, candidates);
       return candidates.sort((a, b) => {
@@ -682,6 +688,7 @@ class CosCatalogService {
       locations: record.locations.map((location) => ({ ...location })),
       imageCount: record.imageCount,
       lastModified: record.lastModified || 0,
+      firstIntakeAt: this.firstIntakeDates?.get(record.id) ?? null,
       coverMediaId: record.coverMediaId,
       status: record.status
     };

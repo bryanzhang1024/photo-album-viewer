@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { readFirstIntake } = require('../../common/cosFirstIntake');
 const FileSystemService = require('./FileSystemService');
 const { CosCatalogService } = require('./CosCatalogService');
 
@@ -66,6 +67,8 @@ class CosLibraryService {
     this.people = options.personPreferences || null;
     this.configPath = options.configPath;
     this.cachePath = options.cachePath;
+    this.intakePath = options.intakePath;
+    this.intakeDates = new Map();
     this.fs = options.fs || fs.promises;
     this.now = options.now || Date.now;
     this.catalog = options.catalog || new CosCatalogService({ fs: this.fs });
@@ -86,6 +89,31 @@ class CosLibraryService {
     try { return await this.initializing; } finally { this.initializing = null; }
   }
 
+  async reloadIntake(fallback) {
+    if (!this.intakePath) return;
+    try {
+      const ledger = await readJson(this.fs, this.intakePath);
+      if (!ledger) throw new Error('找不到首次入库清单');
+      this.intakeDates = readFirstIntake(ledger);
+      this.intakeLedger = ledger;
+      this.intakeError = null;
+    } catch (error) {
+      if (!this.intakeLedger && fallback) {
+        try {
+          this.intakeDates = readFirstIntake(fallback);
+          this.intakeLedger = fallback;
+        } catch {
+          // A damaged cache cannot supply reliable dates.
+        }
+      }
+      this.intakeError = this.intakeLedger
+        ? '首次入库清单未更新，正在使用上次成功读取的记录'
+        : '首次入库清单不可用';
+      console.warn('[Cos]', this.intakeError, error.message);
+    }
+    this.catalog.firstIntakeDates = this.intakeDates;
+  }
+
   async initializeOnce() {
     await this.people?.initialize();
     if (this.people) this.catalog.setPersonData(this.people.getData());
@@ -100,6 +128,7 @@ class CosLibraryService {
 
     const cache = await readJson(this.fs, this.cachePath).catch(() => null);
     this.people?.importFallback(cache?.personMetadata);
+    await this.reloadIntake(cache?.firstIntake);
     if (cache && [1, 2].includes(cache.version)) {
       try {
         if (cache.rootCatalogs) {
@@ -206,6 +235,7 @@ class CosLibraryService {
 
   async refreshOnce(options = {}) {
     await this.people?.reloadMetadata();
+    await this.reloadIntake();
     await this.updateRootStatuses();
     let refreshed = 0;
     const failures = [];
@@ -251,6 +281,7 @@ class CosLibraryService {
       next.errors.push(...part.getErrors());
     }
     if (this.people) next.setPersonData(this.people.getData());
+    next.firstIntakeDates = this.intakeDates;
     this.catalog = next;
     this.summary = { ...EMPTY_SUMMARY, ...next.getSummary() };
     this.revision += 1;
@@ -266,6 +297,7 @@ class CosLibraryService {
   async saveCache() {
     await writeJsonAtomic(this.fs, this.cachePath, {
       version: 2,
+      ...(this.intakeLedger ? { firstIntake: this.intakeLedger } : {}),
       ...(this.people ? { personMetadata: this.people.metadata } : {}),
       rootCatalogs: Object.fromEntries(this.rootCatalogs),
       createdAt: this.lastIndexedAt,
@@ -309,6 +341,7 @@ class CosLibraryService {
       cached: this.cached,
       refreshing: Boolean(this.refreshing),
       refreshError: this.refreshError || null,
+      intakeError: this.intakeError || null,
       revision: this.revision,
       facets: this.catalog.getFacets(),
       errors: this.catalog.getErrors()

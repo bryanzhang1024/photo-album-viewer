@@ -291,7 +291,7 @@ describe('能力矩阵收尾', () => {
     const navigate = jest.fn();
     const { container } = render(<CosHomePage onNavigate={navigate} />);
     await waitFor(() => expect(calls).toContainEqual([
-      'cos-list-sets', { sortBy: 'lastModified', sortDirection: 'desc', limit: 200 }
+      'cos-list-sets', { sortBy: 'firstIntakeAt', sortDirection: 'desc', limit: 200 }
     ]));
     await waitFor(() => expect(container.querySelectorAll('.card-grid .grid-card')).toHaveLength(Math.min(count, 200)));
     if (count === 205) {

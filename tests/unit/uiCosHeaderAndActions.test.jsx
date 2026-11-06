@@ -73,13 +73,13 @@ describe('Cos 页头与操作（S2/S3）', () => {
       ...SET,
       id: 's-fresh',
       displayName: 'G44不会受伤｜紫乃',
-      lastModified: Date.now() - 60 * 60 * 1000
+      firstIntakeAt: Date.now() - 60 * 60 * 1000
     };
     const old = {
       ...SET,
       id: 's-old',
       displayName: 'G44不会受伤｜真夜子',
-      lastModified: Date.now() - 30 * DAY
+      firstIntakeAt: Date.now() - 30 * DAY
     };
     installMock((channel) => {
       if (channel === 'cos-list-sets') return { items: [fresh, old], total: 2 };
