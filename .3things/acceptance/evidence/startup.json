@@ -1,0 +1,27 @@
+{
+  "status": "measured",
+  "cacheBytes": 129803754,
+  "setCount": 10207,
+  "measurements": [
+    {
+      "name": "readFile + JSON.parse 主索引",
+      "elapsedMs": 692,
+      "maxDriftMs": 266,
+      "heapDeltaBytes": 296959864
+    },
+    {
+      "name": "fs.access（现在的做法）",
+      "elapsedMs": 0,
+      "maxDriftMs": 3,
+      "heapDeltaBytes": 3000
+    },
+    {
+      "name": "readFile + JSON.parse（以前的做法）",
+      "elapsedMs": 175,
+      "maxDriftMs": 52,
+      "heapDeltaBytes": 76532520
+    }
+  ],
+  "passed": 3,
+  "failed": 0
+}

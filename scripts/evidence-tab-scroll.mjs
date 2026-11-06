@@ -77,13 +77,23 @@ async function click(selector) {
   await delay(120);
 }
 const grid = 'document.querySelector("main .folder-scroll")';
+const scrollMetrics = [];
 async function ready(label = '文件网格') {
   await until(`${grid}?.getAttribute('aria-label')===${JSON.stringify(label)} && ${grid}.querySelectorAll('[data-key]').length>0`, label);
   await delay(250);
 }
 async function wheel(deltaY) {
   const point = await evaluate(`(()=>{const b=${grid}.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
+  const before = await evaluate(`${grid}.scrollTop`);
+  const started = performance.now();
   await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaY, deltaX: 0 });
+  let changed = before;
+  while (performance.now() - started < 500) {
+    await delay(16);
+    changed = await evaluate(`${grid}.scrollTop`);
+    if (changed !== before) break;
+  }
+  scrollMetrics.push({ deltaY, dispatchToScrollMs: performance.now() - started, moved: changed !== before });
   await delay(250);
 }
 async function snapshot() {
@@ -287,7 +297,7 @@ try {
   error = e; console.error(e);
   try { console.error('故障状态', await evaluate('({session:localStorage.getItem("pav.tabs.v1"),text:document.querySelector("main")?.innerText})')); await shot('failure'); } catch {}
 } finally {
-  fs.writeFileSync(path.join(evidence, `${prefix}-verification.json`), JSON.stringify({ at: new Date().toISOString(), app, viewport: { width: 1280, height: 900 }, ok: !error && checks.every(c=>c.ok), passed: checks.filter(c=>c.ok).length, total: checks.length, error: error?.message || null, checks }, null, 2) + '\n');
+  fs.writeFileSync(path.join(evidence, `${prefix}-verification.json`), JSON.stringify({ at: new Date().toISOString(), app, viewport: { width: 1280, height: 900 }, ok: !error && checks.every(c=>c.ok), passed: checks.filter(c=>c.ok).length, total: checks.length, error: error?.message || null, checks, scrollMetrics }, null, 2) + '\n');
   fs.writeFileSync(path.join(task, `${prefix}-app.log`), output.join(''));
   ws?.close(); child.kill('SIGTERM');
   await Promise.race([new Promise(resolve => child.once('exit', resolve)), delay(3000)]);

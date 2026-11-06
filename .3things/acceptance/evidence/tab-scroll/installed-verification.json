@@ -1,5 +1,5 @@
 {
-  "at": "2026-11-03T16:20:35.342Z",
+  "at": "2026-11-06T15:39:27.156Z",
   "app": "/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer",
   "viewport": {
     "width": 1280,
@@ -84,6 +84,38 @@
       "name": "照片页恢复后仍有可见照片",
       "ok": true,
       "detail": true
+    }
+  ],
+  "scrollMetrics": [
+    {
+      "deltaY": 1600,
+      "dispatchToScrollMs": 25.168541000000005,
+      "moved": true
+    },
+    {
+      "deltaY": 2800,
+      "dispatchToScrollMs": 29.06829099999959,
+      "moved": true
+    },
+    {
+      "deltaY": 1800,
+      "dispatchToScrollMs": 27.105750000000626,
+      "moved": true
+    },
+    {
+      "deltaY": 3400,
+      "dispatchToScrollMs": 25.394375000001673,
+      "moved": true
+    },
+    {
+      "deltaY": -500,
+      "dispatchToScrollMs": 29.08508299999994,
+      "moved": true
+    },
+    {
+      "deltaY": -400,
+      "dispatchToScrollMs": 27.72112500000003,
+      "moved": true
     }
   ]
 }

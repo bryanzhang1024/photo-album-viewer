@@ -1,0 +1,153 @@
+{
+  "status": "measured",
+  "sampleCount": 60,
+  "sequentialSamples": 15,
+  "gridSamples": 48,
+  "measurements": {
+    "sequential": {
+      "n": 15,
+      "mean": 77.79170000155767,
+      "p50": 77.57970798015594,
+      "p90": 84.63341695070267,
+      "min": 61.43525004386902,
+      "max": 90.48595803976059
+    },
+    "concurrency": [
+      {
+        "vips": 10,
+        "outerConcurrency": 2,
+        "wallMs": 1959.8076669573784,
+        "throughputPerSecond": 24.492199315925983,
+        "failures": 0
+      },
+      {
+        "vips": 10,
+        "outerConcurrency": 3,
+        "wallMs": 1331.214332997799,
+        "throughputPerSecond": 36.05730407958232,
+        "failures": 0
+      },
+      {
+        "vips": 10,
+        "outerConcurrency": 6,
+        "wallMs": 943.9076660275459,
+        "throughputPerSecond": 50.85243157522912,
+        "failures": 0
+      },
+      {
+        "vips": 10,
+        "outerConcurrency": 10,
+        "wallMs": 941.4691249728203,
+        "throughputPerSecond": 50.984146720037934,
+        "failures": 0
+      },
+      {
+        "vips": 10,
+        "outerConcurrency": 14,
+        "wallMs": 944.4978330135345,
+        "throughputPerSecond": 50.82065656715188,
+        "failures": 0
+      },
+      {
+        "vips": 2,
+        "outerConcurrency": 2,
+        "wallMs": 1826.8813340067863,
+        "throughputPerSecond": 26.274284545195147,
+        "failures": 0
+      },
+      {
+        "vips": 2,
+        "outerConcurrency": 3,
+        "wallMs": 1251.646124958992,
+        "throughputPerSecond": 38.349497547937226,
+        "failures": 0
+      },
+      {
+        "vips": 2,
+        "outerConcurrency": 6,
+        "wallMs": 921.5348749756813,
+        "throughputPerSecond": 52.08701407124357,
+        "failures": 0
+      },
+      {
+        "vips": 2,
+        "outerConcurrency": 10,
+        "wallMs": 928.3631249666214,
+        "throughputPerSecond": 51.703906272371384,
+        "failures": 0
+      },
+      {
+        "vips": 2,
+        "outerConcurrency": 14,
+        "wallMs": 923.2795000076294,
+        "throughputPerSecond": 51.988590670109495,
+        "failures": 0
+      },
+      {
+        "vips": 1,
+        "outerConcurrency": 2,
+        "wallMs": 1872.783374965191,
+        "throughputPerSecond": 25.630300141302868,
+        "failures": 0
+      },
+      {
+        "vips": 1,
+        "outerConcurrency": 3,
+        "wallMs": 1290.7098339796066,
+        "throughputPerSecond": 37.188838836071355,
+        "failures": 0
+      },
+      {
+        "vips": 1,
+        "outerConcurrency": 6,
+        "wallMs": 952.2358750104904,
+        "throughputPerSecond": 50.407678664145266,
+        "failures": 0
+      },
+      {
+        "vips": 1,
+        "outerConcurrency": 10,
+        "wallMs": 957.1357919573784,
+        "throughputPerSecond": 50.14962391265111,
+        "failures": 0
+      },
+      {
+        "vips": 1,
+        "outerConcurrency": 14,
+        "wallMs": 952.8385829925537,
+        "throughputPerSecond": 50.37579381939775,
+        "failures": 0
+      }
+    ],
+    "best": {
+      "rate": 52.08701407124357,
+      "conc": 6,
+      "vips": 2,
+      "wall": 921.5348749756813
+    },
+    "queue": {
+      "pollingMs": 576.7369589805603,
+      "directMs": 562.5833339691162,
+      "failures": 0
+    },
+    "lru": [
+      {
+        "queueLength": 1000,
+        "perOperationMs": 0.013724789917469025
+      },
+      {
+        "queueLength": 5000,
+        "perOperationMs": 0.06763042002916336
+      },
+      {
+        "queueLength": 20000,
+        "perOperationMs": 0.25052958011627197
+      },
+      {
+        "queueLength": 50000,
+        "perOperationMs": 0.6626733350753784
+      }
+    ],
+    "cacheProbeMs": 6.782832980155945
+  }
+}

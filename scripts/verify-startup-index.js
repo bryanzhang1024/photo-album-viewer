@@ -22,6 +22,7 @@ const PRE34 = `${CACHE}.pre-3.4.json`;
 
 const PASS = [];
 const FAIL = [];
+const measurements = [];
 
 function check(name, condition, detail) {
   if (condition) {
@@ -89,6 +90,9 @@ async function main() {
 
   if (!fs.existsSync(CACHE)) {
     console.log('未找到 Cos 索引，跳过。');
+    if (process.env.PAV_PERF_JSON) {
+      fs.writeFileSync(process.env.PAV_PERF_JSON, JSON.stringify({ status: 'missing', measurements }, null, 2) + '\n');
+    }
     return 0;
   }
 
@@ -107,6 +111,7 @@ async function main() {
     return JSON.parse(raw);
   });
   report(parseRow);
+  measurements.push({ name: parseRow.label, elapsedMs: parseRow.elapsed, maxDriftMs: parseRow.maxDrift, heapDeltaBytes: parseRow.heapDelta });
   const setCount = parseRow.result?.catalog?.sets?.length ?? '?';
   console.log(`  解析出 ${setCount} 个套图条目`);
 
@@ -114,12 +119,14 @@ async function main() {
   if (fs.existsSync(PRE34)) {
     const accessRow = await measure('fs.access（现在的做法）', () => fs.promises.access(PRE34, fs.constants.F_OK));
     report(accessRow);
+    measurements.push({ name: accessRow.label, elapsedMs: accessRow.elapsed, maxDriftMs: accessRow.maxDrift, heapDeltaBytes: accessRow.heapDelta });
 
     const legacyRow = await measure('readFile + JSON.parse（以前的做法）', async () => {
       const raw = await fs.promises.readFile(PRE34, 'utf8');
       return JSON.parse(raw);
     });
     report(legacyRow);
+    measurements.push({ name: legacyRow.label, elapsedMs: legacyRow.elapsed, maxDriftMs: legacyRow.maxDrift, heapDeltaBytes: legacyRow.heapDelta });
 
     const saved = legacyRow.elapsed - accessRow.elapsed;
     console.log(`  → 每次启动省下约 ${saved}ms 与 ${mb(Math.max(0, legacyRow.heapDelta))} 堆占用`);
@@ -149,6 +156,17 @@ async function main() {
   section('结果');
   console.log(`  通过 ${PASS.length}   失败 ${FAIL.length}`);
   FAIL.forEach((name) => console.log(`  ✗ ${name}`));
+
+  if (process.env.PAV_PERF_JSON) {
+    fs.writeFileSync(process.env.PAV_PERF_JSON, JSON.stringify({
+      status: 'measured',
+      cacheBytes: cacheSize,
+      setCount,
+      measurements,
+      passed: PASS.length,
+      failed: FAIL.length
+    }, null, 2) + '\n');
+  }
 
   return FAIL.length;
 }

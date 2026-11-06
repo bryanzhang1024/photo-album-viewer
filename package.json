@@ -1,6 +1,6 @@
 {
   "name": "photo-album-viewer",
-  "version": "4.13.0",
+  "version": "4.13.1",
   "description": "照片相簿浏览器 - 穿透多层文件夹查看底层相簿",
   "main": "src/main/main.js",
   "scripts": {
@@ -18,6 +18,7 @@
     "test:navigation": "jest tests/unit/navigation.test.js",
     "bench:thumb": "electron scripts/bench-thumbnails-3.js",
     "bench:cache": "jest --config jest.perf.config.js",
+    "perf:report": "node scripts/perf-report.cjs",
     "probe:thumb": "cross-env PROBE_TIMEOUT=20000 electron scripts/probe-native-thumb.js",
     "test:e2e": "node scripts/click-smoke.mjs",
     "check:unwired": "node scripts/check-unwired.mjs",
