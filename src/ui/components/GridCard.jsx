@@ -30,7 +30,8 @@ export default function GridCard({
   showName = true,
   onClick,
   onToggleFavorite,
-  onContextMenu
+  onContextMenu,
+  onDragStart
 }) {
   return (
     <article
@@ -46,6 +47,8 @@ export default function GridCard({
     >
       <div
         className={`grid-card-cover${contain ? ' contain' : ''}${coverHeight ? '' : ' grid-card-cover-ratio'}`}
+        draggable={onDragStart ? true : undefined}
+        onDragStart={onDragStart}
         style={coverHeight ? { height: coverHeight } : undefined}
       >
         {cover}

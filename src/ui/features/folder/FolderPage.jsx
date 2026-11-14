@@ -18,7 +18,7 @@ import {
   loadFavorites, isFolderFavorited, toggleFolderFavorite,
   isImageFavorited, toggleImageFavorite
 } from '../../data/favorites';
-import { invoke, CHANNELS } from '../../data/ipc';
+import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
 import { openExternal } from '../../data/files';
 import {
@@ -73,6 +73,8 @@ export default function FolderPage({
   const [selectedKey, setSelectedKey] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
   const [deletedKeys, setDeletedKeys] = useState(() => new Set());
+  const batchInProgress = useRef(false);
+  const [batchMessage, setBatchMessage] = useState('');
   const [fitMode, setFitMode] = useState(() => (
     window.localStorage.getItem(fitStorageKey(source.sourceId, relativePath)) === '1'
   ));
@@ -112,9 +114,19 @@ export default function FolderPage({
 
   const filtered = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return sorted;
-    return sorted.filter((item) => String(item.name).toLowerCase().includes(query));
-  }, [sorted, searchQuery]);
+    return sorted.filter((item) => !deletedKeys.has(item.key)
+      && (!query || String(item.name).toLowerCase().includes(query)));
+  }, [sorted, searchQuery, deletedKeys]);
+
+  // Drop optimistic removals once the directory snapshot reflects them.
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const keys = new Set(items.map(item => item.key));
+    setDeletedKeys(previous => {
+      const remaining = [...previous].filter(key => keys.has(key));
+      return remaining.length === previous.size ? previous : new Set(remaining);
+    });
+  }, [items, status]);
 
   // 搜索也覆盖非图片文件（列表「其他文件」段），与规格 D06/S09 一致。
   const filteredOtherFiles = useMemo(() => {
@@ -134,12 +146,13 @@ export default function FolderPage({
     [sorted, deletedKeys, source.rootPath]
   );
   const selectableImages = useMemo(() => filtered
-    .filter(item => item.kind === 'image' && !deletedKeys.has(item.key))
+    .filter(item => item.kind === 'image')
     .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
-  [filtered, deletedKeys, source.rootPath]);
+  [filtered, source.rootPath]);
+  const gridScope = JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction, viewMode]);
   const multi = useImageMultiSelection({
     items: selectableImages,
-    scopeKey: JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction, viewMode]),
+    scopeKey: gridScope,
     enabled: viewMode === 'grid' && viewerIndex === null
   });
 
@@ -174,7 +187,7 @@ export default function FolderPage({
   const ready = status === 'ready';
   const formatCount = (value) => Number(value).toLocaleString('zh-CN');
   const folders = ready ? snapshot.facts.childDirectoryCount : 0;
-  const totalImages = ready ? snapshot.facts.directMediaCount : 0;
+  const totalImages = ready ? images.length : 0;
   const otherCount = filteredOtherFiles.length;
   const searching = String(searchQuery || '').trim().length > 0;
   const countText = ready
@@ -215,6 +228,7 @@ export default function FolderPage({
   };
 
   const handleGridClick = (item, event) => {
+    setBatchMessage('');
     if (multi.handleClick(item.key, event)) {
       setSelectedKey('');
       return;
@@ -245,6 +259,36 @@ export default function FolderPage({
   }, []);
 
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
+  const trashSelection = async () => {
+    if (batchInProgress.current) return;
+    const selected = selectableImages.filter(item => multi.selectedKeys.has(item.key));
+    if (!selected.length || !window.confirm(`将 ${selected.length} 张图片移到废纸篓？`)) return;
+
+    batchInProgress.current = true;
+    setBatchMessage('正在移到废纸篓…');
+    const deleted = [];
+    try {
+      for (const item of selected) {
+        const result = await invoke(CHANNELS.TRASH_IMAGE, item.path).catch(() => null);
+        if (result?.success) deleted.push(item.key);
+      }
+      setDeletedKeys(previous => new Set([...previous, ...deleted]));
+      const failed = selected.length - deleted.length;
+      setBatchMessage(`已移到废纸篓 ${deleted.length} 张${failed ? ` · 失败 ${failed} 张` : ''}`);
+      if (deleted.length) reload();
+    } finally {
+      batchInProgress.current = false;
+    }
+  };
+
+  useEffect(() => { setBatchMessage(''); }, [gridScope]);
+
+  const dragImage = (event, item) => {
+    event.preventDefault();
+    if (event.target.closest?.('button') || batchInProgress.current) return;
+    startImageDrag(multi.selectedKeys.has(item.key) ? multi.selectedPaths : [itemAbsolutePath(item)]);
+  };
+
   const folderEntry = {
     path: albumPath,
     name: title,
@@ -359,7 +403,14 @@ export default function FolderPage({
     const onKey = (event) => {
       // 查看器与输入框自己处理按键；Esc 统一由 App 的层级入口处理。
       if (viewerIndex !== null) return;
-      if (isEditableTarget(event.target)) return;
+      if (isEditableTarget(event.target) || event.isComposing) return;
+      if (viewMode === 'grid' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+        && (event.key === 'Delete' || event.key === 'Backspace') && multi.selectedKeys.size
+        && document.activeElement?.closest?.('.image-selection-grid') && !menu) {
+        event.preventDefault();
+        if (!event.repeat) void trashSelection();
+        return;
+      }
 
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
       if (!plain) return;
@@ -445,7 +496,7 @@ export default function FolderPage({
   }, [
     selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, images,
     isAlbum, siblings, siblingIndex,
-    onOpenFolder, source.rootPath, toggleItemFavorite, multi.clear
+    onOpenFolder, source.rootPath, toggleItemFavorite, multi.clear, multi.selectedKeys, trashSelection, menu
   ]);
 
   // 选中项滚动到可视区
@@ -571,6 +622,9 @@ export default function FolderPage({
         }
       }
     );
+    if (viewMode === 'grid' && multi.selectedKeys.has(item.key)) {
+      items.push({ key: 'trash-selection', label: '移到废纸篓', onSelect: trashSelection });
+    }
     return items;
   };
 
@@ -609,7 +663,11 @@ export default function FolderPage({
         {ready && filtered.length > 0 && viewMode === 'grid' ? (
           <VirtualGrid
             items={filtered}
-            selection={{ ...multi, clear: () => { multi.clear(); setSelectedKey(''); } }}
+            preservePositionScope={gridScope}
+            selection={{ ...multi,
+              clear: () => { multi.clear(); setSelectedKey(''); setBatchMessage(''); },
+              setBoxSelection: (keys) => { multi.setBoxSelection(keys); setBatchMessage(''); }
+            }}
             minItemWidth={windowWidth < 760
               ? Math.max(200, DENSITIES[density].minWidth)
               : DENSITIES[density].minWidth}
@@ -626,6 +684,7 @@ export default function FolderPage({
                 coverMode={settings.folderCoverMode}
                 favorited={isItemFavorited(item)}
                 onClick={handleGridClick}
+                onDragStart={item.kind === 'image' ? dragImage : undefined}
                 onToggleFavorite={toggleItemFavorite}
                 onContextMenu={(event, target) => setMenu({
                   point: { x: event.clientX, y: event.clientY },
@@ -660,7 +719,7 @@ export default function FolderPage({
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

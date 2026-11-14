@@ -11,3 +11,5 @@
 4. **交付。** 跑相关回归、完整测试及 `npm run build`，用同尺寸截图检查选中态和右键入口，并保留上述 Mac 操作证据。同步 minor 版本及 CHANGELOG，安装到 `/Applications/Photo Album Viewer.app`，核对安装版本并运行验收。完成后本地提交。
 
 用户批准本计划后进入实施。若 Finder 同卷拖放无法保证保留源文件，先记录实测证据并回准备阶段确认交互。
+
+2026-11-14 用户回复「批准」。4.14.0 实施、构建和安装完成，见 [验收记录](acceptance/evidence/folder-trash-drag/verification.md)。

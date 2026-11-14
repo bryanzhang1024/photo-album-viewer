@@ -38,6 +38,7 @@ try {
     SHOW_IN_FOLDER: 'show-in-folder',
     COPY_IMAGE_TO_CLIPBOARD: 'copy-image-to-clipboard',
     COPY_IMAGES_TO_CLIPBOARD: 'copy-images-to-clipboard',
+    DRAG_IMAGES: 'drag-images',
     TRASH_IMAGE: 'trash-image',
     CREATE_NEW_WINDOW: 'create-new-window',
     CREATE_NEW_INSTANCE: 'create-new-instance',
@@ -152,7 +153,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke(channel, ...args);
   },
   send(channel, ...args) {
-    ensureListenChannel(channel);
+    if (channel !== CHANNELS.DRAG_IMAGES) ensureListenChannel(channel);
     ipcRenderer.send(channel, ...args);
   },
   on(channel, listener) {

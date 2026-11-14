@@ -25,6 +25,7 @@ export default function VirtualGrid({
   selection = null,
   sectionBoundary = null,
   scrollToIndex = null,
+  preservePositionScope = null,
   renderItem
 }) {
   const ref = useRef(null);
@@ -58,6 +59,30 @@ export default function VirtualGrid({
   const rowTop = row => PAD_TOP + row * rowHeight + (boundary !== null && row >= splitRows ? 30 : 0);
   const rowAtOffset = top => Math.max(0, Math.floor((top - PAD_TOP - (boundary !== null && top >= PAD_TOP + splitRows * rowHeight ? 30 : 0)) / rowHeight));
   const totalHeight = rows * rowHeight + PAD_TOP + (boundary !== null ? 30 : 0);
+  const previousPosition = useRef(null);
+  useLayoutEffect(() => {
+    const previous = previousPosition.current;
+    previousPosition.current = { items, scope: preservePositionScope };
+    const el = ref.current;
+    if (preservePositionScope === null || previous?.scope !== preservePositionScope
+      || previous.items.length <= items.length || !el || !scrollTop) return;
+
+    const indices = new Map(items.map((item, index) => [item.key, index]));
+    const first = rowStart(rowAtOffset(scrollTop));
+    let anchor = first;
+    while (anchor < previous.items.length && !indices.has(previous.items[anchor].key)) anchor++;
+    if (anchor === previous.items.length) {
+      anchor = first - 1;
+      while (anchor >= 0 && !indices.has(previous.items[anchor].key)) anchor--;
+    }
+    if (anchor < 0) return;
+
+    const index = indices.get(previous.items[anchor].key);
+    const offset = scrollTop - rowTop(rowForIndex(first));
+    const top = rowTop(rowForIndex(index)) + offset;
+    el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    setScrollTop(el.scrollTop);
+  }, [items, preservePositionScope, scrollTop, columns, rowHeight, boundary]);
   const completedJump = useRef(null);
   useEffect(() => {
     const target = typeof scrollToIndex === 'object' ? scrollToIndex?.index : scrollToIndex;
@@ -172,10 +197,10 @@ export default function VirtualGrid({
       onPointerDown={event => {
         if (!selection || event.button !== 0) return;
         suppressClick.current = false;
+        const el = event.currentTarget;
+        if (!event.target.closest?.('button')) el.focus({ preventScroll: true });
         if (event.target.closest?.('.grid-card')) return;
         event.preventDefault();
-        const el = event.currentTarget;
-        el.focus({ preventScroll: true });
         const bounds = el.getBoundingClientRect();
         drag.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top, moved: false };
         el.setPointerCapture?.(event.pointerId);

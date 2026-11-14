@@ -20,7 +20,8 @@ export default function GridCard({
   coverMode = 'auto',
   onClick,
   onToggleFavorite,
-  onContextMenu
+  onContextMenu,
+  onDragStart
 }) {
   const isFolder = item.kind === 'folder';
   return (
@@ -39,6 +40,7 @@ export default function GridCard({
         : <Thumb rootPath={rootPath} relativePath={item.relativePath} />}
       onClick={(event) => onClick?.(item, event)}
       onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(item) : undefined}
+      onDragStart={onDragStart ? (event) => onDragStart(event, item) : undefined}
       onContextMenu={onContextMenu ? (event) => onContextMenu(event, item) : undefined}
     />
   );

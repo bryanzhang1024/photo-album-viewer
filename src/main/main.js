@@ -1297,6 +1297,22 @@ ipcMain.handle(CHANNELS.COPY_IMAGES_TO_CLIPBOARD, async (event, inputPaths) => {
   }
 });
 
+// Native file drag exposes original files to the receiving app.
+ipcMain.on(CHANNELS.DRAG_IMAGES, async (event, inputPaths) => {
+  try {
+    if (process.platform !== 'darwin' || !Array.isArray(inputPaths) || !inputPaths.length) return;
+    const files = [...new Set(inputPaths.map(normalizeAbsolutePath))];
+    for (const file of files) {
+      if (!file || !LOCAL_IMAGE_EXTENSIONS.has(path.extname(file).toLowerCase())
+        || !(await assertApprovedPath(file)) || !(await fs.promises.stat(file)).isFile()) return;
+    }
+    const icon = await app.getFileIcon(files[0], { size: 'normal' });
+    if (!event.sender.isDestroyed() && !icon.isEmpty()) event.sender.startDrag({ files, icon });
+  } catch (error) {
+    console.warn('无法开始原图拖放:', error.message);
+  }
+});
+
 // 复制图片到剪贴板
 ipcMain.handle(CHANNELS.COPY_IMAGE_TO_CLIPBOARD, async (event, filePath, mode = 'image') => {
   const request = ++clipboardWriteRequest;
