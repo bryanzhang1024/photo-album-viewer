@@ -5,16 +5,22 @@ const isEditable = target => Boolean(target?.isContentEditable
   || target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]'));
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
-export default function useImageMultiSelection({ items, scopeKey, enabled = true }) {
+export default function useImageMultiSelection({ items, scopeKey, fallbackKey, enabled = true }) {
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [message, setMessage] = useState('');
   const anchor = useRef(null);
   const copyGeneration = useRef(0);
   const selectableKeys = useMemo(() => new Set(items.map(item => item.key)), [items]);
-  const selectedPaths = useMemo(() => [...new Set(items.filter(item => selectedKeys.has(item.key)).map(item => item.path))], [items, selectedKeys]);
+  const selectedItems = useMemo(() => selectedKeys.size
+    ? items.filter(item => selectedKeys.has(item.key)) : [], [items, selectedKeys]);
+  const selectedPaths = useMemo(() => [...new Set(selectedItems.map(item => item.path))], [selectedItems]);
+  const fallbackItem = useMemo(() => !selectedKeys.size && fallbackKey
+    ? items.find(item => item.key === fallbackKey) : null, [items, selectedKeys.size, fallbackKey]);
+  const actionItems = fallbackItem ? [fallbackItem] : selectedItems;
+  const copyPaths = useMemo(() => fallbackItem ? [fallbackItem.path] : selectedPaths, [fallbackItem, selectedPaths]);
 
   const clear = useCallback(() => {
-    setSelectedKeys(new Set());
+    setSelectedKeys(previous => previous.size ? new Set() : previous);
     anchor.current = null;
     copyGeneration.current++;
     setMessage('');
@@ -61,12 +67,12 @@ export default function useImageMultiSelection({ items, scopeKey, enabled = true
   useEffect(() => {
     if (!enabled) return undefined;
     const onCopy = event => {
-      if (!selectedPaths.length || isEditable(document.activeElement) || isEditable(event.target)
+      if (!copyPaths.length || isEditable(document.activeElement) || isEditable(event.target)
         || document.querySelector('[role="dialog"]')) return;
       event.preventDefault();
       const generation = ++copyGeneration.current;
       setMessage('正在复制…');
-      invoke(CHANNELS.COPY_IMAGES_TO_CLIPBOARD, selectedPaths)
+      invoke(CHANNELS.COPY_IMAGES_TO_CLIPBOARD, copyPaths)
         .then(result => {
           if (!result?.success) throw new Error(result?.error || '未能写入系统剪贴板');
           if (generation === copyGeneration.current) setMessage(`已复制 ${result.count} 张原图`);
@@ -83,7 +89,7 @@ export default function useImageMultiSelection({ items, scopeKey, enabled = true
       window.removeEventListener('copy', onCopy);
       copyGeneration.current++;
     };
-  }, [enabled, selectedPaths, clear]);
+  }, [enabled, copyPaths]);
 
-  return { selectedKeys, selectableKeys, selectedPaths, message, handleClick, setBoxSelection, clear };
+  return { selectedKeys, selectableKeys, selectedPaths, actionItems, message, handleClick, setBoxSelection, clear };
 }

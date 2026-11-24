@@ -58,12 +58,12 @@ function createFolderCoverService({
    * @returns {Promise<{samples: string[], dirsVisited: number, truncated: boolean}>}
    *          samples 是相对来源根的 portable 路径，可直接喂给缩略图管线。
    */
-  async function findCover(absoluteRoot, relativePath = '') {
+  async function findCover(absoluteRoot, relativePath = '', mtimeMs) {
     const segments = splitPortableRelativePath(relativePath);
     const key = `${absoluteRoot}\u0000${relativePath}`;
     const cached = cache.get(key);
-    if (cached?.expiresAt > Date.now()) return cached.result;
-    const entry = {};
+    if (cached?.expiresAt > Date.now() && cached.mtimeMs === mtimeMs) return cached.result;
+    const entry = { mtimeMs };
     remember(key, entry);
 
     const samples = [];

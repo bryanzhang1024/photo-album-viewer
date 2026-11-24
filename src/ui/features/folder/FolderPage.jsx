@@ -20,7 +20,7 @@ import {
 } from '../../data/favorites';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
-import { openExternal } from '../../data/files';
+import { fileKindLabel, openExternal } from '../../data/files';
 import {
   DENSITY_LEVELS as DENSITIES,
   getFolderSort, setFolderSort, defaultSortDirection, getFolderDensity, setFolderDensity
@@ -48,6 +48,23 @@ function fitStorageKey(sourceId, relativePath) {
   return `pav.fit.v1:${sourceId}:${relativePath}`;
 }
 
+function compareWith(key, direction) {
+  const sign = direction === 'desc' ? -1 : 1;
+  return (left, right) => {
+    const a = key === 'kind' ? fileKindLabel(left) : left[key];
+    const b = key === 'kind' ? fileKindLabel(right) : right[key];
+    if (key === 'name' || key === 'kind') {
+      return sign * String(a ?? '').localeCompare(String(b ?? ''), 'zh-Hans-CN', { numeric: true });
+    }
+    const missingA = a === undefined || a === null || Number.isNaN(a);
+    const missingB = b === undefined || b === null || Number.isNaN(b);
+    if (missingA && missingB) return 0;
+    if (missingA) return 1;
+    if (missingB) return -1;
+    return sign * (a - b);
+  };
+}
+
 export default function FolderPage({
   source,
   relativePath,
@@ -69,14 +86,17 @@ export default function FolderPage({
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
   const ready = status === 'ready';
+  const query = searchQuery.trim().toLowerCase();
+  const searching = query.length > 0;
   const { files: otherFiles, reload: reloadOtherFiles } = useOtherFiles(source, relativePath, {
-    enabled: viewMode === 'list' || (
+    enabled: viewMode === 'list' || searching || (
       ready && snapshotSourceId === source.sourceId && snapshotPath === relativePath && items.length === 0
     )
   });
   const [sortState, setSortState] = useState(() => getFolderSort(source.sourceId, relativePath));
   const [density, setDensity] = useState(() => getFolderDensity(source.sourceId, relativePath));
   const [selectedKey, setSelectedKey] = useState('');
+  const [scrollRequest, setScrollRequest] = useState(null);
   const [viewerIndex, setViewerIndex] = useState(null);
   const [deletedKeys, setDeletedKeys] = useState(() => new Set());
   const batchInProgress = useRef(false);
@@ -93,39 +113,23 @@ export default function FolderPage({
   // 排序：文件夹层与照片层各用自己可用的字段；文件夹始终置顶；缺失值排最后。
   const sorted = useMemo(() => {
     const { field, direction } = sortState;
-    const sign = direction === 'desc' ? -1 : 1;
     const folderField = ['name', 'imageCount', 'childCount', 'mtimeMs'].includes(field) ? field : 'name';
     const imageField = ['name', 'size', 'mtimeMs'].includes(field) ? field : 'name';
-
-    const compareWith = (key) => (left, right) => {
-      const a = left[key];
-      const b = right[key];
-      if (key === 'name') {
-        return sign * String(a ?? '').localeCompare(String(b ?? ''), 'zh-Hans-CN', { numeric: true });
-      }
-      const missingA = a === undefined || a === null || Number.isNaN(a);
-      const missingB = b === undefined || b === null || Number.isNaN(b);
-      if (missingA && missingB) return 0;
-      if (missingA) return 1;
-      if (missingB) return -1;
-      return sign * (a - b);
-    };
 
     // 「混合」分组：只有名称/日期这类两层都有的字段才允许文件夹与图片混排；
     // 按张数/大小排序时仍保持文件夹在前，否则拿两种单位互相比较没有意义。
     if (settings.homeSortGrouping === 'mixed' && (field === 'name' || field === 'mtimeMs')) {
-      return [...items].sort(compareWith(field));
+      return [...items].sort(compareWith(field, direction));
     }
-    const folders = items.filter((item) => item.kind === 'folder').sort(compareWith(folderField));
-    const images = items.filter((item) => item.kind === 'image').sort(compareWith(imageField));
+    const folders = items.filter((item) => item.kind === 'folder').sort(compareWith(folderField, direction));
+    const images = items.filter((item) => item.kind === 'image').sort(compareWith(imageField, direction));
     return [...folders, ...images];
   }, [items, sortState, settings.homeSortGrouping]);
 
   const filtered = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
     return sorted.filter((item) => !deletedKeys.has(item.key)
       && (!query || String(item.name).toLowerCase().includes(query)));
-  }, [sorted, searchQuery, deletedKeys]);
+  }, [sorted, query, deletedKeys]);
 
   // Drop optimistic removals once the directory snapshot reflects them.
   useEffect(() => {
@@ -139,10 +143,12 @@ export default function FolderPage({
 
   // 搜索也覆盖非图片文件（列表「其他文件」段），与规格 D06/S09 一致。
   const filteredOtherFiles = useMemo(() => {
-    const query = String(searchQuery || '').trim().toLowerCase();
-    if (!query) return otherFiles;
-    return otherFiles.filter((file) => String(file.name).toLowerCase().includes(query));
-  }, [otherFiles, searchQuery]);
+    const { field, direction } = sortState;
+    // In a mixed folder the same columns show type and size for other files.
+    const fileField = field === 'imageCount' ? 'kind' : field === 'childCount' ? 'size' : field;
+    const matches = otherFiles.filter(file => !query || file.name.toLowerCase().includes(query));
+    return matches.sort(compareWith(fileField, direction));
+  }, [otherFiles, query, sortState]);
 
   const images = useMemo(
     () => sorted
@@ -173,6 +179,7 @@ export default function FolderPage({
   const multi = useImageMultiSelection({
     items: selectableImages,
     scopeKey: gridScope,
+    fallbackKey: selectedKey,
     enabled: viewMode === 'grid' && viewerIndex === null
   });
 
@@ -208,10 +215,9 @@ export default function FolderPage({
   const folders = ready ? snapshot.facts.childDirectoryCount : 0;
   const totalImages = ready ? images.length : 0;
   const otherCount = filteredOtherFiles.length;
-  const searching = String(searchQuery || '').trim().length > 0;
   const countText = ready
     ? (searching
-      ? `${formatCount(filtered.length)} 个结果 · 搜索范围：当前文件夹`
+      ? `${formatCount(filtered.length + otherCount)} 个结果 · 搜索范围：当前文件夹`
       : (folders > 0
         ? `${formatCount(folders)} 个文件夹${totalImages > 0 ? ` · ${formatCount(totalImages)} 张图片` : ''}${otherCount > 0 ? ` · ${otherCount} 个其他文件` : ''}`
         : `${formatCount(totalImages)} 张照片${otherCount > 0 ? ` · ${otherCount} 个其他文件` : ''}`))
@@ -284,7 +290,7 @@ export default function FolderPage({
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
   const trashSelection = async () => {
     if (batchInProgress.current) return;
-    const selected = selectableImages.filter(item => multi.selectedKeys.has(item.key));
+    const selected = multi.actionItems;
     if (!selected.length || !window.confirm(`将 ${selected.length} 张图片移到废纸篓？`)) return;
 
     batchInProgress.current = true;
@@ -410,9 +416,13 @@ export default function FolderPage({
       }
       const file = filteredOtherFiles.find((entry) => `file:${entry.name}` === key);
       if (file) {
-        openExternal(albumImageAbsolutePath(source.rootPath, file.name))
+        openExternal(albumImageAbsolutePath(albumPath, file.name))
           .catch((reason) => window.alert(reason?.message || '打开文件失败'));
       }
+    };
+    const selectRow = (keys, index) => {
+      setSelectedKey(keys[index]);
+      setScrollRequest({ scope: gridScope, index, align: 'nearest' });
     };
     const moveSelection = (step) => {
       const keys = rowKeys();
@@ -421,20 +431,21 @@ export default function FolderPage({
       let next;
       if (current < 0) next = step > 0 ? 0 : keys.length - 1;
       else next = Math.min(keys.length - 1, Math.max(0, current + step));
-      setSelectedKey(keys[next]);
+      selectRow(keys, next);
     };
     const jumpSelection = (toEnd) => {
       const keys = rowKeys();
       if (keys.length === 0) return;
-      setSelectedKey(toEnd ? keys[keys.length - 1] : keys[0]);
+      selectRow(keys, toEnd ? keys.length - 1 : 0);
     };
     const onKey = (event) => {
       // 查看器与输入框自己处理按键；Esc 统一由 App 的层级入口处理。
       if (viewerIndex !== null) return;
       if (isEditableTarget(event.target) || event.isComposing) return;
       if (viewMode === 'grid' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-        && (event.key === 'Delete' || event.key === 'Backspace') && multi.selectedKeys.size
-        && document.activeElement?.closest?.('.image-selection-grid') && !menu) {
+        && (event.key === 'Delete' || event.key === 'Backspace') && multi.actionItems.length
+        && (!multi.selectedKeys.size || document.activeElement?.closest?.('.image-selection-grid'))
+        && !menu && !document.querySelector('[role="dialog"]')) {
         event.preventDefault();
         if (!event.repeat) void trashSelection();
         return;
@@ -494,7 +505,7 @@ export default function FolderPage({
       const lower = event.key.toLowerCase();
       const absolutePath = item
         ? itemAbsolutePath(item)
-        : albumImageAbsolutePath(source.rootPath, file.name);
+        : albumImageAbsolutePath(albumPath, file.name);
 
       if (lower === 'c' && item) {
         event.preventDefault();
@@ -522,16 +533,9 @@ export default function FolderPage({
   }, [
     selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, viewerImages,
     isAlbum, siblings, siblingIndex,
-    onOpenFolder, source.rootPath, toggleItemFavorite, multi.clear, multi.selectedKeys, trashSelection, menu
+    onOpenFolder, source.rootPath, albumPath, toggleItemFavorite, multi.clear, multi.selectedKeys,
+    multi.actionItems, trashSelection, menu, gridScope
   ]);
-
-  // 选中项滚动到可视区
-  useEffect(() => {
-    if (!selectedKey) return;
-    const selector = `[data-key="${String(selectedKey).replace(/["\\]/g, '\\$&')}"]`;
-    document.querySelector(selector)?.scrollIntoView?.({ block: 'nearest' });
-  }, [selectedKey]);
-
 
   const controls = (
     <>
@@ -648,7 +652,7 @@ export default function FolderPage({
         }
       }
     );
-    if (viewMode === 'grid' && multi.selectedKeys.has(item.key)) {
+    if (viewMode === 'grid' && multi.actionItems.some(selected => selected.key === item.key)) {
       items.push({ key: 'trash-selection', label: '移到废纸篓', onSelect: trashSelection });
     }
     return items;
@@ -680,15 +684,18 @@ export default function FolderPage({
             <button className="btn-primary" type="button" onClick={() => onSearchChange?.('')}>清除搜索</button>
           </div>
         ) : null}
-        {ready && filtered.length === 0 && !searching && otherCount > 0 && viewMode === 'grid' ? (
+        {ready && filtered.length === 0 && otherCount > 0 && viewMode === 'grid' ? (
           <div className="folder-state">
-            <div>这个文件夹里没有可显示的图片或子文件夹。</div>
+            <div>{searching
+              ? `找到 ${formatCount(otherCount)} 个其他文件，网格只显示图片和子文件夹。`
+              : '这个文件夹里没有可显示的图片或子文件夹。'}</div>
             <button className="btn-primary" type="button" onClick={() => onViewModeChange('list')}>用列表查看</button>
           </div>
         ) : null}
         {ready && filtered.length > 0 && viewMode === 'grid' ? (
           <VirtualGrid
             items={filtered}
+            scrollToIndex={scrollRequest?.scope === gridScope ? scrollRequest : null}
             preservePositionScope={gridScope}
             selection={{ ...multi,
               clear: () => { multi.clear(); setSelectedKey(''); setBatchMessage(''); },
@@ -723,6 +730,7 @@ export default function FolderPage({
         {ready && (filtered.length > 0 || filteredOtherFiles.length > 0) && viewMode === 'list' ? (
           <FolderList
             items={filtered}
+            scrollToIndex={scrollRequest?.scope === gridScope ? scrollRequest : null}
             otherFiles={filteredOtherFiles}
             rootPath={source.rootPath}
             selectedKey={selectedKey}
@@ -739,7 +747,7 @@ export default function FolderPage({
             onSelect={(item) => setSelectedKey(item.key)}
             onOpen={handleOpen}
             onOpenFile={(file) => {
-              openExternal(albumImageAbsolutePath(source.rootPath, file.name))
+              openExternal(albumImageAbsolutePath(albumPath, file.name))
                 .catch((reason) => window.alert(reason?.message || '打开文件失败'));
             }}
           />

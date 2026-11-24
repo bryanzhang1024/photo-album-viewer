@@ -10,20 +10,20 @@ const EMPTY_SAMPLES = [];
  * 容器目录自己没图时按需向下找（有预算、带缓存）。
  */
 export default function FolderCover({ item, rootPath, coverMode = 'auto' }) {
-  const { relativePath, coverSamples = EMPTY_SAMPLES, coverRevision } = item;
+  const { relativePath, coverSamples = EMPTY_SAMPLES, coverRevision, childCount, mtimeMs } = item;
   const [samples, setSamples] = useState(() => coverSamples.slice(0, 4));
 
   useEffect(() => {
     setSamples(coverSamples.slice(0, 4));
-    if (coverSamples.length >= 3) return undefined;
+    if (coverSamples.length >= 3 || childCount === 0) return undefined;
     let alive = true;
-    loadFolderCover({ rootPath }, relativePath).then((next) => {
+    loadFolderCover({ rootPath }, relativePath, mtimeMs).then((next) => {
       if (alive && next.length > coverSamples.length) setSamples(next.slice(0, 4));
     });
     return () => {
       alive = false;
     };
-  }, [relativePath, rootPath, coverSamples, coverRevision]);
+  }, [relativePath, rootPath, coverSamples, coverRevision, childCount, mtimeMs]);
 
   const collage = coverMode === 'collage' || (coverMode !== 'single' && item.childCount > 0);
   if (collage && samples.length >= 3) {

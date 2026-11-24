@@ -47,7 +47,7 @@ function installSnapshots(resolver) {
         const sourceId = payload?.ref?.sourceId;
         const relativePath = payload?.ref?.relativePath || '';
         const data = resolver({ sourceId, relativePath });
-        if (data instanceof Error) throw data;
+        if (data instanceof Error) return { ok: false, error: { code: data.code, message: data.message } };
         return { ok: true, data };
       }
       return { ok: true, data: {} };
@@ -112,15 +112,45 @@ describe('「文件夹」页 · 接着看', () => {
   test('记录对应的文件夹读不到时，卡片撤掉并清掉记录', async () => {
     recordLocation('src_a', '已经删掉的套图', Date.now() - 1000);
     installSnapshots(({ relativePath }) => {
-      if (relativePath === '已经删掉的套图') return new Error('目录不存在');
+      if (relativePath === '已经删掉的套图') return Object.assign(new Error('目录不存在'), { code: 'ENOENT' });
       return snapshot('');
     });
 
     renderPage();
 
     await waitFor(() => expect(document.querySelectorAll('.resume-card')).toHaveLength(0));
-    expect(listRecentLocations()).toEqual([]);
+    await waitFor(() => expect(listRecentLocations()).toEqual([]));
     expect(await screen.findByText('还没有打开过文件夹')).toBeInTheDocument();
+  });
+
+  test('外接盘离线时保留接着看，盘恢复后重试可打开原位置', async () => {
+    recordLocation('src_a', '套图甲', Date.now() - 1000);
+    let online = false;
+    installSnapshots(({ sourceId, relativePath }) => (
+      sourceId === 'src_a' && !online
+        ? Object.assign(new Error('未挂载'), { code: 'ENOENT' })
+        : snapshot(relativePath)
+    ));
+    const onOpenLocation = jest.fn();
+    renderPage({ onOpenLocation });
+    const retry = await screen.findByRole('button', { name: '重试' });
+    await waitFor(() => expect(document.querySelector('.resume-card')).toBeNull());
+    expect(listRecentLocations()).toEqual([expect.objectContaining({ relativePath: '套图甲' })]);
+
+    online = true;
+    await userEvent.click(retry);
+    await userEvent.click(await screen.findByRole('button', { name: /套图甲/ }));
+    expect(onOpenLocation).toHaveBeenCalledWith('src_a', '套图甲');
+  });
+
+  test('来源在线但子目录遇到临时 I/O 错误时也保留接着看', async () => {
+    recordLocation('src_a', '暂时读不到', Date.now());
+    installSnapshots(({ relativePath }) => relativePath
+      ? Object.assign(new Error('暂时读不到'), { code: 'IO_ERROR' })
+      : snapshot(''));
+    renderPage();
+    await waitFor(() => expect(document.querySelector('.resume-card')).toBeNull());
+    expect(listRecentLocations()).toEqual([expect.objectContaining({ relativePath: '暂时读不到' })]);
   });
 
   test('来源已被移除时不再画它的卡', async () => {
@@ -198,6 +228,23 @@ describe('「文件夹」页 · 最近有变化', () => {
     await waitFor(() => expect(document.querySelectorAll('.feed-row:not(.feed-skeleton)').length).toBe(1));
     const rows = document.querySelectorAll('.feed-row:not(.feed-skeleton)');
     expect(rows[0].textContent).toContain('自留套图');
+  });
+
+  test('刚更新的子目录单独登记后只显示一次，打开的是新来源根', async () => {
+    const nestedAlias = { ...SOURCE_NESTED, rootPath: '/alias/n' };
+    installSnapshots(({ sourceId }) => sourceId === 'src_a'
+      ? { ...snapshot('', [child('n')]), locator: { absolutePath: '/A', realPath: '/A' } }
+      : {
+        ...snapshot('', [], [{ relativePath: '1.jpg', name: '1.jpg', mtimeMs: Date.now() }]),
+        locator: { absolutePath: nestedAlias.rootPath, realPath: '/A/n' },
+        name: 'n'
+      });
+    const onOpenLocation = jest.fn();
+    renderPage({ sources: [SOURCE_A, nestedAlias], onOpenLocation });
+    const row = await screen.findByRole('button', { name: /N-库/ });
+    expect(document.querySelectorAll('.feed-row:not(.feed-skeleton)')).toHaveLength(1);
+    await userEvent.click(row);
+    expect(onOpenLocation).toHaveBeenCalledWith(nestedAlias.sourceId, '');
   });
 
   test('读取中先给骨架，读不到的位置只在页脚提示', async () => {

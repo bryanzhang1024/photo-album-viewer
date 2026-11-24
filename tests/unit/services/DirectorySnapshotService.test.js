@@ -168,7 +168,7 @@ describe('DirectorySnapshotService', () => {
     });
     expect(Object.keys(snapshot).sort()).toEqual([
       'approximate', 'children', 'completeness', 'contractVersion', 'directMedia', 'facts',
-      'locator', 'name', 'observedAt', 'ref', 'revision', 'status'
+      'locator', 'mtimeMs', 'name', 'observedAt', 'ref', 'revision', 'status'
     ]);
     expect(snapshot).not.toHaveProperty('success');
     expect(snapshot).not.toHaveProperty('nodes');
@@ -549,6 +549,74 @@ describe('DirectorySnapshotService', () => {
     expect(calls.filter(([kind]) => kind === 'readdir').length).toBeGreaterThan(firstReads);
   });
 
+  test('读取变动的子目录后，父目录即使自身 mtime 不变也刷新卡片', async () => {
+    const directories = new Map([['/photos', ['album']], ['/photos/album', ['old.jpg']]]);
+    const stats = new Map([
+      ['/photos', createStats('directory')],
+      ['/photos/album', createStats('directory', { mtimeMs: 100 })],
+      ['/photos/album/old.jpg', createStats('file')]
+    ]);
+    const io = createMappedFs({ directories, stats });
+    const service = loadService({ fsApi: { ...io, realpath: async () => '/canonical/photos' } });
+    const parent = resolveRoot(service);
+    const child = resolveRoot(service, { ref: { relativePath: 'album' } });
+    const initial = await service.scanDirectorySnapshot(parent);
+    expect(initial.children[0].facts.directMediaCount).toBe(1);
+
+    directories.set('/photos/album', ['new.jpg', 'new2.jpg']);
+    stats.set('/photos/album', createStats('directory', { mtimeMs: 200 }));
+    stats.set('/photos/album/new.jpg', createStats('file'));
+    stats.set('/photos/album/new2.jpg', createStats('file'));
+    await service.scanDirectorySnapshot(child);
+
+    const updated = await service.scanDirectorySnapshot(parent);
+    expect(updated.children[0]).toMatchObject({
+      mtimeMs: 200,
+      facts: { directMediaCount: 2 },
+      approximate: { coverSamples: ['album/new.jpg', 'album/new2.jpg'] }
+    });
+    expect(updated.locator.realPath).toBe('/canonical/photos');
+    expect(updated.mtimeMs).toBe(OBSERVED_AT);
+  });
+
+  test('较早开始的父目录扫描不能把子目录刷新前的卡片写回缓存', async () => {
+    const childPath = '/photos/album';
+    const directories = new Map([['/photos', ['album']], [childPath, ['old.jpg']]]);
+    const stats = new Map([
+      ['/photos', createStats('directory')],
+      [childPath, createStats('directory', { mtimeMs: 100 })],
+      [childPath + '/old.jpg', createStats('file')],
+      [childPath + '/new.jpg', createStats('file')]
+    ]);
+    const io = createMappedFs({ directories, stats });
+    let finishOldRead;
+    const service = loadService({
+      fsApi: {
+        ...io,
+        readdir(target) {
+          if (target === childPath && !finishOldRead) {
+            return new Promise(resolve => { finishOldRead = () => resolve(['old.jpg']); });
+          }
+          return io.readdir(target);
+        }
+      }
+    });
+    const parent = resolveRoot(service);
+    const child = resolveRoot(service, { ref: { relativePath: 'album' } });
+    const oldParent = service.scanDirectorySnapshot(parent);
+    await waitForCondition(() => finishOldRead, 'parent did not start reading the child');
+
+    directories.set(childPath, ['new.jpg']);
+    stats.set(childPath, createStats('directory', { mtimeMs: 200 }));
+    await service.scanDirectorySnapshot(child, { useCache: false });
+    finishOldRead();
+    await oldParent;
+
+    const updated = await service.scanDirectorySnapshot(parent);
+    expect(updated.children[0].approximate.coverSamples).toEqual(['album/new.jpg']);
+    expect(updated.children[0].mtimeMs).toBe(200);
+  });
+
   test('readdir 带类型时，子目录里的文件不再逐个 stat', async () => {
     const dirent = (name, isDir) => ({
       name,
@@ -607,6 +675,7 @@ describe('DirectorySnapshotService', () => {
           throw createIoError('ENOENT');
         },
         async stat(target) {
+          if (target === '/photos') return createStats('directory');
           if (!firstStatStarted) {
             firstStatStarted = true;
             await firstStatGate;

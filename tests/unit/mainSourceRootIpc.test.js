@@ -349,7 +349,7 @@ describe('SourceRoot V1 IPC', () => {
     expect(WindowService.createWindow).not.toHaveBeenCalled();
   });
 
-  test('startup --folder opens from the existing macOS computer root', async () => {
+  test('startup --folder opens at the approved folder, not the old macOS computer root', async () => {
     const originalArgv = process.argv;
     process.argv = ['electron', '.', '--folder', '/Photos/Startup'];
     mockMissingApprovedRootsFile();
@@ -357,9 +357,10 @@ describe('SourceRoot V1 IPC', () => {
       isDirectory: () => true
     });
     const approvedRootsWrite = mockApprovedRootsWriteAsync();
-    const source = createSourceRootV1({ label: '电脑', rootPath: '/' });
-    const listSourceRoots = jest.fn().mockResolvedValue([source]);
-    const saveSourceRoot = jest.fn();
+    const legacySource = createSourceRootV1({ label: '电脑', rootPath: '/' });
+    const source = createSourceRootV1({ label: 'Startup', rootPath: '/Photos/Startup' });
+    const listSourceRoots = jest.fn().mockResolvedValue([legacySource]);
+    const saveSourceRoot = jest.fn().mockResolvedValue({ source });
 
     try {
       setupMainProcess({
@@ -374,12 +375,19 @@ describe('SourceRoot V1 IPC', () => {
       await flushMainReady();
 
       expect(listSourceRoots).toHaveBeenCalled();
-      expect(saveSourceRoot).not.toHaveBeenCalled();
-      // 整盘根来源会被移除，启动参数里的具体目录会被登记为允许目录
+      expect(saveSourceRoot.mock.calls).toEqual([[{
+        sourceId: null, rootPath: '/Photos/Startup', label: null
+      }]]);
       expect(approvedRootStat).toHaveBeenCalledWith('/Photos/Startup');
+      expect(approvedRootStat).not.toHaveBeenCalledWith('/');
+      expect(approvedRootsWrite).toHaveBeenCalledWith(
+        path.join('/mock/userData', 'approved-roots-v3.json'),
+        expect.stringContaining('/Photos/Startup'),
+        'utf8'
+      );
       expect(WindowService.createWindow).toHaveBeenCalledWith({
         sourceId: source.sourceId,
-        relativePath: 'Photos/Startup',
+        relativePath: '',
         viewMode: 'browse',
         initialMediaRelativePath: null
       });
@@ -410,11 +418,8 @@ describe('SourceRoot V1 IPC', () => {
 
       await flushMainReady();
 
-      expect(saveSourceRoot).toHaveBeenCalledWith({
-        sourceId: null,
-        rootPath: '/',
-        label: '电脑'
-      });
+      expect(approvedRootStat).toHaveBeenCalledWith('/Photos/Startup-Fallback');
+      expect(saveSourceRoot).not.toHaveBeenCalled();
       expect(WindowService.createWindow).toHaveBeenCalledWith(null);
     } finally {
       process.argv = originalArgv;
@@ -582,8 +587,7 @@ describe('SourceRoot V1 IPC', () => {
 
   test('second-instance --folder rejects a path that cannot be validated', async () => {
     const appHandlers = new Map();
-    const source = createSourceRootV1({ label: '电脑', rootPath: '/' });
-    const saveSourceRoot = jest.fn().mockResolvedValue({ source, created: true });
+    const saveSourceRoot = jest.fn();
     const registrationError = Object.assign(new Error('registration unavailable'), {
       code: 'EACCES'
     });
@@ -613,11 +617,7 @@ describe('SourceRoot V1 IPC', () => {
       '/Photos/CLI'
     ], '/');
 
-    expect(saveSourceRoot).toHaveBeenCalledWith({
-      sourceId: null,
-      rootPath: '/',
-      label: '电脑'
-    });
+    expect(saveSourceRoot).not.toHaveBeenCalled();
     expect(WindowService.createWindow).not.toHaveBeenCalled();
     expect(approvedRootStat).toHaveBeenCalledWith('/Photos/CLI');
   });
@@ -655,8 +655,8 @@ describe('SourceRoot V1 IPC', () => {
 
     expect(saveSourceRoot).toHaveBeenCalledWith({
       sourceId: null,
-      rootPath: '/',
-      label: '电脑'
+      rootPath: '/Photos/Fallback',
+      label: null
     });
     expect(approvedRootStat).toHaveBeenCalledWith('/Photos/Fallback');
     expect(approvedRootsWrite).toHaveBeenCalledWith(

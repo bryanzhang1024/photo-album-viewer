@@ -63,10 +63,11 @@ export function recordLocation(sourceId, relativePath, at = Date.now()) {
   return writeRaw(next);
 }
 
-/** 记录失效时（文件夹被删、盘没挂）把它清掉，免得下次还画一张坏卡。 */
-export function forgetLocation(sourceId) {
+/** 只删除已确认失效的记录；异步检查期间写入的新位置不应被一并删除。 */
+export function forgetLocation(sourceId, expected = null) {
   if (typeof sourceId !== 'string' || sourceId.length === 0) return false;
-  const rest = readRaw().filter((entry) => entry.sourceId !== sourceId);
+  const rest = readRaw().filter((entry) => entry.sourceId !== sourceId
+    || (expected && (entry.at !== expected.at || entry.relativePath !== expected.relativePath)));
   return writeRaw(rest);
 }
 

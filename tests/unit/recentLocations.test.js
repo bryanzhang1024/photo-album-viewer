@@ -61,6 +61,14 @@ describe('接着看：最近打开的位置', () => {
     expect(listRecentLocations()).toEqual([{ sourceId: 'src_b', relativePath: 'kept', at: 20 }]);
   });
 
+  test('异步确认旧位置已删除，不会覆盖之后写入的新记录', () => {
+    recordLocation('src_a', 'gone', 10);
+    const [old] = listRecentLocations();
+    recordLocation('src_a', 'now-open', 20);
+    forgetLocation('src_a', old);
+    expect(listRecentLocations()).toEqual([{ sourceId: 'src_a', relativePath: 'now-open', at: 20 }]);
+  });
+
   test('参数非法时不写入', () => {
     expect(recordLocation('', 'x', 1)).toBe(false);
     expect(recordLocation('src_a', 'x', Number.NaN)).toBe(false);

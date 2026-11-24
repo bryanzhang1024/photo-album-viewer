@@ -49,6 +49,25 @@ describe('最近有变化的聚合规则', () => {
     expect(entries.map((entry) => entry.name)).toEqual(['今天', '六天前']);
   });
 
+  test('来源根的图片 mtime 或目录 mtime 最近有变化才入榜', () => {
+    const oldTime = NOW - 8 * DAY;
+    const direct = {
+      ...snapshotOf([]),
+      mtimeMs: oldTime,
+      facts: { childDirectoryCount: 0, directMediaCount: 1 },
+      directMedia: [{ relativePath: 'cover.jpg', mtimeMs: oldTime }]
+    };
+    expect(buildSourceEntries(SOURCE, direct, { now: NOW })).toEqual([]);
+    for (const update of [
+      { mtimeMs: NOW - 1000 },
+      { directMedia: [{ relativePath: 'cover.jpg', mtimeMs: NOW - 1000 }] }
+    ]) {
+      expect(buildSourceEntries(SOURCE, { ...direct, ...update }, { now: NOW })).toEqual([
+        expect.objectContaining({ relativePath: '', mtimeMs: NOW - 1000, cover: 'cover.jpg' })
+      ]);
+    }
+  });
+
   test('正好 7 天边界算在内（按滚动 7×24 小时）', () => {
     const snapshot = snapshotOf([child('边界', { mtimeMs: NOW - RECENT_WINDOW_MS })]);
     expect(buildSourceEntries(SOURCE, snapshot, { now: NOW })).toHaveLength(1);

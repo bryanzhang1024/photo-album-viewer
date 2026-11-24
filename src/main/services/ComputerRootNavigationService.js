@@ -2,22 +2,17 @@ const {
   createNavigationTargetFromAbsolutePath
 } = require('../../common/navigation-target');
 
-const COMPUTER_ROOT_LABEL = '电脑';
 const COMPUTER_ROOT_PATH = '/';
 
-async function ensureComputerRootSource(sourceRootService, platform = process.platform) {
-  if (platform !== 'darwin') return null;
-
-  const sources = await sourceRootService.listSourceRoots();
-  const existing = sources.find((source) => source.rootPath === COMPUTER_ROOT_PATH) || null;
-  if (existing?.label === COMPUTER_ROOT_LABEL) return existing;
-
-  const result = await sourceRootService.saveSourceRoot({
-    sourceId: existing?.sourceId || null,
-    rootPath: COMPUTER_ROOT_PATH,
-    label: COMPUTER_ROOT_LABEL
+async function createFolderLaunchTarget(folderPath, { sourceRootService, registerApprovedRoot }) {
+  // --folder grants access to this folder, not to its ancestors.
+  if (!await registerApprovedRoot(folderPath, { directoryOnly: true })) return null;
+  const { source } = await sourceRootService.saveSourceRoot({
+    sourceId: null,
+    rootPath: folderPath,
+    label: null
   });
-  return result.source;
+  return createNavigationTargetForSource(source, { absolutePath: folderPath });
 }
 
 function createNavigationTargetForSource(source, {
@@ -72,9 +67,8 @@ function createVirtualComputerRootResponse(targetPath, platform = process.platfo
 }
 
 module.exports = {
-  COMPUTER_ROOT_LABEL,
   COMPUTER_ROOT_PATH,
   createNavigationTargetForSource,
   createVirtualComputerRootResponse,
-  ensureComputerRootSource
+  createFolderLaunchTarget
 };

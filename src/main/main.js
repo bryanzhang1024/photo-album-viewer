@@ -26,9 +26,8 @@ const { CosLibraryService } = require('./services/CosLibraryService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
 const {
-  createNavigationTargetForSource,
-  createVirtualComputerRootResponse,
-  ensureComputerRootSource
+  createFolderLaunchTarget: resolveFolderLaunchTarget,
+  createVirtualComputerRootResponse
 } = require('./services/ComputerRootNavigationService');
 const CHANNELS = require(path.join(__dirname, '..', 'common', 'ipc-channels.js'));
 const {
@@ -270,47 +269,13 @@ function createPlistArray(values) {
 // 单实例锁定 - 允许多窗口
 const gotTheLock = app.requestSingleInstanceLock();
 
-function createRootNavigationTarget(source) {
-  return {
-    sourceId: source.sourceId,
-    relativePath: '',
-    viewMode: 'browse',
-    initialMediaRelativePath: null
-  };
-}
-
-let computerRootSource = null;
-
-async function getComputerRootSource() {
-  if (process.platform !== 'darwin') return null;
-  if (!computerRootSource) {
-    computerRootSource = await ensureComputerRootSource(sourceRootService);
-  }
-  return computerRootSource;
-}
-
 async function createFolderLaunchTarget(folderPath) {
-  let launchTarget = null;
   try {
-    const source = await getComputerRootSource();
-    if (source) {
-      launchTarget = createNavigationTargetForSource(source, {
-        absolutePath: folderPath,
-        viewMode: 'browse'
-      });
-    } else {
-      const result = await sourceRootService.saveSourceRoot({
-        sourceId: null,
-        rootPath: folderPath,
-        label: null
-      });
-      launchTarget = createRootNavigationTarget(result.source);
-    }
+    return await resolveFolderLaunchTarget(folderPath, { sourceRootService, registerApprovedRoot });
   } catch (error) {
     console.warn('[SourceRoot] 创建来源失败:', error?.message || error);
+    return null;
   }
-  const registered = await registerApprovedRoot(folderPath);
-  return registered ? launchTarget : null;
 }
 
 if (!gotTheLock) {
@@ -997,12 +962,12 @@ ipcMain.handle(CHANNELS.GET_IMAGE_THUMBNAIL, async (event, imagePath, priority =
 });
 
 // 获取单个图片的缩略图 - 与get-image-thumbnail功能相同，但为了兼容性添加
-ipcMain.handle(CHANNELS.GET_THUMBNAIL, async (event, imagePath, priority = 0) => {
+ipcMain.handle(CHANNELS.GET_THUMBNAIL, async (event, imagePath, priority = 0, mtimeMs) => {
     const isAllowed = await assertApprovedPath(imagePath);
     if (!isAllowed) {
       return null;
     }
-    return ThumbnailService.generateThumbnail(imagePath, performanceSettings.thumbnailResolution, performanceSettings.thumbnailResolution * 1.5, priority);
+    return ThumbnailService.generateThumbnail(imagePath, performanceSettings.thumbnailResolution, performanceSettings.thumbnailResolution * 1.5, priority, mtimeMs);
 });
 
 // 批量请求预览图 - 提高效率的新接口
@@ -1114,7 +1079,8 @@ ipcMain.handle(CHANNELS.GET_FOLDER_COVER_V1, async (event, request) => {
     if (!isAllowed) {
       return { success: false, error: '路径不在已授权目录范围内', samples: [] };
     }
-    const result = await folderCoverService.findCover(normalizedRoot, relativePath);
+    const mtimeMs = Number.isFinite(request.mtimeMs) ? request.mtimeMs : undefined;
+    const result = await folderCoverService.findCover(normalizedRoot, relativePath, mtimeMs);
     return { success: true, samples: result.samples, truncated: result.truncated };
   } catch (error) {
     return { success: false, error: error?.message || '读取封面失败', samples: [] };

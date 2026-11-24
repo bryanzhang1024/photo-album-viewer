@@ -9,14 +9,14 @@ export const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const FEED_LIMIT = 10;
 
 function trimTrailingSlash(value) {
-  return String(value || '').replace(/\/+$/, '');
+  return String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
 /** 把来源根 + 相对路径拼成绝对路径，用来判断「这个子目录是不是另一个来源的根」。 */
 export function absolutePathOf(rootPath, relativePath = '') {
   const base = trimTrailingSlash(rootPath);
   const relative = String(relativePath || '').replace(/^\/+/, '');
-  return relative ? `${base}/${relative}` : base;
+  return relative ? `${base}/${relative}` : (base || '/');
 }
 
 export function registeredRootPaths(sources = []) {
@@ -24,9 +24,7 @@ export function registeredRootPaths(sources = []) {
 }
 
 /**
- * 一个来源根的首层里，够格进「最近有变化」的子文件夹。
- *
- * 规则：有直接图片、7 天内改过、且不是另一个已注册来源的根（否则同一件事会出现两次）。
+ * 来源根及首层子目录，有直接图片且近期有变化才入榜。
  */
 export function buildSourceEntries(source, snapshot, options = {}) {
   const now = Number.isFinite(options.now) ? options.now : Date.now();
@@ -35,28 +33,35 @@ export function buildSourceEntries(source, snapshot, options = {}) {
   const children = Array.isArray(snapshot?.children) ? snapshot.children : [];
   const entries = [];
 
-  children.forEach((child) => {
-    const relativePath = child?.ref?.relativePath;
-    if (typeof relativePath !== 'string') return;
-    const imageCount = Number(child?.facts?.directMediaCount) || 0;
-    if (imageCount <= 0) return;
-    const mtimeMs = Number(child?.mtimeMs);
-    if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) return;
-    if (now - mtimeMs > windowMs) return;
-    if (registeredPaths.has(absolutePathOf(source?.rootPath, relativePath))) return;
-    const coverSamples = Array.isArray(child?.approximate?.coverSamples)
-      ? child.approximate.coverSamples
-      : [];
+  const realRoot = snapshot?.locator?.realPath || snapshot?.locator?.absolutePath || source?.rootPath;
+  function addEntry(relativePath, name, imageCount, mtimeMs, cover) {
+    if (imageCount <= 0 || !Number.isFinite(mtimeMs) || mtimeMs <= 0 || now - mtimeMs > windowMs) return;
     entries.push({
-      key: `${source?.sourceId || ''}:${relativePath}`,
-      sourceId: source?.sourceId || '',
-      sourceLabel: source?.label || '',
+      key: `${source.sourceId}:${relativePath}`,
+      sourceId: source.sourceId,
+      sourceLabel: source.label || '',
       relativePath,
-      name: child?.name || relativePath.split('/').pop(),
+      absolutePath: absolutePathOf(realRoot, relativePath),
+      name,
       imageCount,
       mtimeMs,
-      cover: coverSamples[0] || ''
+      cover
     });
+  }
+
+  const directMedia = snapshot?.directMedia || [];
+  const rootMtime = directMedia.reduce((latest, media) => Math.max(latest, media.mtimeMs || 0),
+    Number(snapshot?.mtimeMs) || 0);
+  addEntry('', source.label || snapshot?.name, snapshot?.facts?.directMediaCount || 0,
+    rootMtime, directMedia[0]?.relativePath || '');
+
+  children.forEach((child) => {
+    const relativePath = child?.ref?.relativePath;
+    if (typeof relativePath !== 'string' || !relativePath) return;
+    if (registeredPaths.has(absolutePathOf(source.rootPath, relativePath))) return;
+    addEntry(relativePath, child.name || relativePath.split('/').pop(),
+      Number(child.facts?.directMediaCount) || 0, Number(child.mtimeMs),
+      child.approximate?.coverSamples?.[0] || '');
   });
 
   return entries;
@@ -68,11 +73,18 @@ export function mergeFeed(entriesBySource = {}, limit = FEED_LIMIT) {
   Object.values(entriesBySource || {}).forEach((list) => {
     if (Array.isArray(list)) all.push(...list);
   });
-  all.sort((left, right) => (
-    right.mtimeMs - left.mtimeMs
-    || String(left.name).localeCompare(String(right.name), 'zh-Hans-CN', { numeric: true })
-  ));
-  return Number.isFinite(limit) ? all.slice(0, limit) : all;
+  const unique = new Map();
+  for (const entry of all) {
+    const pathKey = entry.absolutePath || entry;
+    const current = unique.get(pathKey);
+    if (!current || (current.relativePath && !entry.relativePath)
+      || (Boolean(current.relativePath) === Boolean(entry.relativePath) && entry.mtimeMs > current.mtimeMs)) {
+      unique.set(pathKey, entry);
+    }
+  }
+  const result = [...unique.values()].sort((left, right) => right.mtimeMs - left.mtimeMs
+    || String(left.name).localeCompare(String(right.name), 'zh-Hans-CN', { numeric: true }));
+  return Number.isFinite(limit) ? result.slice(0, limit) : result;
 }
 
 /** 今天（本地时区）改过几个。 */

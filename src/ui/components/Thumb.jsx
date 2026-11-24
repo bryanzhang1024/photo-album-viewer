@@ -11,7 +11,11 @@ import {
 } from '../data/thumbnails';
 
 /** 异步缩略图：先占位，拿到 URL 后替换；加载失败自动清缓存重试一次。 */
-export default function Thumb({ rootPath, relativePath, absolutePath = '', className = '' }) {
+export default function Thumb({ rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, className = '' }) {
+  const modifiedAt = Number.isFinite(mtimeMs) ? mtimeMs
+    : Number.isFinite(lastModified) ? lastModified
+    : lastModified instanceof Date ? lastModified.getTime()
+    : typeof lastModified === 'string' ? Date.parse(lastModified) : undefined;
   const [src, setSrc] = useState('');
   const [retryCount, setRetryCount] = useState(0);
   const retriedRef = useRef(false);
@@ -20,7 +24,7 @@ export default function Thumb({ rootPath, relativePath, absolutePath = '', class
   useEffect(() => {
     retriedRef.current = false;
     setRetryCount(0);
-  }, [rootPath, relativePath, absolutePath, generation]);
+  }, [rootPath, relativePath, absolutePath, modifiedAt, generation]);
 
   useEffect(() => {
     let alive = true;
@@ -33,8 +37,8 @@ export default function Thumb({ rootPath, relativePath, absolutePath = '', class
       return undefined;
     }
     const loader = absolutePath
-      ? loadThumbnailByPath(absolutePath)
-      : loadThumbnail(rootPath, relativePath);
+      ? loadThumbnailByPath(absolutePath, undefined, 0, modifiedAt)
+      : loadThumbnail(rootPath, relativePath, 0, modifiedAt);
     loader
       .then((url) => {
         if (alive && generation === getThumbnailCacheGeneration()) setSrc(url || '');
@@ -44,7 +48,7 @@ export default function Thumb({ rootPath, relativePath, absolutePath = '', class
       alive = false;
       release();
     };
-  }, [rootPath, relativePath, absolutePath, retryCount, generation]);
+  }, [rootPath, relativePath, absolutePath, modifiedAt, retryCount, generation]);
 
   if (!src) {
     return (

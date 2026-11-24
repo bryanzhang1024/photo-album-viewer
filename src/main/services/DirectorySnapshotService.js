@@ -132,6 +132,7 @@ function createDirectorySnapshotService({
   // 目录快照缓存：目录 mtime 不变就直接返回上次结果（目录 mtime 会在增删改名时变化）
   const snapshotCache = new Map();
   const inFlightScans = new Map();
+  const activeScans = new Set();
   let scanSequence = 0;
   const mediaExtensions = new Set(
     Array.from(supportedFormats, (extension) => String(extension).toLowerCase())
@@ -185,39 +186,54 @@ function createDirectorySnapshotService({
       locator.absolutePath, locator.pathFlavor, locator.name,
       locator.ref.sourceId, locator.ref.relativePath
     ]);
-    if (forceRefresh) {
-      return scan(locator, cacheKey, ++scanSequence, concurrencyLimit, true);
-    }
-
     const scanKey = JSON.stringify([cacheKey, concurrencyLimit]);
     const pending = inFlightScans.get(scanKey);
     // 强刷完成后，即使旧扫描尚未结束，也不能让新调用拿到旧结果。
-    if (pending && !(snapshotCache.get(cacheKey)?.sequence > pending.sequence)) {
+    if (!forceRefresh && pending && !pending.invalidated
+      && !(snapshotCache.get(cacheKey)?.sequence > pending.sequence)) {
       return pending.promise;
     }
 
-    const sequence = ++scanSequence;
-    const promise = scan(locator, cacheKey, sequence, concurrencyLimit, false).finally(() => {
-      if (inFlightScans.get(scanKey)?.promise === promise) inFlightScans.delete(scanKey);
+    const active = { absolutePath: locator.absolutePath, sequence: ++scanSequence, invalidated: false };
+    activeScans.add(active);
+    active.promise = scan(locator, cacheKey, active, concurrencyLimit, forceRefresh).finally(() => {
+      activeScans.delete(active);
+      if (inFlightScans.get(scanKey) === active) inFlightScans.delete(scanKey);
     });
-    inFlightScans.set(scanKey, { sequence, promise });
-    return promise;
+    if (!forceRefresh) inFlightScans.set(scanKey, active);
+    return active.promise;
   }
 
-  async function scan(locator, cacheKey, sequence, concurrencyLimit, forceRefresh) {
-    let directoryMtimeMs = null;
-    if (!forceRefresh) {
-      directoryMtimeMs = await readDirectoryMtime(locator.absolutePath);
-      const cached = snapshotCache.get(cacheKey);
-      if (directoryMtimeMs !== null && cached?.mtimeMs === directoryMtimeMs) {
-        // 命中后挪到末尾，保持 LRU
-        snapshotCache.delete(cacheKey);
-        snapshotCache.set(cacheKey, cached);
-        return cached.snapshot;
+  function invalidateParent(absolutePath, pathApi, mtimeMs, force) {
+    const parent = pathApi.dirname(absolutePath);
+    if (parent === absolutePath) return;
+    const name = pathApi.basename(absolutePath);
+    for (const [key, cached] of snapshotCache) {
+      if (cached.snapshot.locator.absolutePath !== parent) continue;
+      const child = cached.snapshot.children.find(entry => entry.name === name);
+      if (force || child?.status !== 'ready' || child.mtimeMs !== mtimeMs) {
+        snapshotCache.delete(key);
       }
     }
+    // 不让并发中较早读取过子目录的父快照重新写回。
+    for (const active of activeScans) {
+      if (active.absolutePath === parent) active.invalidated = true;
+    }
+  }
 
+  async function scan(locator, cacheKey, active, concurrencyLimit, forceRefresh) {
+    const { sequence } = active;
     const pathApi = locator.pathFlavor === 'win32' ? path.win32 : path.posix;
+    const directoryMtimeMs = await readDirectoryMtime(locator.absolutePath);
+    const cachedBeforeRead = snapshotCache.get(cacheKey);
+    if (!forceRefresh && !active.invalidated && directoryMtimeMs !== null
+      && cachedBeforeRead?.mtimeMs === directoryMtimeMs) {
+      // 命中后挪到末尾，保持 LRU
+      snapshotCache.delete(cacheKey);
+      snapshotCache.set(cacheKey, cachedBeforeRead);
+      return cachedBeforeRead.snapshot;
+    }
+
     const schedule = createScheduler(concurrencyLimit);
     const readDirectory = (target) => schedule(() => fsApi.readdir(target, { withFileTypes: true }));
     const readStats = (target) => schedule(() => fsApi.stat(target));
@@ -385,6 +401,9 @@ function createDirectorySnapshotService({
     try {
       entryNames = await readDirectory(locator.absolutePath);
     } catch (error) {
+      if (MISSING_ERROR_CODES.has(error?.code)) {
+        invalidateParent(locator.absolutePath, pathApi, null, true);
+      }
       throw createUnavailableRootError(error);
     }
     const rootHasTypes = hasDirentTypes(entryNames);
@@ -417,10 +436,15 @@ function createDirectorySnapshotService({
       ...directMedia.map((media) => media.relativePath),
       ...children.flatMap((child) => child.approximate.coverSamples)
     ])].sort(naturalCompare).slice(0, 4);
+    // Canonical roots allow the home feed to identify overlapping sources and aliases.
+    const realPath = locator.ref.relativePath === '' && typeof fsApi.realpath === 'function'
+      ? await fsApi.realpath(locator.absolutePath).catch(() => null)
+      : null;
     const snapshot = {
       contractVersion: DIRECTORY_CONTRACT_VERSION,
       ref: { sourceId: locator.ref.sourceId, relativePath: locator.ref.relativePath },
-      locator: { absolutePath: locator.absolutePath },
+      locator: { absolutePath: locator.absolutePath, ...(realPath ? { realPath } : {}) },
+      ...(directoryMtimeMs !== null ? { mtimeMs: directoryMtimeMs } : {}),
       name: locator.name,
       status: 'ready',
       observedAt,
@@ -435,10 +459,10 @@ function createDirectorySnapshotService({
     if (!validateDirectorySnapshotV1(snapshot).valid) {
       throw createCodedError('INVALID_RESPONSE', 'Invalid directory snapshot');
     }
-    if (forceRefresh) directoryMtimeMs = await readDirectoryMtime(locator.absolutePath);
+    invalidateParent(locator.absolutePath, pathApi, directoryMtimeMs, forceRefresh);
     const cached = snapshotCache.get(cacheKey);
     // An older scan may finish after a forced refresh of the same directory.
-    if ((directoryMtimeMs !== null || forceRefresh) && !(cached?.sequence > sequence)) {
+    if (!active.invalidated && (directoryMtimeMs !== null || forceRefresh) && !(cached?.sequence > sequence)) {
       snapshotCache.delete(cacheKey);
       if (directoryMtimeMs !== null) {
         snapshotCache.set(cacheKey, { mtimeMs: directoryMtimeMs, snapshot, sequence });

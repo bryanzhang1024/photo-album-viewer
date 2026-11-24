@@ -29,16 +29,18 @@ function snapshot({ folders = [], images = [] } = {}) {
   };
 }
 
-function installMock({ data = snapshot(), favorites = { folders: [], albums: [], images: [] } } = {}) {
+function installMock({ data = snapshot(), files = [], favorites = { folders: [], albums: [], images: [] } } = {}) {
   const calls = [];
   window.electronAPI = {
     platform: 'darwin',
     invoke: jest.fn(async (channel, payload) => {
       calls.push([channel, payload]);
       if (channel === 'get-directory-level-v1') return { ok: true, data };
-      if (channel === 'list-directory-files-v1') return { ok: true, data: { files: [] } };
+      if (channel === 'list-directory-files-v1') return { success: true, files };
       if (channel === 'load-favorites') return JSON.parse(JSON.stringify(favorites));
       if (channel === 'save-favorites') return { success: true };
+      if (channel === 'copy-images-to-clipboard') return { success: true, count: payload.length };
+      if (channel === 'trash-image') return { success: true };
       if (channel === 'show-in-folder') return { success: true };
       return { ok: true, data: {} };
     })
@@ -128,6 +130,80 @@ describe('文件夹页 · 排序', () => {
   });
 });
 
+describe('文件夹页 · 其他文件', () => {
+  beforeEach(() => window.localStorage.clear());
+  const files = [
+    { name: 'A.pdf', kind: 'document', size: 200, mtimeMs: 100 },
+    { name: 'B.pdf', kind: 'document', size: 100, mtimeMs: 200 }
+  ];
+
+  test('网格搜到的只有其他文件时提示切列表，列表计数包含它们', async () => {
+    installMock({ data: snapshot({ images: ['1.jpg'] }), files });
+    function SearchPage() {
+      const [viewMode, setViewMode] = React.useState('grid');
+      return <FolderPage source={SOURCE} relativePath="" viewMode={viewMode}
+        onViewModeChange={setViewMode} searchQuery=".pdf" />;
+    }
+    render(<SearchPage />);
+    await userEvent.click(await screen.findByRole('button', { name: '用列表查看' }));
+    expect(await screen.findByText('A.pdf')).toBeVisible();
+    expect(screen.getByText('B.pdf')).toBeVisible();
+    expect(screen.getAllByText(/^2 个结果/).length).toBeGreaterThan(0);
+  });
+
+  test('非图片文件按照对应列的字段和方向排序', async () => {
+    installMock({ data: snapshot({ folders: ['目录'] }), files });
+    const { container } = renderPage({ viewMode: 'list' });
+    await screen.findByText('A.pdf');
+    const order = () => [...container.querySelectorAll('.folder-row.file .c-name span')].map(el => el.textContent);
+    await userEvent.click(screen.getByRole('columnheader', { name: /修改日期/ }));
+    expect(order()).toEqual(['B.pdf', 'A.pdf']);
+    await userEvent.click(screen.getByRole('columnheader', { name: /修改日期/ }));
+    expect(order()).toEqual(['A.pdf', 'B.pdf']);
+    await userEvent.click(screen.getByRole('columnheader', { name: /子文件夹 \/ 大小/ }));
+    await userEvent.click(screen.getByRole('columnheader', { name: /子文件夹 \/ 大小/ }));
+    expect(order()).toEqual(['B.pdf', 'A.pdf']);
+  });
+});
+
+describe('长目录的键盘导航', () => {
+  beforeEach(() => window.localStorage.clear());
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each(['grid', 'list'])('%s：End / Home 滚到首尾，并挂载可见的选中项', async (viewMode) => {
+    jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
+    jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function () {
+      return parseFloat(this.querySelector('.folder-scroll-inner')?.style.height) || 320;
+    });
+    const images = Array.from({ length: 200 }, (_, index) => `photo-${index}.jpg`);
+    const files = viewMode === 'list' ? [{ name: 'last.pdf', kind: 'document' }] : [];
+    installMock({ data: snapshot({ images }), files });
+    renderPage({ viewMode });
+    const lastName = viewMode === 'grid' ? images.at(-1) : 'last.pdf';
+    await screen.findByText(images[0]);
+    expect(screen.queryByText(lastName)).not.toBeInTheDocument();
+    const scroll = screen.getByLabelText(viewMode === 'grid' ? '文件网格' : '文件列表');
+    scroll.focus();
+    fireEvent.keyDown(scroll, { key: 'End' });
+    expect((await screen.findByText(lastName)).closest('[data-key]')).toHaveClass('selected');
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+
+    // 手动滚离当前选中项，再用方向键移动到另一个尚未挂载的尾部项。
+    scroll.scrollTop = 0;
+    fireEvent.scroll(scroll);
+    await waitFor(() => expect(screen.queryByText(lastName)).not.toBeInTheDocument());
+    const previousName = images.at(viewMode === 'grid' ? -2 : -1);
+    fireEvent.keyDown(scroll, { key: 'ArrowUp' });
+    expect((await screen.findByText(previousName)).closest('[data-key]')).toHaveClass('selected');
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+
+    fireEvent.keyDown(scroll, { key: 'Home' });
+    expect((await screen.findByText(images[0])).closest('[data-key]')).toHaveClass('selected');
+    expect(scroll.scrollTop).toBeLessThanOrEqual(34);
+  });
+});
+
 describe('文件夹页 · 搜索', () => {
   beforeEach(() => window.localStorage.clear());
 
@@ -188,6 +264,25 @@ describe('容器文件夹封面（按需向下取图）', () => {
     expect(calls.some(([channel]) => channel === 'get-folder-cover-v1')).toBe(true);
   });
 
+  test('卡片复用时用新的目录时间刷新兜底封面', async () => {
+    const rootPath = '/cover-refresh';
+    const item = { kind: 'folder', key: 'folder:容器', name: '容器', relativePath: '容器', childCount: 1 };
+    window.electronAPI = {
+      invoke: jest.fn(async (channel, payload) => {
+        if (channel === 'get-folder-cover-v1') {
+          return { success: true, samples: [payload.mtimeMs === 200 ? '容器/新.jpg' : '容器/旧.jpg'] };
+        }
+        if (channel === 'get-thumbnail') return payload;
+        return {};
+      })
+    };
+    const card = (mtimeMs) => <GridCard item={{ ...item, mtimeMs }} rootPath={rootPath} width={180} coverHeight={240} />;
+    const { container, rerender } = render(card(100));
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', `${rootPath}/容器/旧.jpg`));
+    rerender(card(200));
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', `${rootPath}/容器/新.jpg`));
+  });
+
   test('快照里已有足够封面时不再发请求', async () => {
     const calls = [];
     window.electronAPI = {
@@ -219,6 +314,32 @@ describe('容器文件夹封面（按需向下取图）', () => {
 
 describe('文件夹网格 · 多选文件操作', () => {
   beforeEach(() => window.localStorage.clear());
+
+  test.each(['Backspace', 'Delete', 'context menu'])('方向键选中的照片可以复制并通过 %s 移到废纸篓', async (action) => {
+    const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg'] }) });
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      renderPage();
+      const card = (await screen.findByText('1.jpg')).closest('article');
+      const grid = screen.getByLabelText('文件网格');
+      grid.focus();
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      expect(card).toHaveClass('selected');
+      fireEvent.copy(grid);
+      expect(calls).toContainEqual(['copy-images-to-clipboard', ['/A/1.jpg']]);
+
+      if (action === 'context menu') {
+        fireEvent.contextMenu(card);
+        await userEvent.click(screen.getByRole('menuitem', { name: '移到废纸篓' }));
+      } else {
+        fireEvent.keyDown(grid, { key: action });
+      }
+      await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
+      expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([['trash-image', '/A/1.jpg']]);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
 
   test('Delete 只把所选图片移到废纸篓，部分失败后仍可重试', async () => {
     const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg', '3.jpg'] }) });

@@ -16,7 +16,9 @@ export async function getDirectoryLevel(source, relativePath = '', options = nul
     ? await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, payload, { forceRefresh: true })
     : await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, payload);
   if (!response?.ok) {
-    throw new Error(response?.error?.message || '目录扫描失败');
+    const error = new Error(response?.error?.message || '目录扫描失败');
+    error.code = response?.error?.code;
+    throw error;
   }
   const snapshot = response.data;
   if (!snapshot || !Array.isArray(snapshot.directMedia) || !Array.isArray(snapshot.children)) {
@@ -66,15 +68,19 @@ export async function watchDirectory(ref) {
 }
 
 /** 按根目录和相对路径短期缓存封面；失败也暂存为空，避免反复请求。 */
-export async function loadFolderCover(source, relativePath) {
+export async function loadFolderCover(source, relativePath, mtimeMs) {
   const rootPath = source?.rootPath || '';
   const key = `${coverRootPrefix(rootPath)}${relativePath}`;
   const cached = folderCoverCache.get(key);
-  if (cached?.expiresAt > Date.now()) return cached.samples;
-  if (cached?.pending) return cached.pending;
+  if (cached && cached.mtimeMs === mtimeMs) {
+    if (cached.expiresAt > Date.now()) return cached.samples;
+    if (cached.pending) return cached.pending;
+  }
 
-  const entry = {};
-  entry.pending = invoke(CHANNELS.GET_FOLDER_COVER_V1, { rootPath, relativePath })
+  const entry = { mtimeMs };
+  entry.pending = invoke(CHANNELS.GET_FOLDER_COVER_V1, {
+    rootPath, relativePath, ...(Number.isFinite(mtimeMs) ? { mtimeMs } : {})
+  })
     .catch(() => null)
     .then((response) => {
       entry.samples = Array.isArray(response?.samples) ? response.samples : [];

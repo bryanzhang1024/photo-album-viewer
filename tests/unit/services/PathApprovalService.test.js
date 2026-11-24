@@ -152,6 +152,18 @@ describe('PathApprovalService · 整盘根', () => {
 });
 
 describe('PathApprovalService · 拒绝整盘根', () => {
+  test('只允许登记目录时，传入文件不会顺手授权其父目录', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-dir-only-'));
+    const file = path.join(dir, 'photo.jpg');
+    await fs.promises.writeFile(file, 'fixture');
+    const service = createPathApprovalService({
+      rootsFilePath: path.join(dir, 'roots.json'),
+      logger: { log: () => {}, warn: () => {} }
+    });
+    await expect(service.register(file, { directoryOnly: true })).resolves.toBe(false);
+    expect(service.list()).toEqual([]);
+  });
+
   test('直接登记 / 会被拒绝', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-root-'));
     const service = createPathApprovalService({
