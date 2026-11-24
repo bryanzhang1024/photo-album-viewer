@@ -1,4 +1,4 @@
-const { app, nativeImage } = require('electron');
+const { app, nativeImage, BrowserWindow } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { promisify } = require('util');
@@ -6,8 +6,6 @@ const sharp = require('sharp');
 const crypto = require('crypto');
 
 const mkdir = promisify(fs.mkdir);
-const stat = promisify(fs.stat);
-const readdir = promisify(fs.readdir);
 const unlink = promisify(fs.unlink);
 const writeFile = promisify(fs.writeFile);
 const rename = promisify(fs.rename);
@@ -77,6 +75,10 @@ function looksLikeImageHeader(buffer) {
   return false;
 }
 
+const FULL_PREVIEW_DIRNAME = 'full-preview';
+const CLEANUP_MARKER = '.last-cleanup';
+const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const IDLE_CLEANUP_DELAY_MS = 45 * 1000;
 const THUMBNAIL_CACHE_DIR = path.join(app.getPath('userData'), 'thumbnail-cache');
 
 // 队列优先级：可见图块先于屏外前瞻，避免前瞻挤占用户正在看的内容
@@ -157,6 +159,10 @@ class ThumbnailService {
   constructor() {
     this.cacheDir = THUMBNAIL_CACHE_DIR;
     this.cacheDirReady = false;
+    this.cacheGeneration = 0;
+    this.cacheClear = null;
+    this.cacheMutations = new Map();
+    this.idleCleanupTimer = null;
     this.pendingTasks = new Map(); // key -> task，用于请求去重
     this.pendingByPath = new Map(); // imagePath -> Set<key>，用于按路径取消
     this.priorityQueues = Array.from({ length: PRIORITY_LEVEL_COUNT }, () => []);
@@ -248,78 +254,7 @@ class ThumbnailService {
   async generateThumbnail(imagePath, width = 300, height = 300, priority = PRIORITY_VISIBLE) {
     this.metrics.requestCount++;
 
-    // 问题1解决: 初始化时检查一次
-    if (!this.cacheDirReady) {
-      await this.ensureCacheDir();
-    }
-
-    const cacheFilenames = {
-      webp: this.generateCacheFilename(imagePath, width, height, 'webp'),
-      png: this.generateCacheFilename(imagePath, width, height, 'png')
-    };
-
-    // 检查缓存：若源文件 mtime 新于缓存文件，则视为同名覆盖更新，重新生成
-    const isFreshCache = (cacheFile) => {
-      if (!fs.existsSync(cacheFile)) return false;
-      try {
-        const cacheStat = fs.statSync(cacheFile);
-        if (!cacheStat.isFile() || cacheStat.size <= 0) return false;
-        const srcStat = fs.statSync(imagePath);
-        if (srcStat.mtimeMs > cacheStat.mtimeMs + 1) return false;
-      } catch (_err) {
-        // 源图 stat 失败（如离线/mock）时仍沿用已有缓存
-      }
-      return true;
-    };
-
-    if (isFreshCache(cacheFilenames.webp)) {
-      this.metrics.cacheHits.total++;
-      this.metrics.cacheHits.webp++;
-      return this.toProtocolUrl(cacheFilenames.webp);
-    }
-
-    if (isFreshCache(cacheFilenames.png)) {
-      try {
-        const cachedImage = nativeImage.createFromPath(cacheFilenames.png);
-        if (cachedImage && !cachedImage.isEmpty()) {
-          const looksLikeIcon = await this.isSystemFileIcon(imagePath, cachedImage);
-          if (!looksLikeIcon) {
-            this.metrics.cacheHits.total++;
-            this.metrics.cacheHits.png++;
-            return this.toProtocolUrl(cacheFilenames.png);
-          }
-        }
-      } catch (err) {
-        console.warn('读取缓存缩略图失败，尝试重新生成:', err?.message || err);
-      }
-
-      try {
-        await unlink(cacheFilenames.png);
-      } catch (err) {
-        console.warn('删除失效缓存失败:', err?.message || err);
-      }
-    }
-
-    // 问题3+4解决: 任务队列 + 并发控制
-    this.metrics.cacheMisses++;
-    return this.enqueueTask(imagePath, width, height, cacheFilenames, priority);
-  }
-
-  normalizePriority(priority) {
-    const numeric = Number(priority);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      return PRIORITY_VISIBLE;
-    }
-    return PRIORITY_PREFETCH;
-  }
-
-  /**
-   * 任务队列 - 去重、优先级排序、并发派发
-   */
-  enqueueTask(imagePath, width, height, cacheFilenames, priority = PRIORITY_VISIBLE) {
     const key = `${imagePath}:${width}:${height}`;
-
-    // 去重: 相同请求合并
     const existing = this.pendingTasks.get(key);
     if (existing) {
       this.metrics.dedupHits++;
@@ -331,25 +266,88 @@ class ThumbnailService {
       imagePath,
       width,
       height,
-      cacheFilenames,
+      cacheFilenames: {
+        webp: this.generateCacheFilename(imagePath, width, height, 'webp'),
+        png: this.generateCacheFilename(imagePath, width, height, 'png')
+      },
+      generation: this.cacheGeneration,
       priority: this.normalizePriority(priority),
-      state: 'queued', // queued | running | settled
-      enqueuedAt: Date.now(),
+      state: 'checking',
       deferred: createDeferred()
     };
 
     this.pendingTasks.set(key, task);
-    let keysForPath = this.pendingByPath.get(imagePath);
-    if (!keysForPath) {
-      keysForPath = new Set();
-      this.pendingByPath.set(imagePath, keysForPath);
-    }
-    keysForPath.add(key);
+    const pathKey = path.normalize(imagePath);
+    if (!this.pendingByPath.has(pathKey)) this.pendingByPath.set(pathKey, new Set());
+    this.pendingByPath.get(pathKey).add(key);
 
+    this.checkCacheAndQueue(task).catch((error) => {
+      console.error(`检查缩略图缓存失败: ${imagePath}`, error);
+      this.settleTask(task, null);
+    });
+    return task.deferred.promise;
+  }
+
+  async isFreshCache(imagePath, cacheFile) {
+    const cached = await fs.promises.stat(cacheFile).catch(() => null);
+    if (!cached?.isFile() || cached.size <= 0) return false;
+
+    const source = await fs.promises.stat(imagePath).catch(() => null);
+    if (source) return source.mtimeMs <= cached.mtimeMs + 1;
+
+    // 离线时仅复用仍可读取的缓存。
+    return fs.promises.access(cacheFile, fs.constants.R_OK).then(() => true, () => false);
+  }
+
+  async checkCacheAndQueue(task) {
+    const { imagePath, cacheFilenames, generation } = task;
+    if (this.cacheClear) await this.cacheClear.catch(() => {});
+    if (task.state !== 'checking') return;
+    if (!this.cacheDirReady) await this.ensureCacheDir();
+    if (task.state !== 'checking') return;
+
+    for (const [format, cacheFile] of Object.entries(cacheFilenames)) {
+      const fresh = await this.isFreshCache(imagePath, cacheFile);
+      if (task.state !== 'checking') return;
+      if (!fresh) continue;
+
+      if (format === 'png') {
+        let usable = false;
+        try {
+          const cachedImage = nativeImage.createFromPath(cacheFile);
+          usable = cachedImage && !cachedImage.isEmpty() && !await this.isSystemFileIcon(imagePath, cachedImage);
+        } catch (err) {
+          console.warn('读取缓存缩略图失败，尝试重新生成:', err?.message || err);
+        }
+        if (task.state !== 'checking') return;
+        if (!usable) {
+          await this.mutateCache(generation, cacheFile, () => unlink(cacheFile)).catch((err) => {
+            console.warn('删除失效缓存失败:', err?.message || err);
+          });
+          continue;
+        }
+      }
+
+      this.metrics.cacheHits.total++;
+      this.metrics.cacheHits[format]++;
+      this.settleTask(task, this.toProtocolUrl(cacheFile));
+      return;
+    }
+
+    if (task.state !== 'checking') return;
+    this.metrics.cacheMisses++;
+    task.state = 'queued';
+    task.enqueuedAt = Date.now();
     this.priorityQueues[task.priority].push(task);
     this.pump();
+  }
 
-    return task.deferred.promise;
+  normalizePriority(priority) {
+    const numeric = Number(priority);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      return PRIORITY_VISIBLE;
+    }
+    return PRIORITY_PREFETCH;
   }
 
   /**
@@ -389,7 +387,7 @@ class ThumbnailService {
     let result = null;
     try {
       result = await withTimeout(
-        this.processThumbnail(task.imagePath, task.width, task.height, task.cacheFilenames),
+        this.processThumbnail(task.imagePath, task.width, task.height, task.cacheFilenames, task.generation),
         this.TASK_TIMEOUT_MS,
         () => {
           this.metrics.timeouts++;
@@ -403,11 +401,9 @@ class ThumbnailService {
       result = null;
     } finally {
       this.activeWorkers--;
-      this.releasePending(task);
+      this.settleTask(task, result);
       this.pump();
     }
-
-    this.settleTask(task, result);
   }
 
   settleTask(task, result) {
@@ -415,19 +411,20 @@ class ThumbnailService {
       return;
     }
     task.state = 'settled';
+    this.releasePending(task);
     task.deferred.resolve(result);
   }
 
   releasePending(task) {
-    if (this.pendingTasks.get(task.key) === task) {
-      this.pendingTasks.delete(task.key);
-    }
+    if (this.pendingTasks.get(task.key) !== task) return;
+    this.pendingTasks.delete(task.key);
 
-    const keysForPath = this.pendingByPath.get(task.imagePath);
+    const pathKey = path.normalize(task.imagePath);
+    const keysForPath = this.pendingByPath.get(pathKey);
     if (keysForPath) {
       keysForPath.delete(task.key);
       if (keysForPath.size === 0) {
-        this.pendingByPath.delete(task.imagePath);
+        this.pendingByPath.delete(pathKey);
       }
     }
   }
@@ -453,9 +450,9 @@ class ThumbnailService {
   }
 
   /**
-   * 取消尚未开始的排队任务。
+   * 取消正在检查缓存或排队、尚未开始编码的任务。
    *
-   * 只取消 queued 状态的任务：运行中的任务不打断，一来无法中断 libvips 解码，
+   * 运行中的任务不打断，一来无法中断 libvips 解码，
    * 二来避免同一路径被重复解码并发写同一个缓存文件。
    *
    * @param {string[]} imagePaths 原图绝对路径
@@ -487,13 +484,12 @@ class ThumbnailService {
           continue;
         }
 
-        if (task.state !== 'queued') {
+        if (task.state === 'running') {
           inFlight++;
           continue;
         }
 
-        this.removeFromQueues(task);
-        this.releasePending(task);
+        if (task.state === 'queued') this.removeFromQueues(task);
         this.settleTask(task, null);
         cancelled++;
       }
@@ -503,14 +499,12 @@ class ThumbnailService {
     return { requested: seen.size, cancelled, inFlight };
   }
 
-  async processThumbnail(imagePath, width, height, cacheFilenames) {
-    const sharpResult = await this.doGenerate(imagePath, width, height, cacheFilenames.webp);
-    if (sharpResult) {
-      return sharpResult;
-    }
+  async processThumbnail(imagePath, width, height, cacheFilenames, generation) {
+    const sharpResult = await this.doGenerate(imagePath, width, height, cacheFilenames.webp, generation);
+    if (sharpResult || generation !== this.cacheGeneration) return sharpResult;
 
     console.warn(`Sharp生成缩略图失败，尝试系统缩略图: ${imagePath}`);
-    const systemResult = await this.trySystemThumbnail(imagePath, width, height, cacheFilenames);
+    const systemResult = await this.trySystemThumbnail(imagePath, width, height, cacheFilenames, generation);
     if (!systemResult) {
       this.metrics.generationFailures++;
     }
@@ -543,7 +537,7 @@ class ThumbnailService {
     }
   }
 
-  async trySystemThumbnail(imagePath, width, height, cacheFilenames) {
+  async trySystemThumbnail(imagePath, width, height, cacheFilenames, generation) {
     if (!nativeImage || typeof nativeImage.createThumbnailFromPath !== 'function') {
       return null;
     }
@@ -586,14 +580,16 @@ class ThumbnailService {
         return null;
       }
 
+      if (generation !== this.cacheGeneration) return null;
       const buffer = image.toPNG();
       const tempPng = `${cacheFilenames.png}.${process.pid}.${++atomicTempSeq}.tmp`;
+      let published = false;
       try {
         await writeFile(tempPng, buffer);
-        await rename(tempPng, cacheFilenames.png);
-      } catch (writeErr) {
-        await unlink(tempPng).catch(() => {});
-        throw writeErr;
+        published = await this.publishCacheFile(tempPng, cacheFilenames.png, generation);
+        if (!published) return null;
+      } finally {
+        if (!published) await unlink(tempPng).catch(() => {});
       }
       this.metrics.generatedWithSystem++;
       return this.toProtocolUrl(cacheFilenames.png);
@@ -697,139 +693,182 @@ class ThumbnailService {
   /**
    * 实际生成逻辑
    */
-  async doGenerate(imagePath, width, height, cacheFilename) {
+  async doGenerate(imagePath, width, height, cacheFilename, generation) {
     try {
       // 检查源文件
-      await stat(imagePath);
+      await fs.promises.stat(imagePath);
     } catch (err) {
       console.error(`源图片文件不存在: ${imagePath}`, err);
       return null;
     }
 
+    if (generation !== this.cacheGeneration) return null;
     const tempWebp = `${cacheFilename}.${process.pid}.${++atomicTempSeq}.tmp`;
+    let published = false;
     try {
       await sharp(imagePath, { failOnError: false })
         .resize({ width, height, fit: sharp.fit.cover, withoutEnlargement: true })
         .webp(this.WEBP_OPTIONS)
         .toFile(tempWebp);
-      if (fs.existsSync(tempWebp)) {
-        await rename(tempWebp, cacheFilename);
-      }
+      published = await this.publishCacheFile(tempWebp, cacheFilename, generation);
+      if (!published) return null;
 
       this.metrics.generatedWithSharp++;
       return this.toProtocolUrl(cacheFilename);
     } catch (err) {
-      await unlink(tempWebp).catch(() => {});
       console.error(`处理图片失败: ${imagePath}`, err);
       return null;
+    } finally {
+      if (!published) await unlink(tempWebp).catch(() => {});
     }
   }
 
-  /**
-   * 清理过期缓存
-   */
-  async cleanExpiredCache() {
-    if (!this.cacheDirReady) return;
-
+  // Serialize publications and deletions of the same file. A clear waits for those
+  // operations, never for decoders.
+  async mutateCache(generation, file, operation) {
+    if (generation !== this.cacheGeneration || this.cacheClear) return false;
+    const previous = this.cacheMutations.get(file);
+    const mutation = (async () => {
+      if (previous) await previous.catch(() => {});
+      if (generation !== this.cacheGeneration || this.cacheClear) return false;
+      return operation();
+    })();
+    this.cacheMutations.set(file, mutation);
     try {
-      const files = await readdir(this.cacheDir);
-      const now = Date.now();
-
-      for (const file of files) {
-        const filePath = path.join(this.cacheDir, file);
-        try {
-          const stats = await stat(filePath);
-
-          // TTL过期
-          if (now - stats.mtime.getTime() > this.CACHE_TTL) {
-            await unlink(filePath);
-            console.log(`清理过期缓存: ${file}`);
-          }
-        } catch (err) {
-          // 文件可能已被删除，忽略
-        }
-      }
-    } catch (err) {
-      console.error('清理缓存失败:', err);
+      return (await mutation) !== false && generation === this.cacheGeneration;
+    } finally {
+      if (this.cacheMutations.get(file) === mutation) this.cacheMutations.delete(file);
     }
   }
 
-  /**
-   * 清理超大缓存目录
-   */
-  async cleanOversizedCache() {
-    if (!this.cacheDirReady) return;
+  publishCacheFile(temporary, target, generation) {
+    return this.mutateCache(generation, target, () => rename(temporary, target));
+  }
 
-    try {
-      const files = await readdir(this.cacheDir);
-      let totalSize = 0;
-      const fileStats = [];
+  async clearCache() {
+    if (this.cacheClear) return this.cacheClear;
 
-      // 收集文件信息
-      for (const file of files) {
-        const filePath = path.join(this.cacheDir, file);
-        try {
-          const stats = await stat(filePath);
-          totalSize += stats.size;
-          fileStats.push({
-            path: filePath,
-            mtime: stats.mtime.getTime(),
-            size: stats.size
-          });
-        } catch (err) {
-          // 忽略
-        }
-      }
+    this.cacheGeneration++;
+    for (const task of this.pendingTasks.values()) {
+      if (task.state === 'queued') this.removeFromQueues(task);
+      this.settleTask(task, null);
+    }
 
-      // 如果超过限制，删除最旧的文件
-      if (totalSize > this.MAX_CACHE_SIZE) {
-        fileStats.sort((a, b) => a.mtime - b.mtime); // 最旧的在前
-
-        let deletedSize = 0;
-        const targetDeleteSize = totalSize - this.MAX_CACHE_SIZE;
-
-        for (const file of fileStats) {
-          if (deletedSize >= targetDeleteSize) break;
-
+    this.cacheClear = (async () => {
+      await Promise.allSettled(this.cacheMutations.values());
+      await this.ensureCacheDir();
+      let deletedCount = 0;
+      const clearFiles = async (directory) => {
+        const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+        for (const entry of entries) {
+          if (directory === this.cacheDir && entry.name === CLEANUP_MARKER) continue;
+          const file = path.join(directory, entry.name);
           try {
-            await unlink(file.path);
-            deletedSize += file.size;
-            console.log(`清理旧缓存(超限): ${path.basename(file.path)}`);
-          } catch (err) {
-            // 忽略
+            if (entry.isDirectory()) await clearFiles(file);
+            else {
+              await unlink(file);
+              deletedCount++;
+            }
+          } catch (error) {
+            if (error.code !== 'ENOENT') console.error(`删除缓存文件失败: ${file}`, error);
           }
         }
-      }
-    } catch (err) {
-      console.error('清理超大缓存失败:', err);
+      };
+
+      await clearFiles(this.cacheDir);
+      return deletedCount;
+    })();
+
+    try {
+      return await this.cacheClear;
+    } finally {
+      this.cacheClear = null;
     }
   }
 
-  /**
-   * 获取缓存统计
-   */
-  async getCacheStats() {
-    if (!this.cacheDirReady) return { count: 0, size: 0 };
-
-    try {
-      const files = await readdir(this.cacheDir);
-      let totalSize = 0;
-
-      for (const file of files) {
-        const filePath = path.join(this.cacheDir, file);
-        try {
-          const stats = await stat(filePath);
-          totalSize += stats.size;
-        } catch (err) {
-          // 忽略
-        }
+  async collectCacheFiles() {
+    const files = [];
+    for (const directory of [this.cacheDir, path.join(this.cacheDir, FULL_PREVIEW_DIRNAME)]) {
+      const entries = await fs.promises.readdir(directory, { withFileTypes: true }).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const entry of entries) {
+        if (!entry.isFile() || entry.name === CLEANUP_MARKER) continue;
+        const temporary = /\.(\d+)(?:\.\d+)?\.tmp(?:\.png)?$/.exec(entry.name);
+        if (temporary && Number(temporary[1]) === process.pid) continue;
+        const file = path.join(directory, entry.name);
+        const stats = await fs.promises.stat(file).catch((error) => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        });
+        if (stats?.isFile()) files.push({ file, stats });
       }
+    }
+    return files;
+  }
 
+  scheduleIdleCleanup() {
+    if (this.idleCleanupTimer) return;
+    this.idleCleanupTimer = setTimeout(async () => {
+      try {
+        await this.runScheduledCleanup();
+      } catch (error) {
+        console.warn('自动清理缩略图缓存失败:', error);
+      } finally {
+        this.idleCleanupTimer = null;
+      }
+    }, IDLE_CLEANUP_DELAY_MS);
+    this.idleCleanupTimer.unref?.();
+  }
+
+  async runScheduledCleanup() {
+    if (this.cacheClear) return;
+    const generation = this.cacheGeneration;
+    const marker = path.join(this.cacheDir, CLEANUP_MARKER);
+    const lastRun = Number(await fs.promises.readFile(marker, 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return NaN;
+      throw error;
+    }));
+    const now = Date.now();
+    if (Number.isFinite(lastRun) && now >= lastRun && now - lastRun < CLEANUP_INTERVAL_MS) return;
+
+    const files = await this.collectCacheFiles();
+    let size = files.reduce((total, { stats }) => total + stats.size, 0);
+    files.sort((a, b) => a.stats.mtimeMs - b.stats.mtimeMs);
+    for (const { file, stats } of files) {
+      if (generation !== this.cacheGeneration) return;
+      if (now - stats.mtimeMs <= this.CACHE_TTL && size <= this.MAX_CACHE_SIZE) break;
+
+      try {
+        // Skip an entry replaced by a fresh encode since the scan.
+        const removed = await this.mutateCache(generation, file, async () => {
+          const current = await fs.promises.stat(file);
+          if (current.ino !== stats.ino || current.mtimeMs !== stats.mtimeMs || current.size !== stats.size) return false;
+          if (generation !== this.cacheGeneration) return false;
+          await unlink(file);
+          return true;
+        });
+        if (removed) size -= stats.size;
+      } catch (error) {
+        if (error.code === 'ENOENT') size -= stats.size;
+        else console.warn(`清理缓存文件失败: ${file}`, error);
+      }
+    }
+    if (generation !== this.cacheGeneration) return;
+    await this.ensureCacheDir();
+    await this.mutateCache(generation, marker, () => writeFile(marker, String(now)));
+  }
+
+  async getCacheStats() {
+    try {
+      const files = await this.collectCacheFiles();
+      const size = files.reduce((total, { stats }) => total + stats.size, 0);
       return {
         count: files.length,
-        size: totalSize,
+        size,
         maxSize: this.MAX_CACHE_SIZE,
-        usage: ((totalSize / this.MAX_CACHE_SIZE) * 100).toFixed(2) + '%'
+        usage: ((size / this.MAX_CACHE_SIZE) * 100).toFixed(2) + '%'
       };
     } catch (err) {
       console.error('获取缓存统计失败:', err);
@@ -870,21 +909,6 @@ class ThumbnailService {
 // 创建单例
 const thumbnailService = new ThumbnailService();
 
-// 定期清理 - 每24小时
-if (app.isReady()) {
-  setInterval(() => {
-    thumbnailService.cleanExpiredCache();
-    thumbnailService.cleanOversizedCache();
-  }, 24 * 60 * 60 * 1000);
-} else {
-  app.on('ready', () => {
-    setInterval(() => {
-      thumbnailService.cleanExpiredCache();
-      thumbnailService.cleanOversizedCache();
-    }, 24 * 60 * 60 * 1000);
-  });
-}
-
 // 兼容旧接口
 async function ensureCacheDir() {
   return thumbnailService.ensureCacheDir();
@@ -895,6 +919,11 @@ async function generateThumbnail(imagePath, width, height, priority) {
 }
 
 async function cancelPending(imagePaths) {
+  // IPC cancellation carries only paths, not per-window ownership. With multiple
+  // windows, no renderer can prove it owns the last consumer of a queued task.
+  if (BrowserWindow?.getAllWindows?.().length > 1) {
+    return { requested: Array.isArray(imagePaths) ? new Set(imagePaths).size : 0, cancelled: 0, inFlight: 0 };
+  }
   return thumbnailService.cancelPending(imagePaths);
 }
 
@@ -905,5 +934,6 @@ module.exports = {
   cancelPending,
   looksLikeImageHeader,
   THUMBNAIL_CACHE_DIR,
+  FULL_PREVIEW_DIRNAME,
   setMaxWorkers: (count) => thumbnailService.setMaxWorkers(count)
 };

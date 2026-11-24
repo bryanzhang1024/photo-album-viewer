@@ -21,7 +21,7 @@ jest.mock('electron', () => {
   return { app, nativeImage };
 });
 
-jest.mock('sharp');
+jest.mock('sharp', () => Object.assign(jest.fn(), { fit: { cover: 'cover' } }));
 
 const { createFsMock } = require('../../helpers/fsMock');
 
@@ -59,8 +59,6 @@ const setupThumbnailService = (options = {}) => {
     mockFsInstance = null;
   }
 
-  mockFsInstance = createFsMock(options.fsStructure || {});
-
   electron = require('electron');
   sharp = require('sharp');
 
@@ -87,12 +85,13 @@ const setupThumbnailService = (options = {}) => {
   const sharpInstance = {
     resize: jest.fn().mockReturnThis(),
     webp: jest.fn().mockReturnThis(),
-    toFile: jest.fn(options.sharpToFileImpl || (() => Promise.resolve()))
+    toFile: jest.fn(options.sharpToFileImpl || ((file) => fs.promises.writeFile(file, 'encoded-webp')))
   };
   sharp.mockImplementation(() => sharpInstance);
 
   // eslint-disable-next-line global-require
   const serviceModule = require('../../../src/main/services/ThumbnailService');
+  mockFsInstance = createFsMock(options.fsStructure || {}, { includeNodeModules: false });
   return {
     ...serviceModule,
     sharpInstance
@@ -279,29 +278,13 @@ describe('ThumbnailService', () => {
       .spyOn(service.thumbnailService, 'processThumbnail')
       .mockImplementation(() => waitPromise.then(() => 'result'));
 
-    const cacheFilenames = {
-      webp: '/mock/userData/thumbnail-cache/mock.webp',
-      png: '/mock/userData/thumbnail-cache/mock.png'
-    };
-
-    const firstCall = service.thumbnailService.enqueueTask(
-      '/photos/concurrent.jpg',
-      180,
-      180,
-      cacheFilenames
-    );
-    const secondCall = service.thumbnailService.enqueueTask(
-      '/photos/concurrent.jpg',
-      180,
-      180,
-      cacheFilenames
-    );
-
-    expect(processSpy).toHaveBeenCalledTimes(1);
+    const firstCall = service.thumbnailService.generateThumbnail('/photos/concurrent.jpg', 180, 180);
+    const secondCall = service.thumbnailService.generateThumbnail('/photos/concurrent.jpg', 180, 180);
 
     resolveWait();
 
     const [firstResult, secondResult] = await Promise.all([firstCall, secondCall]);
+    expect(processSpy).toHaveBeenCalledTimes(1);
     expect(firstResult).toBe('result');
     expect(secondResult).toBe('result');
   });
@@ -346,6 +329,7 @@ describe('ThumbnailService', () => {
       const prefetchB = service.thumbnailService.generateThumbnail('/photos/prefetch-b.jpg', 600, 900, 1);
       const visible = service.thumbnailService.generateThumbnail('/photos/visible.jpg', 600, 900, 0);
 
+      await flush();
       const queued = service.thumbnailService.getRuntimeStats();
       expect(queued.queuedPrefetch).toBe(2);
       expect(queued.queuedVisible).toBe(1);

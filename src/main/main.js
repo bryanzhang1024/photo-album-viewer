@@ -448,6 +448,7 @@ app.whenReady().then(async () => {
     }
   }
   await ThumbnailService.ensureCacheDir(); // 使用ThumbnailService
+  ThumbnailService.thumbnailService.scheduleIdleCleanup();
 
   // 注册一个安全的自定义文件协议来提供缩略图
   session.defaultSession.protocol.registerFileProtocol('thumbnail-protocol', (request, callback) => {
@@ -523,7 +524,11 @@ app.whenReady().then(async () => {
           callback(-6); // FILE_NOT_FOUND
           return;
         }
-        const previewPath = await resolveBrowserImage(normalizedPath, path.join(app.getPath('userData'), 'thumbnail-cache', 'full-preview'));
+        const previewPath = await resolveBrowserImage(
+          normalizedPath,
+          path.join(ThumbnailService.THUMBNAIL_CACHE_DIR, ThumbnailService.FULL_PREVIEW_DIRNAME),
+          ThumbnailService.thumbnailService
+        );
         callback({ path: previewPath });
       })
       .catch(() => {
@@ -1203,35 +1208,7 @@ ipcMain.handle(CHANNELS.GET_CACHE_STATS, async () => {
 // 清空缩略图缓存（含 full-preview 派生预览文件）
 ipcMain.handle(CHANNELS.CLEAR_THUMBNAIL_CACHE, async () => {
   try {
-    console.log('开始清空缩略图缓存...');
-
-    try {
-      await ThumbnailService.ensureCacheDir();
-    } catch (err) {
-      console.error('访问缓存目录失败:', err);
-      return { success: false, error: '访问缓存目录失败: ' + err.message };
-    }
-
-    let deletedCount = 0;
-    const clearDirFiles = async (dirPath) => {
-      const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.name === '.' || entry.name === '..') continue;
-        const fullPath = path.join(dirPath, entry.name);
-        try {
-          if (entry.isDirectory()) {
-            await clearDirFiles(fullPath);
-          } else {
-            await fs.promises.unlink(fullPath);
-            deletedCount++;
-          }
-        } catch (err) {
-          console.error(`删除缓存文件失败: ${fullPath}`, err);
-        }
-      }
-    };
-
-    await clearDirFiles(ThumbnailService.THUMBNAIL_CACHE_DIR);
+    const deletedCount = await ThumbnailService.thumbnailService.clearCache();
     broadcastThumbnailCacheInvalidated('cleared');
     console.log(`缩略图缓存清理完成，删除了 ${deletedCount} 个文件`);
     return { success: true, deletedCount };

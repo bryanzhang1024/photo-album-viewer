@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CollectionsIcon } from '../icons';
 import { loadMediaThumbnail, invalidateMediaThumbnail } from '../data/cos';
+import { retainThumbnailPath, subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration } from '../data/thumbnails';
 
 /** Cos 封面缩略图：先占位，拿到 URL 后替换；失效时自动重试一次。 */
 export default function CosThumb({ mediaId, className = '', deferRequest = false }) {
@@ -8,20 +9,29 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
   const [retryCount, setRetryCount] = useState(0);
   const thumbRef = useRef(null);
   const retriedRef = useRef(false);
+  const generation = useSyncExternalStore(subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration);
 
   useEffect(() => {
     retriedRef.current = false;
     setRetryCount(0);
-  }, [mediaId]);
+  }, [mediaId, generation]);
 
   useEffect(() => {
     let alive = true;
     setSrc('');
     if (!mediaId) return undefined;
 
+    let release;
+    let requested = false;
     const load = () => {
-      loadMediaThumbnail(mediaId).then((url) => {
-        if (alive) setSrc(url);
+      if (requested) return;
+      requested = true;
+      loadMediaThumbnail(mediaId, (path) => {
+        if (!alive || generation !== getThumbnailCacheGeneration()) return false;
+        release = retainThumbnailPath(path);
+        return true;
+      }).then((url) => {
+        if (alive && generation === getThumbnailCacheGeneration()) setSrc(url);
       }).catch(() => {});
     };
     let observer;
@@ -39,8 +49,9 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
     return () => {
       alive = false;
       observer?.disconnect();
+      release?.();
     };
-  }, [mediaId, deferRequest, retryCount]);
+  }, [mediaId, deferRequest, retryCount, generation]);
 
   if (!src) {
     return (

@@ -1,5 +1,5 @@
 import { invoke, CHANNELS } from './ipc';
-import { subscribeThumbnailCacheInvalidation } from './thumbnails';
+import { getThumbnailCacheGeneration, requestThumbnail, subscribeThumbnailCacheInvalidation } from './thumbnails';
 
 export const getPersonState = () => invoke(CHANNELS.COS_GET_PERSON_STATE);
 export const setPersonLiked = (id, liked) => invoke(CHANNELS.COS_SET_PERSON_LIKED, id, liked);
@@ -33,17 +33,25 @@ export function invalidateMediaThumbnail(mediaId) {
 }
 
 /** 套图封面缩略图（按 mediaId 有界缓存，避免重复请求）。 */
-export async function loadMediaThumbnail(mediaId) {
+export async function loadMediaThumbnail(mediaId, retainPath = () => true) {
   if (!mediaId) return '';
   if (mediaThumbnailCache.has(mediaId)) {
     const hit = mediaThumbnailCache.get(mediaId);
+    if (!retainPath(hit.path)) return '';
     mediaThumbnailCache.delete(mediaId);
     mediaThumbnailCache.set(mediaId, hit);
-    return hit;
+    return hit.url;
   }
-  const url = await getMediaThumbnail(mediaId).catch(() => null);
+  const generation = getThumbnailCacheGeneration();
+  const resolvedPath = await getMediaPath(mediaId).catch(() => null);
+  const path = typeof resolvedPath === 'string' ? resolvedPath : null;
+  if (generation !== getThumbnailCacheGeneration() || !retainPath(path)) return '';
+  // Keep the existing media-ID request if the path isn't available to track.
+  const request = path ? requestThumbnail(path, () => getMediaThumbnail(mediaId)) : getMediaThumbnail(mediaId);
+  const url = await request.catch(() => null);
+  if (generation !== getThumbnailCacheGeneration()) return '';
   if (url) {
-    mediaThumbnailCache.set(mediaId, url);
+    mediaThumbnailCache.set(mediaId, { path, url });
     if (mediaThumbnailCache.size > MAX_COS_THUMB_CACHE) {
       const oldest = mediaThumbnailCache.keys().next().value;
       if (oldest !== undefined) mediaThumbnailCache.delete(oldest);

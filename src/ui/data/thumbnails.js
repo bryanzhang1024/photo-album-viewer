@@ -1,10 +1,14 @@
-import { resolvePortableRelativePath } from '../../common/path-codec';
+import { getRootPathFlavor, normalizeAbsolutePath, resolvePortableRelativePath } from '../../common/path-codec';
 import { invoke, CHANNELS } from './ipc';
 
 const MAX_CACHE_ENTRIES = 4000;
 const cache = new Map();
 const absoluteCache = new Map();
 const invalidationListeners = new Set();
+const subscribersByPath = new Map();
+const inFlightByPath = new Map();
+const cancelCandidates = new Map();
+let cacheGeneration = 0;
 
 function setBounded(map, key, value) {
   if (map.has(key)) map.delete(key);
@@ -16,6 +20,7 @@ function setBounded(map, key, value) {
 }
 
 export function clearRendererThumbnailCaches() {
+  cacheGeneration++;
   cache.clear();
   absoluteCache.clear();
   for (const listener of invalidationListeners) {
@@ -25,7 +30,58 @@ export function clearRendererThumbnailCaches() {
 
 export function subscribeThumbnailCacheInvalidation(listener) {
   invalidationListeners.add(listener);
+  ensureInvalidationListener();
   return () => invalidationListeners.delete(listener);
+}
+
+export function getThumbnailCacheGeneration() {
+  return cacheGeneration;
+}
+
+function flushThumbnailCancellations() {
+  const paths = [];
+  for (const [key, absolutePath] of cancelCandidates) {
+    if (!subscribersByPath.has(key) && inFlightByPath.has(key)) paths.push(absolutePath);
+  }
+  cancelCandidates.clear();
+  if (paths.length) invoke(CHANNELS.CANCEL_THUMBNAILS, paths).catch(() => {});
+}
+
+function thumbnailPathKey(absolutePath) {
+  // Folder paths are portable; the Cos index may return native Windows separators.
+  if (getRootPathFlavor(absolutePath) === 'win32') {
+    try { return normalizeAbsolutePath(absolutePath).absolutePath; } catch {}
+  }
+  return absolutePath;
+}
+
+export function retainThumbnailPath(absolutePath) {
+  if (!absolutePath) return () => {};
+  const key = thumbnailPathKey(absolutePath);
+  subscribersByPath.set(key, (subscribersByPath.get(key) || 0) + 1);
+  return () => {
+    const remaining = subscribersByPath.get(key) - 1;
+    if (remaining > 0) {
+      subscribersByPath.set(key, remaining);
+      return;
+    }
+    subscribersByPath.delete(key);
+    if (!inFlightByPath.has(key)) return;
+    if (!cancelCandidates.size) queueMicrotask(flushThumbnailCancellations);
+    cancelCandidates.set(key, absolutePath);
+  };
+}
+
+export async function requestThumbnail(absolutePath, request) {
+  const key = thumbnailPathKey(absolutePath);
+  inFlightByPath.set(key, (inFlightByPath.get(key) || 0) + 1);
+  try {
+    return await request();
+  } finally {
+    const remaining = inFlightByPath.get(key) - 1;
+    if (remaining) inFlightByPath.set(key, remaining);
+    else inFlightByPath.delete(key);
+  }
 }
 
 let wiredInvalidation = false;
@@ -66,7 +122,9 @@ export async function loadThumbnail(rootPath, relativePath, priority = 0) {
     setBounded(cache, absolutePath, hit);
     return hit;
   }
-  const url = await invoke(CHANNELS.GET_THUMBNAIL, absolutePath, priority);
+  const generation = cacheGeneration;
+  const url = await requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, priority));
+  if (generation !== cacheGeneration) return null;
   if (url) setBounded(cache, absolutePath, url);
   return url || null;
 }
@@ -81,7 +139,10 @@ export async function loadThumbnailByPath(absolutePath, resolution = 600, priori
     setBounded(absoluteCache, key, hit);
     return hit;
   }
-  const url = await invoke(CHANNELS.GET_THUMBNAIL, absolutePath, priority).catch(() => null);
+  const generation = cacheGeneration;
+  const url = await requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, priority))
+    .catch(() => null);
+  if (generation !== cacheGeneration) return '';
   if (url) setBounded(absoluteCache, key, url);
   return url || '';
 }

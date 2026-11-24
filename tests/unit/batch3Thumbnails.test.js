@@ -1,0 +1,239 @@
+import React from 'react';
+import { act, render, waitFor } from '@testing-library/react';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import sharp from 'sharp';
+import Thumb from '../../src/ui/components/Thumb';
+import CosThumb from '../../src/ui/components/CosThumb';
+import { CHANNELS } from '../../src/ui/data/ipc';
+import { clearRendererThumbnailCaches, loadThumbnailByPath } from '../../src/ui/data/thumbnails';
+import { resolveBrowserImage } from '../../src/main/services/ImagePreviewService';
+
+jest.mock('electron', () => ({
+  app: { getPath: () => '/unused', isReady: () => true },
+  BrowserWindow: { getAllWindows: jest.fn(() => []) }
+}));
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+const imagePath = '/photos/cover.jpg';
+const thumbnailUrl = 'thumbnail-protocol://cover.webp';
+
+describe('thumbnail consumers', () => {
+  const api = window.electronAPI;
+  let invalidate = api.on.mock.calls.find(([channel]) => channel === CHANNELS.THUMBNAIL_CACHE_INVALIDATED)?.[1];
+
+  beforeEach(() => {
+    clearRendererThumbnailCaches();
+    api.on.mockImplementation((channel, listener) => {
+      if (channel === CHANNELS.THUMBNAIL_CACHE_INVALIDATED) invalidate = listener;
+    });
+    api.invoke.mockReset();
+  });
+
+  function cards(showFolder = true, showCos = true) {
+    return (
+      <>
+        {showFolder && <Thumb absolutePath={imagePath} />}
+        {showCos && <CosThumb mediaId="cover" />}
+      </>
+    );
+  }
+
+  test('only cancels when the last folder or Cos card for the same path unmounts', async () => {
+    const pending = deferred();
+    api.invoke.mockImplementation((channel) => {
+      if (channel === CHANNELS.COS_GET_MEDIA_PATH) return Promise.resolve(imagePath);
+      if (channel === CHANNELS.CANCEL_THUMBNAILS) return Promise.resolve();
+      return pending.promise;
+    });
+
+    const view = render(cards());
+    await waitFor(() => expect(api.invoke).toHaveBeenCalledWith(CHANNELS.COS_GET_MEDIA_THUMBNAIL, 'cover'));
+    view.rerender(cards(false, true));
+    await act(async () => {});
+    expect(api.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.CANCEL_THUMBNAILS)).toEqual([]);
+
+    view.unmount();
+    await waitFor(() => expect(api.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.CANCEL_THUMBNAILS))
+      .toEqual([[CHANNELS.CANCEL_THUMBNAILS, [imagePath]]]));
+    pending.resolve(null);
+  });
+
+  test('an old-generation IPC response cannot repopulate the cache', async () => {
+    const old = deferred();
+    api.invoke.mockReturnValueOnce(old.promise).mockResolvedValue(thumbnailUrl);
+    const pending = loadThumbnailByPath(imagePath);
+    invalidate(null, { reason: 'cleared' });
+    old.resolve('thumbnail-protocol://stale.webp');
+
+    expect(await pending).toBe('');
+    expect(await loadThumbnailByPath(imagePath)).toBe(thumbnailUrl);
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('same-turn remounts are not cancelled, and different paths unmount in one IPC', async () => {
+    const pending = deferred();
+    api.invoke.mockImplementation((channel) => (
+      channel === CHANNELS.CANCEL_THUMBNAILS ? Promise.resolve() : pending.promise
+    ));
+    const secondPath = '/photos/second.jpg';
+    const view = render(<Thumb key="old" absolutePath={imagePath} />);
+    view.rerender(<><Thumb key="new" absolutePath={imagePath} /><Thumb absolutePath={secondPath} /></>);
+    await act(async () => {});
+    expect(api.invoke.mock.calls.some(([channel]) => channel === CHANNELS.CANCEL_THUMBNAILS)).toBe(false);
+
+    view.unmount();
+    await waitFor(() => expect(api.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.CANCEL_THUMBNAILS))
+      .toEqual([[CHANNELS.CANCEL_THUMBNAILS, [imagePath, secondPath]]]));
+    pending.resolve(null);
+  });
+
+  test('resolution invalidation reloads both mounted cards and ignores old Cos results', async () => {
+    const oldCos = deferred();
+    let resolution = 'old';
+    api.invoke.mockImplementation((channel) => {
+      if (channel === CHANNELS.COS_GET_MEDIA_PATH) return Promise.resolve(imagePath);
+      if (channel === CHANNELS.COS_GET_MEDIA_THUMBNAIL && resolution === 'old') return oldCos.promise;
+      return Promise.resolve(`thumbnail-protocol://${resolution}.webp`);
+    });
+
+    const { container } = render(cards());
+    await waitFor(() => {
+      expect(container.querySelector('img')?.getAttribute('src')).toBe('thumbnail-protocol://old.webp');
+      expect(api.invoke).toHaveBeenCalledWith(CHANNELS.COS_GET_MEDIA_THUMBNAIL, 'cover');
+    });
+
+    resolution = 'new';
+    act(() => invalidate(null, { reason: 'resolution-changed' }));
+    await waitFor(() => expect([...container.querySelectorAll('img')].map((img) => img.getAttribute('src')))
+      .toEqual(['thumbnail-protocol://new.webp', 'thumbnail-protocol://new.webp']));
+    await act(async () => oldCos.resolve('thumbnail-protocol://stale.webp'));
+    expect(container.querySelectorAll('[src="thumbnail-protocol://stale.webp"]')).toHaveLength(0);
+  });
+});
+
+describe('disk thumbnail cache', () => {
+  const { BrowserWindow } = require('electron');
+  const { thumbnailService, cancelPending } = require('../../src/main/services/ThumbnailService');
+  let dir;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'batch3-thumbnails-'));
+    thumbnailService.cacheDir = path.join(dir, 'thumbnail-cache');
+    thumbnailService.cacheDirReady = false;
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('deduplicates before the async cache stat and treats stat failure as a miss', async () => {
+    const webp = thumbnailService.generateCacheFilename(imagePath, 300, 300);
+    await thumbnailService.ensureCacheDir();
+    await fs.promises.writeFile(webp, 'cached');
+    const cacheStat = deferred();
+    const realStat = fs.promises.stat;
+    const stat = jest.spyOn(fs.promises, 'stat').mockImplementation((file, ...args) => (
+      file === webp ? cacheStat.promise : realStat(file, ...args)
+    ));
+    const generate = jest.spyOn(thumbnailService, 'processThumbnail').mockResolvedValue(null);
+
+    const first = thumbnailService.generateThumbnail(imagePath);
+    const second = thumbnailService.generateThumbnail(imagePath);
+    expect(stat.mock.calls.filter(([file]) => file === webp)).toHaveLength(1);
+    cacheStat.resolve(Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' })));
+    await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  test('reuses a readable cache file when the source is offline', async () => {
+    await thumbnailService.ensureCacheDir();
+    const webp = thumbnailService.generateCacheFilename(imagePath, 300, 300);
+    await fs.promises.writeFile(webp, 'cached');
+    await expect(thumbnailService.generateThumbnail(imagePath))
+      .resolves.toBe(`thumbnail-protocol://${path.basename(webp)}`);
+  });
+
+  test('a window cannot cancel work that another window may still need', async () => {
+    const cancel = jest.spyOn(thumbnailService, 'cancelPending');
+    BrowserWindow.getAllWindows.mockReturnValueOnce([{}, {}]);
+    await expect(cancelPending([imagePath])).resolves.toMatchObject({ cancelled: 0 });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  test('idle cleanup observes a shared TTL and quota, and skips a recent scan', async () => {
+    await thumbnailService.ensureCacheDir();
+    const previewDir = path.join(thumbnailService.cacheDir, 'full-preview');
+    await fs.promises.mkdir(previewDir);
+    const expired = path.join(previewDir, 'expired.png');
+    const old = path.join(previewDir, 'old.png');
+    const recent = path.join(thumbnailService.cacheDir, 'recent.webp');
+    await Promise.all([expired, old, recent].map((file) => fs.promises.writeFile(file, '12345')));
+    const now = Date.now();
+    await fs.promises.utimes(expired, new Date(now - 8 * 86400000), new Date(now - 8 * 86400000));
+    await fs.promises.utimes(old, new Date(now - 60000), new Date(now - 60000));
+    const limit = thumbnailService.MAX_CACHE_SIZE;
+    thumbnailService.MAX_CACHE_SIZE = 8;
+    jest.useFakeTimers();
+    const cleanup = jest.spyOn(thumbnailService, 'runScheduledCleanup');
+    try {
+      thumbnailService.scheduleIdleCleanup();
+      jest.advanceTimersByTime(44999);
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(fs.existsSync(expired)).toBe(true);
+      jest.advanceTimersByTime(1);
+      await cleanup.mock.results[0].value;
+      expect(fs.existsSync(expired)).toBe(false);
+      expect(fs.existsSync(old)).toBe(false);
+      expect(fs.existsSync(recent)).toBe(true);
+
+      await fs.promises.writeFile(old, '12345');
+      thumbnailService.scheduleIdleCleanup();
+      jest.advanceTimersByTime(60000);
+      await cleanup.mock.results[1].value;
+      expect(fs.existsSync(old)).toBe(true);
+    } finally {
+      thumbnailService.MAX_CACHE_SIZE = limit;
+    }
+  });
+
+  test('manual clear rejects both thumbnail and full-preview publications already in flight', async () => {
+    const source = path.join(dir, 'photo.tiff');
+    await sharp({ create: { width: 5, height: 5, channels: 3, background: 'red' } }).tiff().toFile(source);
+    await thumbnailService.ensureCacheDir();
+    const previewDir = path.join(thumbnailService.cacheDir, 'full-preview');
+    const thumbnailStarted = deferred();
+    const previewStarted = deferred();
+    const resume = deferred();
+    const encode = sharp.prototype.toFile;
+    const encoding = jest.spyOn(sharp.prototype, 'toFile').mockImplementation(function (file) {
+      (path.dirname(file) === previewDir ? previewStarted : thumbnailStarted).resolve();
+      return resume.promise.then(() => encode.call(this, file));
+    });
+    const preview = resolveBrowserImage(source, previewDir, thumbnailService).catch(() => null);
+    const thumbnail = thumbnailService.generateThumbnail(source);
+    await Promise.all([thumbnailStarted.promise, previewStarted.promise]);
+    try {
+      await thumbnailService.clearCache();
+    } finally {
+      encoding.mockRestore();
+      resume.resolve();
+    }
+
+    await expect(preview).resolves.toBeNull();
+    await expect(thumbnail).resolves.toBeNull();
+    await waitFor(() => expect(thumbnailService.getRuntimeStats().activeWorkers).toBe(0));
+    expect(fs.readdirSync(thumbnailService.cacheDir)).toEqual(['full-preview']);
+    expect(fs.readdirSync(previewDir)).toEqual([]);
+    await expect(thumbnailService.generateThumbnail(source)).resolves.toMatch(/\.webp$/);
+    await expect(resolveBrowserImage(source, previewDir, thumbnailService)).resolves.toMatch(/\.png$/);
+  });
+});
