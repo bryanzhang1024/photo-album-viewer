@@ -65,7 +65,8 @@ describe('GET_DIRECTORY_LEVEL_V1 IPC', () => {
       ref: request.ref
     });
     expect(scanDirectorySnapshot).toHaveBeenCalledWith(locator, {
-      concurrencyLimit: expect.any(Number)
+      concurrencyLimit: expect.any(Number),
+      useCache: true
     });
     expect(scanNavigationLevel).not.toHaveBeenCalled();
     expect(event.sender.send).not.toHaveBeenCalled();
