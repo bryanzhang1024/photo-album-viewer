@@ -12,6 +12,7 @@ import './favorites.css';
 
 import { statusHint } from '../../data/shortcuts';
 import { getRootPathFlavor } from '../../../common/path-codec';
+import { hasFavoriteFolderLocation } from '../../../common/favorite-locator';
 
 const STATUS_HINTS = statusHint('favorites');
 
@@ -168,7 +169,7 @@ export default function FavoritesPage({ onOpenFolder }) {
     : '读取中…';
 
   const openFolder = (item) => {
-    if (!item.sourceId || typeof item.relativePath !== 'string') return;
+    if (!hasFavoriteFolderLocation(item)) return;
     onOpenFolder?.(item);
   };
 
@@ -226,7 +227,7 @@ export default function FavoritesPage({ onOpenFolder }) {
             <div className="fav-scroll">
               <div className="card-grid">
                 {folders.map((item) => {
-                  const broken = !item.sourceId || typeof item.relativePath !== 'string';
+                  const broken = !hasFavoriteFolderLocation(item);
                   const samples = coverSamples(item);
                   const single = item.kind === 'photoSet' || item.kind === 'album';
                   return (

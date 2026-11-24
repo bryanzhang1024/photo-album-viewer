@@ -1,0 +1,166 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import CosSetAlbumPage from '../../src/ui/features/cos/CosSetAlbumPage';
+
+function makeImages(count, directory = 'album') {
+  return Array.from({ length: count }, (_, index) => {
+    const name = `${index + 1}.jpg`;
+    return { path: `/cos/${directory}/${name}`, name, size: 100, mtimeMs: 1000 };
+  });
+}
+
+function setup(photos = makeImages(3), overrides = {}) {
+  window.localStorage.clear();
+  const api = {
+    platform: 'darwin',
+    send: jest.fn(),
+    invoke: jest.fn(async (channel, ...args) => {
+      if (overrides[channel]) return overrides[channel](...args);
+      if (channel === 'cos-get-set') return { id: 'set-a', displayName: '测试套图' };
+      if (channel === 'cos-get-set-images') {
+        const { offset, limit } = args[1];
+        return {
+          images: photos.slice(offset, offset + limit),
+          totalCount: photos.length,
+          hasMore: offset + limit < photos.length
+        };
+      }
+      if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
+      if (channel === 'trash-image') return { success: true };
+      return null;
+    })
+  };
+  window.electronAPI = api;
+  render(<CosSetAlbumPage setId="set-a" />);
+  return api;
+}
+
+const cover = (name) => screen.getByText(name).closest('.grid-card').querySelector('.grid-card-cover');
+const selectPhotos = (...names) => names.forEach((name) => {
+  const label = screen.getByText(name);
+  fireEvent(label, new MouseEvent('pointerdown', { bubbles: true, button: 0, metaKey: true }));
+  fireEvent.click(label, { metaKey: true });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  delete window.electronAPI;
+});
+
+test('Cos 原图拖拽发送选中的所有路径，拖未选照片则只发送当前路径', async () => {
+  const photos = makeImages(3);
+  const api = setup(photos);
+  await screen.findByText('1.jpg');
+  selectPhotos('1.jpg', '2.jpg');
+  expect(cover('2.jpg')).toHaveAttribute('draggable', 'true');
+  fireEvent.dragStart(cover('2.jpg'));
+  fireEvent.dragStart(cover('3.jpg'));
+  expect(api.send.mock.calls).toEqual([
+    ['drag-images', [photos[0].path, photos[1].path]],
+    ['drag-images', [photos[2].path]]
+  ]);
+});
+
+test.each(['Delete', 'Backspace', '右键菜单'])('Cos 通过 %s 确认后批量删除并更新张数和选区', async (action) => {
+  const photos = makeImages(3);
+  const api = setup(photos);
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await screen.findByText('1.jpg');
+  selectPhotos('1.jpg', '2.jpg');
+  const trigger = () => {
+    if (action === '右键菜单') {
+      fireEvent.contextMenu(cover('2.jpg'));
+      fireEvent.click(screen.getByRole('menuitem', { name: '移到废纸篓' }));
+    } else {
+      const grid = screen.getByLabelText('文件网格');
+      expect(grid).toHaveFocus();
+      fireEvent.keyDown(grid, { key: action });
+    }
+  };
+  trigger();
+  expect(confirm).toHaveBeenCalledWith('将 2 张图片移到废纸篓？');
+  expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([]);
+
+  trigger();
+  await waitFor(() => expect(screen.queryByText('2.jpg')).not.toBeInTheDocument());
+  expect(screen.queryByText('1.jpg')).not.toBeInTheDocument();
+  expect(screen.getByText('3.jpg')).toBeInTheDocument();
+  expect(screen.getByText('1 张照片')).toBeInTheDocument();
+  expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
+  expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([
+    ['trash-image', photos[0].path], ['trash-image', photos[1].path]
+  ]);
+});
+
+test('Cos 批量删除只移除成功的照片，保留失败照片的选中状态', async () => {
+  const photos = makeImages(3, 'partial-trash');
+  setup(photos, { 'trash-image': (path) => ({ success: path !== photos[1].path }) });
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  await screen.findByText('1.jpg');
+  selectPhotos('1.jpg', '2.jpg');
+  fireEvent.keyDown(screen.getByLabelText('文件网格'), { key: 'Delete' });
+
+  expect(await screen.findByText('已移到废纸篓 1 张 · 失败 1 张')).toBeInTheDocument();
+  expect(screen.queryByText('1.jpg')).not.toBeInTheDocument();
+  expect(screen.getByText('2.jpg').closest('.grid-card')).toHaveClass('selected');
+  expect(screen.getByText('3.jpg').closest('.grid-card')).not.toHaveClass('selected');
+  expect(screen.getByText('2 张照片')).toBeInTheDocument();
+});
+
+test('Cos ⌘R 将同一路径替换后的新修改时间传给缩略图加载', async () => {
+  const [photo] = makeImages(1, 'replacement');
+  const api = setup([], {
+    'cos-get-set-images': (id, options) => ({
+      images: [{ ...photo, mtimeMs: options.forceRefresh ? 2000 : 1000 }],
+      totalCount: 1, hasMore: false
+    }),
+    'get-thumbnail': (path, priority, mtimeMs) => `file:///thumb-${mtimeMs}.jpg`
+  });
+  await screen.findByText('1.jpg');
+  await waitFor(() => expect(cover('1.jpg').querySelector('img')?.src).toBe('file:///thumb-1000.jpg'));
+
+  fireEvent(window, new Event('pav:refresh'));
+  await waitFor(() => expect(cover('1.jpg').querySelector('img')?.src).toBe('file:///thumb-2000.jpg'));
+  expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-a', expect.objectContaining({ forceRefresh: true }));
+  expect(api.invoke).toHaveBeenCalledWith('get-thumbnail', photo.path, 0, 2000);
+});
+
+test('Cos 大套图按 R 可加载跨过两页的随机目标，再切到该照片', async () => {
+  const photos = makeImages(300, 'large');
+  const api = setup(photos);
+  await screen.findByText('1.jpg');
+  fireEvent.click(screen.getByText('1.jpg'));
+  const viewer = screen.getByRole('dialog', { name: '大图查看器' });
+  expect(within(viewer).getByAltText('1.jpg')).toBeInTheDocument();
+  jest.spyOn(Math, 'random').mockReturnValue(0.999);
+  fireEvent.keyDown(window, { key: 'r' });
+
+  expect(await within(viewer).findByAltText('300.jpg')).toBeInTheDocument();
+  expect(api.invoke.mock.calls.filter(([channel]) => channel === 'cos-get-set-images')
+    .map(([, , { offset }]) => offset)).toEqual([0, 120, 240]);
+});
+
+test('Cos 大套图随机目标加载期间主动翻页，加载结束后不跳走', async () => {
+  const photos = makeImages(130, 'cancel-random');
+  let finishAppend;
+  setup([], {
+    'cos-get-set-images': (id, { offset }) => {
+      if (offset === 0) return { images: photos.slice(0, 120), totalCount: 130, hasMore: true };
+      return new Promise((resolve) => {
+        finishAppend = () => resolve({ images: photos.slice(offset), totalCount: 130, hasMore: false });
+      });
+    }
+  });
+  await screen.findByText('1.jpg');
+  fireEvent.click(screen.getByText('1.jpg'));
+  const viewer = within(screen.getByRole('dialog', { name: '大图查看器' }));
+  jest.spyOn(Math, 'random').mockReturnValue(0.999);
+  fireEvent.keyDown(window, { key: 'r' });
+  expect(finishAppend).toBeDefined();
+
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  await act(async () => { finishAppend(); });
+  expect(viewer.getByAltText('2.jpg')).toBeInTheDocument();
+  expect(viewer.queryByAltText('130.jpg')).not.toBeInTheDocument();
+});

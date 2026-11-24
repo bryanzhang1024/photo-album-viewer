@@ -25,6 +25,7 @@ import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
 import { createSessionSerializer, loadBrowsing } from './data/tabBrowsing';
 import { isPortableRelativePath } from '../common/path-codec';
+import { getFavoriteCosSetId } from '../common/favorite-locator';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -877,11 +878,18 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
             <FavoritesPage
-              onOpenFolder={(item) => navigate({
-                kind: 'folder',
-                sourceId: item.sourceId,
-                relativePath: item.relativePath
-              })}
+              onOpenFolder={(item) => {
+                const setId = getFavoriteCosSetId(item);
+                if (setId) {
+                  navigate({ kind: 'cos-set', setId, name: item.name, options: {} });
+                } else {
+                  navigate({
+                    kind: 'folder',
+                    sourceId: item.sourceId,
+                    relativePath: item.relativePath
+                  });
+                }
+              }}
             />
           ) : location.kind === 'cos-home' ? (
             <CosHomePage onNavigate={navigate} />

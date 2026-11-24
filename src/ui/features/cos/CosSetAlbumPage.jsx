@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint from '../../hooks/useBreakpoint';
@@ -11,7 +11,7 @@ import ImageViewer from '../../components/ImageViewer';
 import {
   ChevronLeftIcon, ChevronRightIcon, ShuffleIcon, HeartIcon, SettingsIcon, FitIcon
 } from '../../icons';
-import { invoke, CHANNELS } from '../../data/ipc';
+import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import {
   getSet, getSetImages, listSetIds, listRandomSetIds
 } from '../../data/cos';
@@ -41,6 +41,9 @@ const ENTRANCE = {
   cosers: { label: '按署名', kind: 'cos-cosers' }
 };
 
+const isEditable = (target) => target?.isContentEditable
+  || target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
+
 /** 套内照片：网格 + 查看器；页头与文件夹照片层一致（上一套/下一套、收藏、完整显示、排序、密度）。 */
 export default function CosSetAlbumPage({
   setId, setName, options = null, origin = null, onNavigateSet, onNavigate,
@@ -59,6 +62,7 @@ export default function CosSetAlbumPage({
   const [setIds, setSetIds] = useState([]);
   const [position, setPosition] = useState(-1);
   const [menu, setMenu] = useState(null);
+  const [batchMessage, setBatchMessage] = useState('');
 
   const [sort, setSort] = useCosSort(`set:${setId}`, 'name');
   const [density, setDensity] = useCosDensity();
@@ -68,7 +72,8 @@ export default function CosSetAlbumPage({
   const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto } = useCosFavorites();
   const manualRefreshRef = useRef(null);
   const generationRef = useRef(0);
-  const loadingMoreRef = useRef(false);
+  const loadingMoreRef = useRef(null);
+  const batchInProgress = useRef(false);
 
   const fetchPage = useCallback((offset, limit = PAGE_SIZE, force = false) => {
     return getSetImages(setId, {
@@ -84,7 +89,7 @@ export default function CosSetAlbumPage({
   const reloadImages = useCallback(async (limit, force = false) => {
     const generation = ++generationRef.current;
     if (force) manualRefreshRef.current = generation;
-    loadingMoreRef.current = false;
+    loadingMoreRef.current = null;
     setLoading(true);
     setError('');
     try {
@@ -130,15 +135,10 @@ export default function CosSetAlbumPage({
   const onAutoRefresh = useCallback(() => {
     if (manualRefreshRef.current === null) reloadImages(refreshLimit);
   }, [reloadImages, refreshLimit]);
-  useCosAutoRefresh(onAutoRefresh);
-  useEffect(() => {
-    const onManualRefresh = () => {
-      if (manualRefreshRef.current === null) reloadImages(refreshLimit, true);
-    };
-    // The shared hook also listens for this event; handle it here as a manual refresh only.
-    window.addEventListener('pav:refresh', onManualRefresh, true);
-    return () => window.removeEventListener('pav:refresh', onManualRefresh, true);
+  const onManualRefresh = useCallback(() => {
+    if (manualRefreshRef.current === null) reloadImages(refreshLimit, true);
   }, [reloadImages, refreshLimit]);
+  useCosAutoRefresh(onAutoRefresh, onManualRefresh);
 
   useEffect(() => {
     let alive = true;
@@ -186,31 +186,45 @@ export default function CosSetAlbumPage({
     navigateTo(pick);
   };
 
-  const loadMore = useCallback(() => {
-    if (loading || loadingMoreRef.current || !hasMore) return;
-    loadingMoreRef.current = true;
-    const currentGen = generationRef.current;
+  const loadMore = useCallback((target = images.length) => {
+    const active = loadingMoreRef.current;
+    if (active) {
+      active.target = Math.max(active.target, target);
+      return active.promise;
+    }
+    if (loading || !hasMore || batchInProgress.current) return false;
+    const request = { target };
+    loadingMoreRef.current = request;
+    const generation = generationRef.current;
     setLoading(true);
-    fetchPage(images.length)
-      .then((page) => {
-        if (generationRef.current !== currentGen) return;
-        if (page && page.success === false) {
-          setError(page.error || '加载失败');
-          return;
-        }
-        setImages((prev) => [...prev, ...(page?.images || [])]);
+    setError('');
+    request.promise = (async () => {
+      const loaded = [];
+      let page;
+      try {
+        do {
+          page = await fetchPage(images.length + loaded.length);
+          if (generationRef.current !== generation) return false;
+          if (page?.success === false) throw new Error(page.error || '加载失败');
+          if (!page?.images?.length) break;
+          loaded.push(...page.images);
+        } while (page.hasMore && images.length + loaded.length <= request.target);
+
+        setImages((prev) => [...prev, ...loaded]);
         setTotal(page?.totalCount || 0);
-        setHasMore(Boolean(page?.hasMore));
-      })
-      .catch((reason) => {
-        if (generationRef.current === currentGen) setError(reason?.message || '加载失败');
-      })
-      .finally(() => {
-        if (generationRef.current === currentGen) {
-          loadingMoreRef.current = false;
+        setHasMore(Boolean(page?.hasMore && page.images?.length));
+        return true;
+      } catch (reason) {
+        if (generationRef.current === generation) setError(reason?.message || '加载失败');
+        return false;
+      } finally {
+        if (generationRef.current === generation) {
+          loadingMoreRef.current = null;
           setLoading(false);
         }
-      });
+      }
+    })();
+    return request.promise;
   }, [loading, hasMore, fetchPage, images.length]);
 
   const title = set?.displayName || setName || '套图';
@@ -228,7 +242,8 @@ export default function CosSetAlbumPage({
     path: image.path,
     name: image.name,
     size: image.size,
-    lastModified: image.lastModified
+    lastModified: image.lastModified,
+    mtimeMs: image.mtimeMs
   })), [images]);
   const canPrev = position > 0;
   const canNext = position >= 0 && position < setIds.length - 1;
@@ -251,6 +266,77 @@ export default function CosSetAlbumPage({
     onNavigate: multi.clear,
     horizontalAction: switchSet
   });
+
+  const latestRead = useRef(null);
+  useLayoutEffect(() => {
+    latestRead.current = { setId, selectionScope, reloadImages, refreshLimit };
+    return () => { latestRead.current = null; };
+  }, [setId, selectionScope, reloadImages, refreshLimit]);
+  useEffect(() => { setBatchMessage(''); }, [selectionScope, reloadImages]);
+
+  const removeDeletedImages = useCallback((paths) => {
+    const deleted = new Set(paths);
+    generationRef.current += 1;
+    loadingMoreRef.current = null;
+    setImages((previous) => previous.filter((image) => !deleted.has(image.path)));
+    setTotal((value) => Math.max(0, value - deleted.size));
+    setLoading(false);
+  }, []);
+
+  const keyboardPhoto = selectedKey && selectableImages.find((item) => item.key === selectedKey);
+  const selectedPhotos = keyboardPhoto && !multi.selectedKeys.size ? [keyboardPhoto] : multi.actionItems;
+  const trashPhotos = async (photos) => {
+    if (batchInProgress.current || !photos.length) return;
+    const paths = [...new Set(photos.map((photo) => photo.path))];
+    if (!window.confirm(`将 ${paths.length} 张图片移到废纸篓？`)) return;
+
+    batchInProgress.current = true;
+    // Cancel an in-flight append before the server's offsets begin changing.
+    if (loadingMoreRef.current) {
+      generationRef.current += 1;
+      loadingMoreRef.current = null;
+    }
+    const generation = generationRef.current;
+    setLoading(true);
+    setBatchMessage('正在移到废纸篓…');
+    const deleted = [];
+    try {
+      for (const path of paths) {
+        const result = await invoke(CHANNELS.TRASH_IMAGE, path).catch(() => null);
+        if (result?.success) deleted.push(path);
+      }
+    } finally {
+      batchInProgress.current = false;
+    }
+
+    const latest = latestRead.current;
+    if (latest?.setId !== setId) return;
+    if (latest.reloadImages === reloadImages && latest.selectionScope === selectionScope) {
+      const failed = paths.length - deleted.length;
+      setBatchMessage(`已移到废纸篓 ${deleted.length} 张${failed ? ` · 失败 ${failed} 张` : ''}`);
+    }
+    if (generation === generationRef.current) {
+      if (deleted.length) removeDeletedImages(deleted);
+      else setLoading(false);
+    } else if (deleted.length) {
+      latest.reloadImages(latest.refreshLimit);
+    }
+  };
+
+  useEffect(() => {
+    if (viewerIndex !== null || menu || selectedPhotos.length === 0) return undefined;
+    const onKey = (event) => {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing
+        || isEditable(event.target) || isEditable(document.activeElement)
+        || document.querySelector('[role="dialog"]')) return;
+      if (multi.selectedKeys.size && !document.activeElement?.closest?.('.image-selection-grid')) return;
+      event.preventDefault();
+      if (!event.repeat) void trashPhotos(selectedPhotos);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menu, multi.selectedKeys.size, selectedPhotos, trashPhotos, viewerIndex]);
 
   // 面包屑与 Esc 的父级一致：全部作品入口补「全部作品」一段，其余入口用入口页一段。
   const viewKind = origin?.viewKind || 'all';
@@ -345,6 +431,12 @@ export default function CosSetAlbumPage({
         key: 'reveal',
         label: '在 Finder 中显示',
         onSelect: () => invoke(CHANNELS.SHOW_IN_FOLDER, image.path).catch(() => {})
+      },
+      {
+        key: 'trash',
+        label: '移到废纸篓',
+        danger: true,
+        onSelect: () => trashPhotos(multi.selectedKeys.has(card.key) ? multi.actionItems : [image])
       }
     ];
   })();
@@ -392,7 +484,7 @@ export default function CosSetAlbumPage({
                   contain={fit}
                   name={card.name}
                   meta={card.meta}
-                  cover={<Thumb absolutePath={image.path} />}
+                  cover={<Thumb absolutePath={image.path} mtimeMs={image.mtimeMs} lastModified={image.lastModified} />}
                   favorited={isPhotoFavorited(image.path)}
                   onToggleFavorite={() => togglePhoto(imageEntry, albumPath, title)}
                   onClick={event => {
@@ -403,13 +495,18 @@ export default function CosSetAlbumPage({
                     point: { x: event.clientX, y: event.clientY },
                     card
                   })}
+                  onDragStart={(event) => {
+                    event.preventDefault();
+                    if (event.target.closest?.('button') || batchInProgress.current) return;
+                    startImageDrag(multi.selectedKeys.has(card.key) ? multi.selectedPaths : [image.path]);
+                  }}
                 />
               );
             }}
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
       <Menu
         open={Boolean(menu)}
         point={menu?.point}
@@ -428,13 +525,7 @@ export default function CosSetAlbumPage({
           albumPath={albumPath}
           albumName={title}
           onClose={() => setViewerIndex(null)}
-          onDeleted={(image) => {
-            generationRef.current += 1;
-            loadingMoreRef.current = false;
-            setLoading(false);
-            setImages((prev) => prev.filter((item) => item.path !== image.path));
-            setTotal((value) => Math.max(0, value - 1));
-          }}
+          onDeleted={(image) => removeDeletedImages([image.path])}
         />
       ) : null}
     </>

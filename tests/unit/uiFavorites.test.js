@@ -4,6 +4,9 @@ import {
   toggleFolderFavorite,
   isImageFavorited
 } from '../../src/ui/data/favorites';
+import { act, renderHook } from '@testing-library/react';
+import useCosFavorites from '../../src/ui/features/cos/useCosFavorites';
+import { setFavoriteEntry } from '../../src/ui/features/cos/cardItems';
 
 function installMock(initial) {
   const state = { data: JSON.parse(JSON.stringify(initial)) };
@@ -23,6 +26,25 @@ function installMock(initial) {
 }
 
 describe('收藏 · 统一身份', () => {
+  test('收藏 Cos 套图时保存目录身份和独立的 Cos 套图定位', async () => {
+    const { state } = installMock({ folders: [], albums: [], images: [] });
+    const { result } = renderHook(() => useCosFavorites());
+    const entry = setFavoriteEntry({
+      id: 'set-1',
+      displayName: 'Cos 套图',
+      favoriteTargets: [{ path: '/Cos/set' }]
+    });
+
+    await act(async () => result.current.toggleAlbum(entry));
+
+    expect(state.data.albums).toEqual([
+      expect.objectContaining({ path: '/Cos/set', kind: 'photoSet', cosSetId: 'set-1' })
+    ]);
+    expect(result.current.isAlbumFavorited('/Cos/set')).toBe(true);
+    await act(async () => result.current.toggleAlbum(entry));
+    expect(state.data.albums).toEqual([]);
+  });
+
   test('旧数据里 folders 与 albums 同路径的重复记录会合并成一条', async () => {
     installMock({
       folders: [{ path: '/A/x', name: 'x', kind: 'folder', imageCount: 3, addedAt: 2 }],

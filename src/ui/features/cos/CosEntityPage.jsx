@@ -12,7 +12,7 @@ import { listCharacters, listCosers } from '../../data/cos';
 import { entityCardItems } from './cardItems';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
-import useCosAutoRefresh from './useCosAutoRefresh';
+import { useCosIndexAutoRefresh } from './useCosAutoRefresh';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import { minWidthForDensity, useCosDensity } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
@@ -50,7 +50,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const options = { sortBy: 'name', ...(kind === 'cosers' ? { likedOnly } : {}) };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
-  useCosAutoRefresh(reload);
+  useCosIndexAutoRefresh(reload);
   const cards = useMemo(() => entityCardItems(items), [items]);
 
   const openEntity = useCallback((card, navigateOptions) => {

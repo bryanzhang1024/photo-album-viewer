@@ -56,6 +56,7 @@ export function setFavoriteEntry(set) {
     : [];
   return {
     path: target.path,
+    cosSetId: set.id,
     name: set.displayName || set.originalName || '套图',
     kind: 'photoSet',
     imageCount: Number(set.imageCount) || 0,

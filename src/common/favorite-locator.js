@@ -8,6 +8,17 @@ const { sourceIdsEqualV1 } = require('./contracts/navigation-contract-v1');
 
 const FAVORITE_COLLECTION_KEYS = ['folders', 'albums', 'images'];
 
+function getFavoriteCosSetId(item) {
+  const id = item?.cosSetId;
+  return typeof id === 'string' ? id.trim() || null : null;
+}
+
+function hasFavoriteFolderLocation(item) {
+  return Boolean(getFavoriteCosSetId(item)
+    || (typeof item?.sourceId === 'string' && item.sourceId.trim()
+      && isPortableRelativePath(item.relativePath)));
+}
+
 function attachFavoriteLocator(item, sources) {
   if (!item || typeof item.path !== 'string') return item;
 
@@ -130,6 +141,8 @@ function materializeFavoritesData(data, sources) {
 }
 
 module.exports = {
+  getFavoriteCosSetId,
+  hasFavoriteFolderLocation,
   attachFavoriteLocator,
   attachAlbumPreviewLocators,
   attachFavoritesLocators,

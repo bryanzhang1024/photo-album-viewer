@@ -180,22 +180,7 @@ class CosCatalogService {
       }
 
       const relativePath = folderName;
-      const media = [];
-      const visit = async (directory, children) => {
-        for (const entry of children) {
-          if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
-          const absolutePath = path.join(directory, entry.name);
-          if (entry.isDirectory()) {
-            await visit(absolutePath, await this.fs.readdir(absolutePath, { withFileTypes: true }));
-          } else if (entry.isFile() && this.supportedFormats.has(path.extname(entry.name).toLowerCase())) {
-            const name = path.relative(setPath, absolutePath);
-            media.push({ id: makeMediaId(root.id, relativePath, name), name, rootId: root.id,
-              relativePath: path.join(relativePath, name), absolutePath });
-          }
-        }
-      };
-      await visit(setPath, entries);
-      media.sort((left, right) => naturalCompare(left.name, right.name));
+      const media = await this.readSetMedia(setPath, root.id, relativePath, entries);
 
       return {
         id: metadata.id.trim(),
@@ -221,6 +206,35 @@ class CosCatalogService {
       this.errors.push(this.makeError(root.id, folderName, error));
       return null;
     }
+  }
+
+  async readSetMedia(setPath, rootId, relativePath, entries) {
+    const media = [];
+    const visit = async (directory, children) => {
+      for (const entry of children) {
+        if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+        const absolutePath = path.join(directory, entry.name);
+        if (entry.isDirectory()) {
+          await visit(absolutePath, await this.fs.readdir(absolutePath, { withFileTypes: true }));
+        } else if (entry.isFile() && this.supportedFormats.has(path.extname(entry.name).toLowerCase())) {
+          const name = path.relative(setPath, absolutePath);
+          media.push({ id: makeMediaId(rootId, relativePath, name), name, rootId,
+            relativePath: path.join(relativePath, name), absolutePath });
+        }
+      }
+    };
+    await visit(setPath, entries || await this.fs.readdir(setPath, { withFileTypes: true }));
+    return media.sort((left, right) => naturalCompare(left.name, right.name));
+  }
+
+  replaceSetMedia(record, media) {
+    record.media.forEach(item => this.mediaPaths.delete(item.id));
+    media.forEach(item => this.mediaPaths.set(item.id, item.absolutePath));
+    record.media = media;
+    record.imageCount = media.length;
+    record.coverMediaId = media[0]?.id || null;
+    record.imageMetadata = null;
+    this.clearSetListCache();
   }
 
   makeError(rootId, relativePath, error) {

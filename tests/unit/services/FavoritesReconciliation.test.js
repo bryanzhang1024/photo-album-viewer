@@ -201,6 +201,28 @@ describe('FavoritesReconciliation', () => {
     });
   });
 
+  test.each(['/old/elsewhere', '/old/lunananya/set-037'])(
+    'does not relink a missing photo from %s to a same-name photo of a different size',
+    (albumPath) => {
+      const favorite = {
+        id: 'image-different-size',
+        path: `${albumPath}/cover.jpg`,
+        albumPath,
+        size: 100
+      };
+      const plan = createReconciliationPlan({
+        favorites: { images: [favorite] },
+        sources,
+        scanRoots: roots
+      });
+
+      expect(plan.changes).toEqual([]);
+      expect(plan.unresolved).toEqual([
+        expect.objectContaining({ id: favorite.id, oldPath: favorite.path, reason: 'notFound' })
+      ]);
+    }
+  );
+
   test('rejects apply when favorites changed after planning', () => {
     const favorites = createFavorites();
     const plan = createReconciliationPlan({ favorites, sources, scanRoots: roots });

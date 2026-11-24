@@ -345,10 +345,23 @@ export default function ImageViewer({
   keyActionsRef.current = {
     close, go, infoOpen, copyCurrent, toggleFullscreen, rotateBy,
     zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent,
-    randomImage: () => {
-      if (images.length < 2) return;
-      const offset = 1 + Math.floor(Math.random() * (images.length - 1));
-      selectImage((safeIndex + offset) % images.length);
+    randomImage: async () => {
+      const canLoad = hasMore && typeof onLoadMore === 'function';
+      const count = canLoad ? displayTotal : images.length;
+      if (count < 2) return;
+      const offset = 1 + Math.floor(Math.random() * (count - 1));
+      const target = (safeIndex + offset) % count;
+      if (target < images.length) {
+        selectImage(target);
+        return;
+      }
+      const pending = { path: current?.path, dual, target };
+      pendingAdvanceRef.current = pending;
+      try {
+        // Paged callers can load through this absolute index rather than just the next page.
+        if (await onLoadMore(target) !== false) return;
+      } catch { /* Keep showing the current photo if loading fails. */ }
+      if (pendingAdvanceRef.current === pending) pendingAdvanceRef.current = null;
     }
   };
 

@@ -258,6 +258,24 @@ describe('FavoritesService', () => {
     });
   });
 
+  test('preserves a Cos album locator without a registered SourceRoot', async () => {
+    const fs = require('fs');
+    const favoritesPath = path.join('/mock/userData', 'favorites.json');
+    FavoritesService.registerIpcHandlers({
+      sourceRootService: { listSourceRoots: async () => [] }
+    });
+    const initial = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    const album = { id: 'cos-album', kind: 'photoSet', path: '/cos/album', cosSetId: 'cos-set-1' };
+
+    const result = await electron.ipcMain.invoke(
+      CHANNELS.SAVE_FAVORITES, { ...initial, albums: [album] }, initial.version
+    );
+
+    expect(result.success).toBe(true);
+    expect(JSON.parse(fs.readFileSync(favoritesPath, 'utf8')).albums).toEqual([album]);
+    expect((await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES)).albums).toEqual([album]);
+  });
+
   test('saving favorites rejects on version conflict', async () => {
     const fs = require('fs');
     const favoritesPath = path.join('/mock/userData', 'favorites.json');

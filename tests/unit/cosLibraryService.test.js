@@ -141,6 +141,63 @@ describe('CosLibraryService', () => {
     expect(service.listSets().total).toBe(0);
   });
 
+  test('reports a root enumeration error before any cache exists and clears it after retry', async () => {
+    let denied = true;
+    const fsApi = {
+      ...fs.promises,
+      readdir: async (directory, options) => {
+        if (directory === rootPath && denied) {
+          throw Object.assign(new Error('permission denied reading library'), { code: 'EACCES' });
+        }
+        return fs.promises.readdir(directory, options);
+      }
+    };
+    const service = new CosLibraryService({ configPath, cachePath, fs: fsApi });
+    await service.initialize();
+    const firstScan = await service.addRoot(rootPath);
+    expect(firstScan).toMatchObject({
+      state: 'partial',
+      cached: false,
+      errors: [{ relativePath: '', code: 'EACCES', message: 'permission denied reading library' }]
+    });
+    await expect(service.refresh()).resolves.toMatchObject({
+      ok: false, code: 'INDEX_READ_FAILED', refreshedRoots: 0, state: 'partial', refreshing: false
+    });
+
+    denied = false;
+    await expect(service.refresh()).resolves.toMatchObject({
+      ok: true, state: 'ready', errors: [], summary: { setCount: 1 }
+    });
+  });
+
+  test('refreshing an album updates its nested media and mtime without scanning the library', async () => {
+    const setPath = path.join(rootPath, 'set-one');
+    const imagePath = path.join(setPath, '01.jpg');
+    const otherSet = path.join(rootPath, 'set-two');
+    fs.mkdirSync(otherSet);
+    fs.writeFileSync(path.join(otherSet, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: 'set-two' }));
+    const readdir = jest.fn((...args) => fs.promises.readdir(...args));
+    const service = new CosLibraryService({ configPath, cachePath, fs: { ...fs.promises, readdir } });
+    await service.initialize();
+    await service.addRoot(rootPath);
+    const before = await service.getSetImagesPage('set-one');
+
+    fs.writeFileSync(imagePath, 'replacement image');
+    fs.utimesSync(imagePath, new Date('2026-11-20'), new Date('2026-11-20'));
+    fs.mkdirSync(path.join(setPath, 'nested'));
+    fs.writeFileSync(path.join(setPath, 'nested', '02.jpg'), 'nested image');
+    readdir.mockClear();
+    const refreshed = await service.getSetImagesPage('set-one', { forceRefresh: true, limit: 1 });
+    const nextPage = await service.getSetImagesPage('set-one', { offset: 1, limit: 1 });
+
+    expect(readdir.mock.calls.map(([dir]) => dir)).toEqual([setPath, path.join(setPath, 'nested')]);
+    expect(refreshed).toMatchObject({ success: true, totalCount: 2, hasMore: true });
+    expect(refreshed.images[0]).toMatchObject({ path: imagePath, mtimeMs: fs.statSync(imagePath).mtimeMs });
+    expect(refreshed.images[0].lastModified).not.toEqual(before.images[0].lastModified);
+    expect(nextPage.images[0].name).toBe(path.join('nested', '02.jpg'));
+    expect(service.getSet('set-one').imageCount).toBe(2);
+  });
+
   test('disambiguates configured roots that share the same folder name', async () => {
     const firstRoot = path.join(fixturePath, 'Collection', 'library');
     const secondRoot = path.join(fixturePath, 'CosPool', 'library');

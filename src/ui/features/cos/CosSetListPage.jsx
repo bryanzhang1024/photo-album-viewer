@@ -13,7 +13,7 @@ import { setCardItems, setFavoriteEntry } from './cardItems';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
-import useCosAutoRefresh from './useCosAutoRefresh';
+import { useCosIndexAutoRefresh } from './useCosAutoRefresh';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import { minWidthForDensity, useCosDensity, useCosSort, useCosSource } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
@@ -75,7 +75,7 @@ export default function CosSetListPage({
     return () => { alive = false; };
   }, [returnSetId, returnToken, pageMemory, JSON.stringify(options)]);
 
-  useCosAutoRefresh(reload);
+  useCosIndexAutoRefresh(reload);
   const coserName = viewKind === 'cosers' ? entity?.name : '';
   const cards = useMemo(() => setCardItems(items, { coserName }), [items, coserName]);
   const { isAlbumFavorited, toggleAlbum } = useCosFavorites();
