@@ -448,7 +448,7 @@ app.whenReady().then(async () => {
     }
   }
   await ThumbnailService.ensureCacheDir(); // 使用ThumbnailService
-  ThumbnailService.thumbnailService.scheduleIdleCleanup();
+  ThumbnailService.thumbnailService?.scheduleIdleCleanup?.();
 
   // 注册一个安全的自定义文件协议来提供缩略图
   session.defaultSession.protocol.registerFileProtocol('thumbnail-protocol', (request, callback) => {
