@@ -15,8 +15,8 @@ import ImageViewer from '../../components/ImageViewer';
 import Menu from '../../components/Menu';
 import { albumImageAbsolutePath } from '../../data/album';
 import {
-  loadFavorites, isFolderFavorited, toggleFolderFavorite,
-  isImageFavorited, toggleImageFavorite
+  loadFavorites, subscribeFavorites, createFavoritesLookup,
+  toggleFolderFavorite, toggleImageFavorite
 } from '../../data/favorites';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
@@ -67,7 +67,7 @@ export default function FolderPage({
   const windowWidth = useWindowWidth();
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
-  const { files: otherFiles } = useOtherFiles(source, relativePath);
+  const { files: otherFiles, reload: reloadOtherFiles } = useOtherFiles(source, relativePath);
   const [sortState, setSortState] = useState(() => getFolderSort(source.sourceId, relativePath));
   const [density, setDensity] = useState(() => getFolderDensity(source.sourceId, relativePath));
   const [selectedKey, setSelectedKey] = useState('');
@@ -145,6 +145,17 @@ export default function FolderPage({
       })),
     [sorted, deletedKeys, source.rootPath]
   );
+  // 搜索过滤后点开大图，只翻当前筛选结果（与 Cos 统一）
+  const viewerImages = useMemo(
+    () => filtered
+      .filter((item) => item.kind === 'image')
+      .map((item) => ({
+        ...item,
+        path: albumImageAbsolutePath(source.rootPath, item.relativePath),
+        lastModified: item.mtimeMs
+      })),
+    [filtered, source.rootPath]
+  );
   const selectableImages = useMemo(() => filtered
     .filter(item => item.kind === 'image')
     .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
@@ -205,7 +216,7 @@ export default function FolderPage({
   };
 
   const openImageByKey = (key) => {
-    const index = images.findIndex((item) => item.key === key);
+    const index = viewerImages.findIndex((item) => item.key === key);
     if (index >= 0) setViewerIndex(index);
   };
 
@@ -253,8 +264,12 @@ export default function FolderPage({
         if (alive) setFavorites(data);
       })
       .catch(() => {});
+    const off = subscribeFavorites((next) => {
+      if (alive) setFavorites(next);
+    });
     return () => {
       alive = false;
+      off();
     };
   }, []);
 
@@ -297,11 +312,12 @@ export default function FolderPage({
     previewImages: images.slice(0, 4).map((image) => ({ path: image.path, name: image.name })),
     previewImagePath: images[0]?.path || ''
   };
-  const favorited = isFolderFavorited(favorites, albumPath);
+  const favoritesLookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
+  const favorited = favoritesLookup.folderPaths.has(albumPath);
   const isItemFavorited = (item) => (
     item.kind === 'image'
-      ? isImageFavorited(favorites, itemAbsolutePath(item))
-      : isFolderFavorited(favorites, itemAbsolutePath(item))
+      ? favoritesLookup.imagePaths.has(itemAbsolutePath(item))
+      : favoritesLookup.folderPaths.has(itemAbsolutePath(item))
   );
   const toggleFavorite = async () => {
     try {
@@ -346,6 +362,7 @@ export default function FolderPage({
         if (payload?.sourceId !== currentRef.sourceId) return;
         if (String(payload?.relativePath || '') !== currentRef.relativePath) return;
         reload();
+        reloadOtherFiles();
       });
     }
     return () => {
@@ -353,13 +370,16 @@ export default function FolderPage({
       else api?.removeListener?.(CHANNELS.DIRECTORY_CHANGED_V1);
       watchDirectory(null).catch(() => {});
     };
-  }, [source.sourceId, relativePath, reload]);
+  }, [source.sourceId, relativePath, reload, reloadOtherFiles]);
 
   useEffect(() => {
-    const onRefresh = () => reload();
+    const onRefresh = () => {
+      reload();
+      reloadOtherFiles();
+    };
     window.addEventListener('pav:refresh', onRefresh);
     return () => window.removeEventListener('pav:refresh', onRefresh);
-  }, [reload]);
+  }, [reload, reloadOtherFiles]);
 
   // 键盘导航：列表/网格方向键移动选中、Enter 打开；
   // Esc 统一由 App 的层级入口处理（先浮层/查看器/搜索框，再退一层）。
@@ -727,10 +747,10 @@ export default function FolderPage({
         onClose={() => setMenu(null)}
         items={menu ? buildMenuItems(menu.item) : []}
       />
-      {viewerIndex !== null && images[viewerIndex] ? (
+      {viewerIndex !== null && viewerImages.length > 0 ? (
         <ImageViewer
-          images={images}
-          initialIndex={viewerIndex}
+          images={viewerImages}
+          initialIndex={Math.min(viewerIndex, viewerImages.length - 1)}
           title={title}
           albumPath={snapshot?.locator?.absolutePath || ''}
           albumName={title}

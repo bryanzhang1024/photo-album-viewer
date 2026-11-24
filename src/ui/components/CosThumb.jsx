@@ -1,11 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CollectionsIcon } from '../icons';
-import { loadMediaThumbnail } from '../data/cos';
+import { loadMediaThumbnail, invalidateMediaThumbnail } from '../data/cos';
 
-/** Cos 封面缩略图：先占位，拿到 URL 后替换。 */
+/** Cos 封面缩略图：先占位，拿到 URL 后替换；失效时自动重试一次。 */
 export default function CosThumb({ mediaId, className = '', deferRequest = false }) {
   const [src, setSrc] = useState('');
+  const [retryCount, setRetryCount] = useState(0);
   const thumbRef = useRef(null);
+  const retriedRef = useRef(false);
+
+  useEffect(() => {
+    retriedRef.current = false;
+    setRetryCount(0);
+  }, [mediaId]);
+
   useEffect(() => {
     let alive = true;
     setSrc('');
@@ -32,7 +40,7 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
       alive = false;
       observer?.disconnect();
     };
-  }, [mediaId, deferRequest]);
+  }, [mediaId, deferRequest, retryCount]);
 
   if (!src) {
     return (
@@ -50,6 +58,15 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
       loading="lazy"
       draggable={false}
       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+      onError={() => {
+        if (retriedRef.current) {
+          setSrc('');
+          return;
+        }
+        retriedRef.current = true;
+        invalidateMediaThumbnail(mediaId);
+        setRetryCount((n) => n + 1);
+      }}
     />
   );
 }

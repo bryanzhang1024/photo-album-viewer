@@ -6,7 +6,7 @@ import Thumb from '../../components/Thumb';
 import GridCard from '../../components/GridCard';
 import ImageViewer from '../../components/ImageViewer';
 import { HeartIcon, GridIcon, ListIcon, FolderIcon } from '../../icons';
-import { loadFavorites, saveFavorites } from '../../data/favorites';
+import { loadFavorites, saveFavorites, subscribeFavorites } from '../../data/favorites';
 import './favorites.css';
 
 import { statusHint } from '../../data/shortcuts';
@@ -67,6 +67,7 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
 
   useEffect(() => {
     load();
+    return subscribeFavorites((next) => setData(next));
   }, []);
 
   const compare = (left, right) => {

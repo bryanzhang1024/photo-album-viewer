@@ -4,7 +4,7 @@ import {
   DualPageIcon, TrashIcon, HeartIcon, CopyIcon, RevealIcon
 } from '../icons';
 import { localImageUrl } from '../data/album';
-import { loadFavorites, isImageFavorited, toggleImageFavorite } from '../data/favorites';
+import { loadFavorites, subscribeFavorites, isImageFavorited, toggleImageFavorite } from '../data/favorites';
 import { invoke, CHANNELS } from '../data/ipc';
 import useSettings from '../hooks/useSettings';
 import './viewer.css';
@@ -28,15 +28,27 @@ const CLICK_MAX_MS = 200;
 const CLICK_MAX_DISTANCE = 5;
 
 /** 大图查看器：单页 / 双页、缩放、旋转、信息面板、收藏、移到废纸篓、Esc 关闭。 */
-export default function ImageViewer({ images, initialIndex = 0, title, albumPath, albumName, onClose, onDeleted }) {
-  const [index, setIndex] = useState(initialIndex);
+export default function ImageViewer({
+  images,
+  initialIndex = 0,
+  totalCount = null,
+  hasMore = false,
+  onLoadMore = null,
+  title,
+  albumPath,
+  albumName,
+  onClose,
+  onDeleted
+}) {
+  const [index, setIndex] = useState(() => Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))));
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [infoOpen, setInfoOpen] = useState(false);
   const settings = useSettings();
   const [dual, setDual] = useState(Boolean(settings.defaultDualPageViewer));
   const [naturalSize, setNaturalSize] = useState(null);
-  const [broken, setBroken] = useState(false);
+  const [brokenLeft, setBrokenLeft] = useState(false);
+  const [brokenRight, setBrokenRight] = useState(false);
   const [barVisible, setBarVisible] = useState(false);
   const [wrapNotice, setWrapNotice] = useState('');
   const wheelRef = useRef({ delta: 0, lastFlip: 0 });
@@ -44,8 +56,42 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
   const [favorites, setFavorites] = useState(null);
   const dragRef = useRef(null);
   const clickRef = useRef(null);
-  const current = images[index];
-  const next = images[index + 1];
+  const currentPathRef = useRef(images[initialIndex]?.path || null);
+  const pendingAdvanceRef = useRef(null);
+  const safeIndex = images.length > 0 ? Math.max(0, Math.min(index, images.length - 1)) : 0;
+  const current = images[safeIndex];
+  const next = images[safeIndex + 1];
+  const displayTotal = Number.isFinite(totalCount) && totalCount > images.length ? totalCount : images.length;
+
+  useEffect(() => {
+    if (current?.path) {
+      currentPathRef.current = current.path;
+    }
+  }, [current?.path]);
+
+  // 列表变更（如续页、删除、外部刷新）时优先按稳定路径保住当前帧
+  useEffect(() => {
+    if (images.length === 0) return;
+    if (pendingAdvanceRef.current !== null && images.length > pendingAdvanceRef.current) {
+      const target = pendingAdvanceRef.current;
+      pendingAdvanceRef.current = null;
+      setIndex(target);
+      setBrokenLeft(false);
+      setBrokenRight(false);
+      return;
+    }
+    const trackedPath = currentPathRef.current;
+    if (trackedPath) {
+      const found = images.findIndex((item) => item.path === trackedPath);
+      if (found >= 0 && found !== index) {
+        setIndex(found);
+        return;
+      }
+    }
+    if (index >= images.length) {
+      setIndex(Math.max(0, images.length - 1));
+    }
+  }, [images, index]);
 
   useEffect(() => {
     document.body.classList.add('viewer-open');
@@ -53,29 +99,39 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
   }, []);
 
   useEffect(() => {
-    loadFavorites().then(setFavorites).catch(() => setFavorites(null));
+    let alive = true;
+    loadFavorites().then((data) => { if (alive) setFavorites(data); }).catch(() => { if (alive) setFavorites(null); });
+    const off = subscribeFavorites((nextFavs) => { if (alive) setFavorites(nextFavs); });
+    return () => {
+      alive = false;
+      off();
+    };
   }, []);
 
   const go = useCallback((delta) => {
-    setBroken(false);
-    setIndex((value) => {
-      const step = dual ? 2 : 1;
-      const total = Math.max(1, images.length);
-      const target = value + delta * step;
-      if (target >= total) {
-        setWrapNotice('已到末尾，已回到第一张');
-        return 0;
-      }
-      if (target < 0) {
-        setWrapNotice('已到开头，已回到最后一张');
-        return Math.max(0, total - step);
-      }
-      return target;
-    });
+    const step = dual ? 2 : 1;
+    const total = Math.max(1, images.length);
+    const target = safeIndex + delta * step;
+    if (delta > 0 && target >= total && hasMore && typeof onLoadMore === 'function') {
+      pendingAdvanceRef.current = total;
+      onLoadMore();
+      return;
+    }
+    setBrokenLeft(false);
+    setBrokenRight(false);
+    if (target >= total) {
+      setWrapNotice('已到末尾，已回到第一张');
+      setIndex(0);
+    } else if (target < 0) {
+      setWrapNotice('已到开头，已回到最后一张');
+      setIndex(Math.max(0, total - step));
+    } else {
+      setIndex(target);
+    }
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setRotation(0);
-  }, [dual, images.length]);
+  }, [dual, images.length, safeIndex, hasMore, onLoadMore]);
 
   useEffect(() => {
     if (!wrapNotice) return undefined;
@@ -98,10 +154,10 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
     setRotation((value) => value + direction * 90 * steps);
   }, [settings.rotationDirection]);
 
-  // 竖图自动旋转：图片加载后如果是竖图且方向未动过，按设置转一次。
-  const onImageLoad = (event) => {
+  // 竖图自动旋转：主图加载后记录尺寸，若是竖图且方向未动过，按设置转一次。
+  const onPrimaryImageLoad = (event) => {
     const image = event.currentTarget;
-    setBroken(false);
+    setBrokenLeft(false);
     if (image.naturalWidth && image.naturalHeight) {
       setNaturalSize({ width: image.naturalWidth, height: image.naturalHeight });
     }
@@ -110,6 +166,9 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
     if (image.naturalHeight > image.naturalWidth) {
       setRotation(settings.rotationDirection === 'left' ? -90 : 90);
     }
+  };
+  const onSecondaryImageLoad = () => {
+    setBrokenRight(false);
   };
 
   // 缩放统一口径：设置里的缩放步长（默认 20%）。＋/－、快捷键、⌘滚轮、左键单击共用。
@@ -245,72 +304,78 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
       window.alert(result?.error || '移到废纸篓失败');
       return;
     }
+    const nextCandidate = images[safeIndex + 1] || images[safeIndex - 1] || null;
+    currentPathRef.current = nextCandidate?.path || null;
     onDeleted?.(current);
     if (images.length <= 1) {
       close();
       return;
     }
-    setIndex((value) => Math.min(value, images.length - 2));
+    setIndex(Math.min(safeIndex, images.length - 2));
   };
 
-  // 查看器键位：恢复旧版习惯（A/D 翻页、Backspace 关闭、Delete 删除、O Finder、
-  // T 底栏、C 收藏、Q 左旋、R 随机），并保留 Esc 分层与双页/全屏。
+  // 查看器键位：用 ref 保持最新回调，避免拖图/移动鼠标时反复重绑 window 监听。
+  const keyActionsRef = useRef(null);
+  keyActionsRef.current = {
+    close, go, infoOpen, copyCurrent, toggleFullscreen, rotateBy,
+    zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent, imagesLength: images.length
+  };
+
   useEffect(() => {
     const isPlainKey = (event) => !event.metaKey && !event.ctrlKey && !event.altKey;
     const resetView = () => {
       setZoom(1);
       setPan({ x: 0, y: 0 });
       setRotation(0);
-      setBroken(false);
+      setBrokenLeft(false);
+      setBrokenRight(false);
     };
     const randomImage = () => {
-      if (images.length < 2) return;
+      const len = keyActionsRef.current.imagesLength;
+      if (len < 2) return;
       setIndex((value) => {
-        let next = value;
-        while (next === value) next = Math.floor(Math.random() * images.length);
-        return next;
+        let nextIdx = value;
+        while (nextIdx === value) nextIdx = Math.floor(Math.random() * len);
+        return nextIdx;
       });
       resetView();
     };
-    const closeLayer = () => {
-      if (infoOpen) {
-        setInfoOpen(false);
-        return;
-      }
-      close();
-    };
     const onKey = (event) => {
+      const actions = keyActionsRef.current;
       const key = event.key;
       const lower = String(key).toLowerCase();
       if ((event.metaKey || event.ctrlKey) && lower === 'c') {
         event.preventDefault();
-        copyCurrent(event.shiftKey ? 'image' : 'file');
+        actions.copyCurrent(event.shiftKey ? 'image' : 'file');
         return;
       }
       if (key === 'Escape' || key === 'Backspace') {
         event.preventDefault();
-        // 全屏时先退全屏，再按一次才关查看器（macOS 习惯；Chromium 可能已先吞掉这次按键）。
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
           return;
         }
-        closeLayer();
+        if (actions.infoOpen) {
+          setInfoOpen(false);
+          return;
+        }
+        actions.close();
         return;
       }
       if (key === 'ArrowLeft' || (isPlainKey(event) && lower === 'a')) {
-        go(-1);
+        actions.go(-1);
         return;
       }
       if (key === 'ArrowRight' || (isPlainKey(event) && lower === 'd')) {
-        go(1);
+        actions.go(1);
         return;
       }
       if (key === '+' || key === '=') {
-        zoomIn();
+        actions.zoomIn();
         return;
       }
       if (key === '-' || key === '_') {
-        zoomOut();
+        actions.zoomOut();
         return;
       }
       if (!isPlainKey(event)) return;
@@ -319,25 +384,25 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
       } else if (lower === 'v') {
         setDual((value) => !value);
       } else if (lower === 'f') {
-        toggleFullscreen();
+        actions.toggleFullscreen();
       } else if (lower === 'e') {
-        rotateBy(1);
+        actions.rotateBy(1);
       } else if (lower === 'q') {
-        rotateBy(-1);
+        actions.rotateBy(-1);
       } else if (lower === 'r') {
         randomImage();
       } else if (lower === 'c') {
-        toggleFavorite();
+        actions.toggleFavorite();
       } else if (lower === 't') {
         setBarVisible((value) => !value);
       } else if (lower === 'o') {
-        revealCurrent();
+        actions.revealCurrent();
       }
     };
     const onDeleteKey = (event) => {
       if (event.key !== 'Delete' || !isPlainKey(event)) return;
       event.preventDefault();
-      deleteCurrent();
+      keyActionsRef.current.deleteCurrent();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('keydown', onDeleteKey);
@@ -345,10 +410,7 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', onDeleteKey);
     };
-  }, [
-    close, go, infoOpen, copyCurrent, toggleFullscreen, rotateBy,
-    zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent, images.length
-  ]);
+  }, []);
 
   if (!current) return null;
   const transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`;
@@ -369,7 +431,7 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
         <button className="icon-button" type="button" aria-label="关闭" title="关闭查看器（Esc）"
           onClick={close}><ChevronLeftIcon /></button>
         <div className="viewer-title" title={albumPath}>
-          {current.name} <span>· {index + 1}{dual && next ? `–${index + 2}` : ''} / {images.length}</span>
+          {current.name} <span>· {safeIndex + 1}{dual && next ? `–${safeIndex + 2}` : ''} / {displayTotal}</span>
         </div>
         <div className="viewer-top-right">
           <button className={`icon-button${infoOpen ? ' active' : ''}`} type="button" aria-label="图片信息"
@@ -390,25 +452,39 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
         onMouseLeave={endDrag}
         style={{ marginRight: infoOpen ? 300 : 0 }}
       >
-        {broken ? (
+        {dual ? (
+          <div className="viewer-pair">
+            {brokenLeft ? (
+              <div className="viewer-broken" role="status">
+                <div>这张图片无法解码。</div>
+              </div>
+            ) : (
+              <img src={localImageUrl(current.path)} alt={current.name} style={{ transform }}
+                draggable={false} onLoad={onPrimaryImageLoad} onError={() => setBrokenLeft(true)} />
+            )}
+            {next ? (
+              brokenRight ? (
+                <div className="viewer-broken" role="status">
+                  <div>这张图片无法解码。</div>
+                </div>
+              ) : (
+                <img src={localImageUrl(next.path)} alt={next.name} style={{ transform }}
+                  draggable={false} onLoad={onSecondaryImageLoad} onError={() => setBrokenRight(true)} />
+              )
+            ) : null}
+          </div>
+        ) : brokenLeft ? (
           <div className="viewer-broken" role="status">
             <div>这张图片无法解码。</div>
-            {index < images.length - 1 ? (
+            {safeIndex < images.length - 1 || hasMore ? (
               <button className="btn-primary" type="button" onClick={() => go(1)}>看下一张</button>
             ) : (
               <button className="btn-primary" type="button" onClick={close}>关闭查看器</button>
             )}
           </div>
-        ) : dual ? (
-          <div className="viewer-pair">
-            <img src={localImageUrl(current.path)} alt={current.name} style={{ transform }}
-              draggable={false} onLoad={onImageLoad} onError={() => setBroken(true)} />
-            {next ? <img src={localImageUrl(next.path)} alt={next.name} style={{ transform }}
-              draggable={false} onLoad={onImageLoad} onError={() => setBroken(true)} /> : null}
-          </div>
         ) : (
           <img className="viewer-image" src={localImageUrl(current.path)} alt={current.name}
-            style={{ transform }} draggable={false} onLoad={onImageLoad} onError={() => setBroken(true)} />
+            style={{ transform }} draggable={false} onLoad={onPrimaryImageLoad} onError={() => setBrokenLeft(true)} />
         )}
         <button className="viewer-nav left" type="button" aria-label="上一张"
           title="上一张（←，到头会回到最后一张）" onClick={() => go(-1)}>
@@ -429,7 +505,7 @@ export default function ImageViewer({ images, initialIndex = 0, title, albumPath
             <dt>大小</dt><dd>{formatSize(current.size)}</dd>
             <dt>尺寸</dt><dd>{naturalSize ? `${naturalSize.width} × ${naturalSize.height}` : '—'}</dd>
             <dt>修改时间</dt><dd>{formatDate(current.lastModified || current.mtimeMs)}</dd>
-            <dt>序号</dt><dd>{index + 1} / {images.length}</dd>
+            <dt>序号</dt><dd>{safeIndex + 1} / {displayTotal}</dd>
             <dt>位置</dt><dd className="path">{albumPath}</dd>
           </dl>
         </aside>

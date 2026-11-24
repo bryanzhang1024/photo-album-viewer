@@ -68,6 +68,8 @@ export default function CosSetAlbumPage({
   const [fit, setFit] = useCosFit(setId);
   const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto } = useCosFavorites();
   const forceNextRef = useRef(false);
+  const generationRef = useRef(0);
+  const loadingMoreRef = useRef(false);
 
   const fetchPage = useCallback((offset, limit = PAGE_SIZE) => {
     const force = forceNextRef.current;
@@ -84,7 +86,8 @@ export default function CosSetAlbumPage({
 
   useEffect(() => {
     let alive = true;
-    forceNextRef.current = false;
+    const currentGen = ++generationRef.current;
+    loadingMoreRef.current = false;
     setLoading(true);
     setImages([]);
     setTotal(0);
@@ -94,19 +97,27 @@ export default function CosSetAlbumPage({
     Promise.all([
       getSet(setId).catch(() => null),
       fetchPage(0, Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0)).catch((reason) => {
-        if (alive) setError(reason?.message || '读取失败');
+        if (alive && generationRef.current === currentGen) setError(reason?.message || '读取失败');
         return null;
       })
     ]).then(([record, page]) => {
-      if (!alive) return;
+      if (!alive || generationRef.current !== currentGen) return;
       setSet(record);
-      setImages(page?.images || []);
-      setTotal(page?.totalCount || 0);
-      setHasMore(Boolean(page?.hasMore));
+      if (page && page.success === false) {
+        setError(page.error || '套图目录当前不可用');
+        setImages([]);
+        setTotal(0);
+        setHasMore(false);
+      } else if (page) {
+        setImages(page.images || []);
+        setTotal(page.totalCount || 0);
+        setHasMore(Boolean(page.hasMore));
+      }
       setLoading(false);
     });
     return () => {
       alive = false;
+      if (generationRef.current === currentGen) generationRef.current += 1;
     };
   }, [setId, fetchPage, tick, scrollMemory]);
 
@@ -163,18 +174,32 @@ export default function CosSetAlbumPage({
     navigateTo(pick);
   };
 
-  const loadMore = () => {
-    if (loading || !hasMore) return;
+  const loadMore = useCallback(() => {
+    if (loading || loadingMoreRef.current || !hasMore) return;
+    loadingMoreRef.current = true;
+    const currentGen = generationRef.current;
     setLoading(true);
     fetchPage(images.length)
       .then((page) => {
+        if (generationRef.current !== currentGen) return;
+        if (page && page.success === false) {
+          setError(page.error || '加载失败');
+          return;
+        }
         setImages((prev) => [...prev, ...(page?.images || [])]);
         setTotal(page?.totalCount || 0);
         setHasMore(Boolean(page?.hasMore));
       })
-      .catch((reason) => setError(reason?.message || '加载失败'))
-      .finally(() => setLoading(false));
-  };
+      .catch((reason) => {
+        if (generationRef.current === currentGen) setError(reason?.message || '加载失败');
+      })
+      .finally(() => {
+        if (generationRef.current === currentGen) {
+          loadingMoreRef.current = false;
+          setLoading(false);
+        }
+      });
+  }, [loading, hasMore, fetchPage, images.length]);
 
   const title = set?.displayName || setName || '套图';
   const countText = loading && images.length === 0
@@ -187,12 +212,12 @@ export default function CosSetAlbumPage({
     scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
     enabled: viewerIndex === null
   });
-  const viewerImages = images.map((image) => ({
+  const viewerImages = useMemo(() => images.map((image) => ({
     path: image.path,
     name: image.name,
     size: image.size,
     lastModified: image.lastModified
-  }));
+  })), [images]);
   const canPrev = position > 0;
   const canNext = position >= 0 && position < setIds.length - 1;
   const albumEntry = setFavoriteEntry(set);
@@ -384,6 +409,9 @@ export default function CosSetAlbumPage({
         <ImageViewer
           images={viewerImages}
           initialIndex={viewerIndex}
+          totalCount={total}
+          hasMore={hasMore}
+          onLoadMore={loadMore}
           title={title}
           albumPath={albumPath}
           albumName={title}

@@ -48,9 +48,11 @@ async function fileExists(fsApi, filePath) {
   }
 }
 
+let atomicWriteSeq = 0;
+
 async function writeJsonAtomic(fsApi, filePath, value, { pretty = true } = {}) {
   await fsApi.mkdir(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${process.pid}.tmp`;
+  const temporaryPath = `${filePath}.${process.pid}.${++atomicWriteSeq}.tmp`;
   await fsApi.writeFile(temporaryPath, JSON.stringify(value, null, pretty ? 2 : 0), 'utf8');
   await fsApi.rename(temporaryPath, filePath);
 }
@@ -80,6 +82,13 @@ class CosLibraryService {
     this.initialized = false;
     this.listeners = new Set();
     this.revision = 0;
+    this.configChain = Promise.resolve();
+  }
+
+  enqueueConfigOp(task) {
+    const next = this.configChain.then(task, task);
+    this.configChain = next.catch(() => {});
+    return next;
   }
 
   async initialize() {
@@ -188,38 +197,42 @@ class CosLibraryService {
   }
 
   async addRoot(rootPath, options = {}) {
-    if (this.refreshing) await this.refreshing;
-    const normalizedPath = path.resolve(rootPath || '');
-    if (!path.isAbsolute(rootPath || '')) throw new TypeError('Cos library root must be absolute');
-    const stats = await this.fs.stat(normalizedPath);
-    if (!stats.isDirectory()) throw new TypeError('Cos library root must be a directory');
+    return this.enqueueConfigOp(async () => {
+      if (this.refreshing) await this.refreshing;
+      const normalizedPath = path.resolve(rootPath || '');
+      if (!path.isAbsolute(rootPath || '')) throw new TypeError('Cos library root must be absolute');
+      const stats = await this.fs.stat(normalizedPath);
+      if (!stats.isDirectory()) throw new TypeError('Cos library root must be a directory');
 
-    const id = rootIdForPath(normalizedPath);
-    if (!this.roots.some((root) => root.id === id)) {
-      this.roots.push({ id, path: normalizedPath, label: path.basename(normalizedPath), status: 'online',
-        kind: path.basename(normalizedPath).startsWith('400') ? 'collections' : 'sets' });
-      await this.saveConfig();
-    }
-    await this.refresh(options);
-    return this.getStatus();
+      const id = rootIdForPath(normalizedPath);
+      if (!this.roots.some((root) => root.id === id)) {
+        this.roots.push({ id, path: normalizedPath, label: path.basename(normalizedPath), status: 'online',
+          kind: path.basename(normalizedPath).startsWith('400') ? 'collections' : 'sets' });
+        await this.saveConfig();
+      }
+      await this.refresh(options);
+      return this.getStatus();
+    });
   }
 
   async removeRoot(rootId) {
-    if (this.refreshing) await this.refreshing;
-    this.roots = this.roots.filter((root) => root.id !== rootId);
-    this.rootCatalogs.delete(rootId);
-    this.rebuildCatalog();
-    await this.saveConfig();
-    if (this.roots.length === 0) {
-      this.catalog.reset();
-      this.summary = { ...EMPTY_SUMMARY };
-      this.lastIndexedAt = null;
-      this.cached = false;
-      await this.saveCache();
+    return this.enqueueConfigOp(async () => {
+      if (this.refreshing) await this.refreshing;
+      this.roots = this.roots.filter((root) => root.id !== rootId);
+      this.rootCatalogs.delete(rootId);
+      this.rebuildCatalog();
+      await this.saveConfig();
+      if (this.roots.length === 0) {
+        this.catalog.reset();
+        this.summary = { ...EMPTY_SUMMARY };
+        this.lastIndexedAt = null;
+        this.cached = false;
+        await this.saveCache();
+        return this.getStatus();
+      }
+      await this.refresh();
       return this.getStatus();
-    }
-    await this.refresh();
-    return this.getStatus();
+    });
   }
 
   async refresh(options = {}) {
@@ -249,10 +262,28 @@ class CosLibraryService {
         }
       } });
       const errors = next.getErrors();
-      // An incomplete read cannot erase a previously usable root snapshot.
+      const rootLevelFailure = errors.some((item) => !item.relativePath);
       if (errors.length && this.rootCatalogs.has(root.id)) {
         failures.push(...errors);
         root.refreshError = true;
+        if (rootLevelFailure) {
+          // 根目录本身不可读：保留整根旧快照，避免误删。
+          continue;
+        }
+        // 仅个别子目录损坏：保留受损子目录的旧记录，其余健康套图正常更新。
+        const failedRelPaths = new Set(errors.map((item) => item.relativePath).filter(Boolean));
+        const previousSnapshot = this.rootCatalogs.get(root.id);
+        const mergedSnapshot = next.exportSnapshot();
+        const freshIds = new Set(mergedSnapshot.sets.map((s) => s.id));
+        for (const oldSet of (previousSnapshot?.sets || [])) {
+          const belongsToFailed = (oldSet.locations || []).some((loc) => failedRelPaths.has(loc.relativePath));
+          if (belongsToFailed && !freshIds.has(oldSet.id)) {
+            mergedSnapshot.sets.push(oldSet);
+            freshIds.add(oldSet.id);
+          }
+        }
+        this.rootCatalogs.set(root.id, mergedSnapshot);
+        refreshed += 1;
         continue;
       }
       this.rootCatalogs.set(root.id, next.exportSnapshot());
@@ -468,6 +499,34 @@ class CosLibraryService {
       }));
     }
     return FileSystemService.getAlbumImagesPage(albumPath, options, await record.imageMetadata);
+  }
+
+  invalidateMediaPath(absolutePath) {
+    if (!absolutePath || !this.catalog?.sets) return false;
+    const target = path.resolve(absolutePath);
+    let invalidated = false;
+    for (const record of this.catalog.sets.values()) {
+      if (!Array.isArray(record.media) || record.media.length === 0) continue;
+      const before = record.media.length;
+      const remaining = record.media.filter((item) => {
+        if (!item?.absolutePath) return true;
+        const match = path.resolve(item.absolutePath) === target;
+        if (match && this.catalog.mediaPaths) this.catalog.mediaPaths.delete(item.id);
+        return !match;
+      });
+      if (remaining.length !== before) {
+        record.media = remaining;
+        record.imageCount = remaining.length;
+        record.coverMediaId = remaining[0]?.id || null;
+        record.imageMetadata = null;
+        invalidated = true;
+      }
+    }
+    if (invalidated) {
+      this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
+      this.revision += 1;
+    }
+    return invalidated;
   }
 
 }

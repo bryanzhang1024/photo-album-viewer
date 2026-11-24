@@ -106,8 +106,14 @@ export default function VirtualGrid({
   });
 
   const endDrag = () => {
+    const hadMoved = Boolean(drag.current?.moved);
     drag.current = null;
     setSelectionBox(null);
+    if (hadMoved) {
+      setTimeout(() => { suppressClick.current = false; }, 0);
+    } else {
+      suppressClick.current = false;
+    }
   };
   useEffect(() => {
     window.addEventListener('blur', endDrag);
@@ -128,14 +134,16 @@ export default function VirtualGrid({
       width: Math.abs(x - active.x), height: Math.abs(y - active.y) };
     setSelectionBox(box);
     const keys = [];
-    const startRow = Math.max(0, Math.floor((box.top - PAD_TOP) / rowHeight));
-    const endRow = Math.min(rows - 1, Math.floor((box.top + box.height - PAD_TOP) / rowHeight));
+    const startRow = rowAtOffset(box.top);
+    const endRow = Math.min(rows - 1, rowAtOffset(box.top + box.height));
     for (let row = startRow; row <= endRow; row++) {
-      for (let column = 0; column < columns; column++) {
-        const item = items[row * columns + column];
+      const start = rowStart(row);
+      const end = boundary !== null && row < splitRows ? Math.min(start + columns, boundary) : Math.min(start + columns, items.length);
+      const top = rowTop(row);
+      for (let column = 0; start + column < end; column++) {
+        const item = items[start + column];
         if (!item || !selection.selectableKeys.has(item.key)) continue;
         const left = PAD_X + column * (itemWidth + gapX);
-        const top = PAD_TOP + row * rowHeight;
         if (left < box.left + box.width && left + itemWidth > box.left
           && top < box.top + box.height && top + rowHeight - gapY > box.top) keys.push(item.key);
       }
@@ -143,8 +151,8 @@ export default function VirtualGrid({
     selection.setBoxSelection(keys);
   };
 
-  const firstRow = Math.max(0, Math.floor((scrollTop - PAD_TOP) / rowHeight) - 2);
-  const lastRow = Math.min(rows, Math.ceil((scrollTop + size.h) / rowHeight) + 2);
+  const firstRow = Math.max(0, rowAtOffset(scrollTop) - 2);
+  const lastRow = Math.min(rows, rowAtOffset(scrollTop + size.h) + 3);
 
   const maybeLoadMore = useCallback(() => {
     if (!hasMore || loadingMore || loadRequested.current) return;

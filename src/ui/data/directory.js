@@ -1,12 +1,22 @@
 import { invoke, CHANNELS } from './ipc';
 
 /** 读取一层目录快照（v1 契约）。返回 snapshot，字段见 directory-contract-v1。 */
-export async function getDirectoryLevel(source, relativePath = '') {
-  const response = await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, {
+export async function getDirectoryLevel(source, relativePath = '', options = null) {
+  const payload = {
     contractVersion: 1,
     runtimeSource: { sourceId: source.sourceId, rootPath: source.rootPath },
     ref: { sourceId: source.sourceId, relativePath }
-  });
+  };
+  const forceRefresh = Boolean(options?.forceRefresh);
+  if (forceRefresh) {
+    const prefix = `${source?.sourceId || source?.rootPath}:`;
+    for (const key of folderCoverCache.keys()) {
+      if (key.startsWith(prefix)) folderCoverCache.delete(key);
+    }
+  }
+  const response = forceRefresh
+    ? await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, payload, { forceRefresh: true })
+    : await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, payload);
   if (!response?.ok) {
     throw new Error(response?.error?.message || '目录扫描失败');
   }

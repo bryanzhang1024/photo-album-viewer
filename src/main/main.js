@@ -169,6 +169,7 @@ const testApprovedRoots = process.env.PAV_TEST_APPROVED_ROOTS
   : [];
 const directoryWatchService = createDirectoryWatchService();
 const watchedWebContents = new Set();
+const watchRequestGenerations = new Map();
 const pathApproval = createPathApprovalService({
   rootsFilePath: APPROVED_ROOTS_FILE,
   extraRoots: testApprovedRoots
@@ -593,16 +594,24 @@ ipcMain.handle(CHANNELS.SELECT_DIRECTORY, async () => {
 ipcMain.handle(CHANNELS.WATCH_DIRECTORY_V1, async (event, request) => {
   const webContents = event.sender;
   const key = `wc:${webContents.id}`;
+  const generation = (watchRequestGenerations.get(key) || 0) + 1;
+  watchRequestGenerations.set(key, generation);
   try {
     if (!request || !request.ref) {
       directoryWatchService.close(key);
       return { ok: true, watching: false };
     }
     const source = await sourceRootService.getSourceRoot(request.ref.sourceId);
+    if (watchRequestGenerations.get(key) !== generation || webContents.isDestroyed()) {
+      return { ok: true, watching: false, stale: true };
+    }
     if (!source) return { ok: false, error: '来源不存在' };
     const absolutePath = resolvePortableRelativePath(source.rootPath, request.ref.relativePath);
     if (!(await assertApprovedPath(absolutePath))) {
       return { ok: false, error: '路径不在已授权目录范围内' };
+    }
+    if (watchRequestGenerations.get(key) !== generation || webContents.isDestroyed()) {
+      return { ok: true, watching: false, stale: true };
     }
     const changedRef = {
       sourceId: request.ref.sourceId,
@@ -617,6 +626,7 @@ ipcMain.handle(CHANNELS.WATCH_DIRECTORY_V1, async (event, request) => {
       watchedWebContents.add(webContents.id);
       webContents.once('destroyed', () => {
         watchedWebContents.delete(webContents.id);
+        watchRequestGenerations.delete(key);
         directoryWatchService.close(key);
       });
     }
@@ -843,7 +853,7 @@ ipcMain.handle(CHANNELS.REMOVE_SOURCE_ROOT_V1, async (event, request) => {
   }
 });
 
-ipcMain.handle(CHANNELS.GET_DIRECTORY_LEVEL_V1, async (event, request) => {
+ipcMain.handle(CHANNELS.GET_DIRECTORY_LEVEL_V1, async (event, request, options = null) => {
   const validation = validateDirectoryLevelRequestV1(request);
   if (!validation.valid) {
     const versionIssue = validation.issues.find(
@@ -891,8 +901,13 @@ ipcMain.handle(CHANNELS.GET_DIRECTORY_LEVEL_V1, async (event, request) => {
       1,
       Math.min(8, Number(performanceSettings.concurrentTasks) || 5)
     );
+    const forceRefresh = Boolean(options && options.forceRefresh === true);
+    if (forceRefresh) {
+      folderCoverService.clearCache();
+    }
     const snapshot = await DirectorySnapshotService.scanDirectorySnapshot(locator, {
-      concurrencyLimit
+      concurrencyLimit,
+      useCache: !forceRefresh
     });
     return finalizeDirectoryEnvelopeV1(createDirectorySuccessEnvelopeV1(snapshot));
   } catch (error) {
@@ -1128,17 +1143,27 @@ ipcMain.handle(CHANNELS.OPEN_PATH_EXTERNAL, async (event, filePath) => {
   }
 });
 
+function broadcastThumbnailCacheInvalidated(reason) {
+  for (const window of windows) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send(CHANNELS.THUMBNAIL_CACHE_INVALIDATED, { reason, at: Date.now() });
+    }
+  }
+}
+
 // 处理性能设置更新
 ipcMain.handle(CHANNELS.UPDATE_PERFORMANCE_SETTINGS, async (event, settings) => {
   try {
     console.log('更新性能设置:', settings);
+    const previousResolution = performanceSettings.thumbnailResolution;
     performanceSettings = normalizePerformanceSettings(
       { ...performanceSettings, ...(settings || {}) },
       DEFAULT_PERFORMANCE_SETTINGS
     );
     ThumbnailService.setMaxWorkers(performanceSettings.concurrentTasks);
-    // Also pass the settings to the service if it needs to react instantly
-    // ThumbnailService.init(performanceSettings);
+    if (performanceSettings.thumbnailResolution !== previousResolution) {
+      broadcastThumbnailCacheInvalidated('resolution-changed');
+    }
     return { success: true, settings: performanceSettings };
   } catch (error) {
     console.error('更新性能设置失败:', error);
@@ -1175,44 +1200,46 @@ ipcMain.handle(CHANNELS.GET_CACHE_STATS, async () => {
 
  
 
-// 清空缩略图缓存
+// 清空缩略图缓存（含 full-preview 派生预览文件）
 ipcMain.handle(CHANNELS.CLEAR_THUMBNAIL_CACHE, async () => {
   try {
     console.log('开始清空缩略图缓存...');
-    
-    // 确保缓存目录存在
+
     try {
       await ThumbnailService.ensureCacheDir();
     } catch (err) {
       console.error('访问缓存目录失败:', err);
       return { success: false, error: '访问缓存目录失败: ' + err.message };
     }
-    
-    // 读取缓存目录中的所有文件
-    const files = await readdir(ThumbnailService.THUMBNAIL_CACHE_DIR);
+
     let deletedCount = 0;
-    
-    // 删除每个缓存文件
-    for (const file of files) {
-      if (file === '.' || file === '..') continue;
-      
-      const filePath = path.join(ThumbnailService.THUMBNAIL_CACHE_DIR, file);
-      try {
-        await fs.promises.unlink(filePath);
-        deletedCount++;
-      } catch (err) {
-        console.error(`删除缓存文件失败: ${filePath}`, err);
-        // 继续删除其他文件
+    const clearDirFiles = async (dirPath) => {
+      const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.name === '.' || entry.name === '..') continue;
+        const fullPath = path.join(dirPath, entry.name);
+        try {
+          if (entry.isDirectory()) {
+            await clearDirFiles(fullPath);
+          } else {
+            await fs.promises.unlink(fullPath);
+            deletedCount++;
+          }
+        } catch (err) {
+          console.error(`删除缓存文件失败: ${fullPath}`, err);
+        }
       }
-    }
-        
+    };
+
+    await clearDirFiles(ThumbnailService.THUMBNAIL_CACHE_DIR);
+    broadcastThumbnailCacheInvalidated('cleared');
     console.log(`缩略图缓存清理完成，删除了 ${deletedCount} 个文件`);
     return { success: true, deletedCount };
   } catch (error) {
     console.error('清空缩略图缓存失败:', error);
     return { success: false, error: error.message };
   }
-}); 
+});
 
 // 在文件管理器中显示图片
 ipcMain.handle(CHANNELS.SHOW_IN_FOLDER, async (event, filePath) => {
@@ -1257,6 +1284,7 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
 
     await shell.trashItem(normalizedPath);
     FileSystemService.clearAlbumImageMetadataCache(path.dirname(normalizedPath));
+    cosLibraryService.invalidateMediaPath(normalizedPath);
     return { success: true, filePath: normalizedPath };
   } catch (error) {
     console.error('移动图片到废纸篓失败:', error);

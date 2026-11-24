@@ -40,8 +40,20 @@ function createTab(location) {
 
 const TAB_SESSION_KEY = 'pav.tabs.v1';
 
+/** 仅主浏览窗口持久化标签会话；次窗口带 session=ephemeral，不覆盖主窗口会话。 */
+function isPrimaryBrowseWindow() {
+  try {
+    const hash = String(window.location?.hash || '');
+    const search = String(window.location?.search || '');
+    return !/[?&]session=ephemeral(?:&|$)/.test(`${search}&${hash}`);
+  } catch (_error) {
+    return true;
+  }
+}
+
 /** 重启后恢复上次的标签：数量、顺序、当前标签、各自的历史位置。 */
 function loadTabSession() {
+  if (!isPrimaryBrowseWindow()) return null;
   try {
     const raw = window.localStorage.getItem(TAB_SESSION_KEY);
     if (!raw) return null;
@@ -208,6 +220,7 @@ export default function App() {
 
   // Save from current refs, including hook mutations that do not cause an App render.
   saveSession.current = () => {
+    if (!isPrimaryBrowseWindow()) return;
     try {
       const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
       window.localStorage.setItem(TAB_SESSION_KEY,
@@ -502,7 +515,25 @@ export default function App() {
     }
   };
 
-  // 全局快捷键：输入框内不拦截；查看器打开时只让查看器处理方向键与 Esc。
+  const focusSearchInput = () => {
+    const tryFocus = () => {
+      const input = searchInputRef.current?.querySelector?.('input')
+        || searchInputRef.current
+        || document.querySelector('.cos-search input')
+        || document.querySelector('input[type="search"]');
+      if (input) {
+        input.focus();
+        if (typeof input.select === 'function') input.select();
+        return true;
+      }
+      return false;
+    };
+    if (tryFocus()) return;
+    setSearchExpanded(true);
+    requestAnimationFrame(() => {
+      tryFocus();
+    });
+  };
   useEffect(() => {
     const isEditable = (target) => {
       if (!target) return false;
@@ -589,14 +620,7 @@ export default function App() {
       if (key.toLowerCase() === 'f') {
         if (viewerOpen()) return;
         event.preventDefault();
-        const input = searchInputRef.current?.querySelector?.('input')
-          || searchInputRef.current
-          || document.querySelector('.cos-search input')
-          || document.querySelector('input[type="search"]');
-        if (input) {
-          input.focus();
-          if (typeof input.select === 'function') input.select();
-        }
+        focusSearchInput();
         return;
       }
       if (key === ',') {
@@ -613,86 +637,79 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [activeTabId, tabs, location, activeTab.historyIndex]);
 
-  // 菜单命令：菜单项统一发到这里，按上下文执行（避免系统默认菜单抢快捷键）
+  // 菜单命令：通过 ref 持有最新处理器，避免 App 每次重渲染反复解绑/重绑 IPC 监听
+  const menuCommandHandlerRef = useRef(null);
+  menuCommandHandlerRef.current = (payload) => {
+    const viewerCommands = new Set(['copy', 'zoom-in', 'zoom-out', 'zoom-reset']);
+    const command = payload?.command;
+    // 查看器打开时，导航/标签/视图类菜单命令不应作用到背后窗口
+    if (document.querySelector('[role="dialog"]') && !viewerCommands.has(command)) return;
+    switch (command) {
+      case 'new-tab':
+        openNewTab();
+        break;
+      case 'new-window':
+        if (location.kind === 'folder') {
+          openInNewWindow({ sourceId: location.sourceId, relativePath: location.relativePath || '' })
+            .catch((error) => setSourceError(error?.message || '创建新窗口失败'));
+        } else {
+          invoke(CHANNELS.CREATE_NEW_WINDOW).catch(() => {});
+        }
+        break;
+      case 'close-tab':
+        if (tabs.length <= 1) window.close();
+        else closeTab(activeTabId);
+        break;
+      case 'close-window':
+        window.close();
+        break;
+      case 'open-settings':
+        invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
+        break;
+      case 'open-folder':
+        requestOpenFolder(null);
+        break;
+      case 'refresh':
+        window.dispatchEvent(new CustomEvent('pav:refresh'));
+        break;
+      case 'view-grid':
+        changeViewMode('grid');
+        break;
+      case 'view-list':
+        changeViewMode('list');
+        break;
+      case 'focus-search':
+        focusSearchInput();
+        break;
+      case 'zoom-in':
+      case 'zoom-out':
+      case 'zoom-reset':
+        window.dispatchEvent(new CustomEvent('pav:viewer-zoom', { detail: { command } }));
+        break;
+      case 'copy':
+        if (document.activeElement?.isContentEditable || document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
+          document.execCommand?.('copy');
+        } else if (document.querySelector('[role="dialog"]')) {
+          window.dispatchEvent(new CustomEvent('pav:copy-image'));
+        } else if (window.dispatchEvent(new CustomEvent('pav:copy-selection', { cancelable: true })) && typeof document.execCommand === 'function') {
+          document.execCommand('copy');
+        }
+        break;
+      default:
+        break;
+    }
+  };
+
   useEffect(() => {
     const api = window.electronAPI;
     if (typeof api?.on !== 'function') return undefined;
-    const focusSearch = () => {
-      const input = searchInputRef.current?.querySelector?.('input')
-        || searchInputRef.current
-        || document.querySelector('.cos-search input')
-        || document.querySelector('input[type="search"]');
-      if (input) {
-        input.focus();
-        if (typeof input.select === 'function') input.select();
-      }
-    };
-    const viewerCommands = new Set(['copy', 'zoom-in', 'zoom-out', 'zoom-reset']);
-    const onCommand = (payload) => {
-      const command = payload?.command;
-      // 查看器打开时，导航/标签/视图类菜单命令不应作用到背后窗口
-      if (document.querySelector('[role="dialog"]') && !viewerCommands.has(command)) return;
-      switch (command) {
-        case 'new-tab':
-          openNewTab();
-          break;
-        case 'new-window':
-          if (location.kind === 'folder') {
-            openInNewWindow({ sourceId: location.sourceId, relativePath: location.relativePath || '' })
-              .catch((error) => setSourceError(error?.message || '创建新窗口失败'));
-          } else {
-            invoke(CHANNELS.CREATE_NEW_WINDOW).catch(() => {});
-          }
-          break;
-        case 'close-tab':
-          if (tabs.length <= 1) window.close();
-          else closeTab(activeTabId);
-          break;
-        case 'close-window':
-          window.close();
-          break;
-        case 'open-settings':
-          invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
-          break;
-        case 'open-folder':
-          requestOpenFolder(null);
-          break;
-        case 'refresh':
-          window.dispatchEvent(new CustomEvent('pav:refresh'));
-          break;
-        case 'view-grid':
-          changeViewMode('grid');
-          break;
-        case 'view-list':
-          changeViewMode('list');
-          break;
-        case 'focus-search':
-          focusSearch();
-          break;
-        case 'zoom-in':
-        case 'zoom-out':
-        case 'zoom-reset':
-          window.dispatchEvent(new CustomEvent('pav:viewer-zoom', { detail: { command } }));
-          break;
-        case 'copy':
-          if (document.activeElement?.isContentEditable || document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
-            document.execCommand?.('copy');
-          } else if (document.querySelector('[role="dialog"]')) {
-            window.dispatchEvent(new CustomEvent('pav:copy-image'));
-          } else if (window.dispatchEvent(new CustomEvent('pav:copy-selection', { cancelable: true })) && typeof document.execCommand === 'function') {
-            document.execCommand('copy');
-          }
-          break;
-        default:
-          break;
-      }
-    };
+    const onCommand = (payload) => menuCommandHandlerRef.current?.(payload);
     const off = api.on(CHANNELS.MENU_COMMAND, onCommand);
     return () => {
       if (typeof off === 'function') off();
       else api.removeListener?.(CHANNELS.MENU_COMMAND, onCommand);
     };
-  });
+  }, []);
 
   const searchableKinds = ['folder', 'cos-sets', 'cos-set', 'cos-characters', 'cos-cosers'];
   const searchable = searchableKinds.includes(location.kind);

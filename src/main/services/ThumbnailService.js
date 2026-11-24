@@ -10,9 +10,11 @@ const stat = promisify(fs.stat);
 const readdir = promisify(fs.readdir);
 const unlink = promisify(fs.unlink);
 const writeFile = promisify(fs.writeFile);
+const rename = promisify(fs.rename);
 const openFile = promisify(fs.open);
 const readFileHandle = promisify(fs.read);
 const closeFile = promisify(fs.close);
+let atomicTempSeq = 0;
 
 // 文件头长度：JPEG/PNG/GIF/BMP/WEBP/TIFF 用前 4 字节即可判定，
 // ISO-BMFF 系（HEIC/HEIF/AVIF）需要看到 offset 8 起的 brand，故取 16。
@@ -256,14 +258,27 @@ class ThumbnailService {
       png: this.generateCacheFilename(imagePath, width, height, 'png')
     };
 
-    // 问题2解决: 同步检查缓存
-    if (fs.existsSync(cacheFilenames.webp)) {
+    // 检查缓存：若源文件 mtime 新于缓存文件，则视为同名覆盖更新，重新生成
+    const isFreshCache = (cacheFile) => {
+      if (!fs.existsSync(cacheFile)) return false;
+      try {
+        const cacheStat = fs.statSync(cacheFile);
+        if (!cacheStat.isFile() || cacheStat.size <= 0) return false;
+        const srcStat = fs.statSync(imagePath);
+        if (srcStat.mtimeMs > cacheStat.mtimeMs + 1) return false;
+      } catch (_err) {
+        // 源图 stat 失败（如离线/mock）时仍沿用已有缓存
+      }
+      return true;
+    };
+
+    if (isFreshCache(cacheFilenames.webp)) {
       this.metrics.cacheHits.total++;
       this.metrics.cacheHits.webp++;
       return this.toProtocolUrl(cacheFilenames.webp);
     }
 
-    if (fs.existsSync(cacheFilenames.png)) {
+    if (isFreshCache(cacheFilenames.png)) {
       try {
         const cachedImage = nativeImage.createFromPath(cacheFilenames.png);
         if (cachedImage && !cachedImage.isEmpty()) {
@@ -572,7 +587,14 @@ class ThumbnailService {
       }
 
       const buffer = image.toPNG();
-      await writeFile(cacheFilenames.png, buffer);
+      const tempPng = `${cacheFilenames.png}.${process.pid}.${++atomicTempSeq}.tmp`;
+      try {
+        await writeFile(tempPng, buffer);
+        await rename(tempPng, cacheFilenames.png);
+      } catch (writeErr) {
+        await unlink(tempPng).catch(() => {});
+        throw writeErr;
+      }
       this.metrics.generatedWithSystem++;
       return this.toProtocolUrl(cacheFilenames.png);
     } catch (error) {
@@ -684,15 +706,20 @@ class ThumbnailService {
       return null;
     }
 
+    const tempWebp = `${cacheFilename}.${process.pid}.${++atomicTempSeq}.tmp`;
     try {
       await sharp(imagePath, { failOnError: false })
         .resize({ width, height, fit: sharp.fit.cover, withoutEnlargement: true })
         .webp(this.WEBP_OPTIONS)
-        .toFile(cacheFilename);
+        .toFile(tempWebp);
+      if (fs.existsSync(tempWebp)) {
+        await rename(tempWebp, cacheFilename);
+      }
 
       this.metrics.generatedWithSharp++;
       return this.toProtocolUrl(cacheFilename);
     } catch (err) {
+      await unlink(tempWebp).catch(() => {});
       console.error(`处理图片失败: ${imagePath}`, err);
       return null;
     }

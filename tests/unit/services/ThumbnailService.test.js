@@ -197,7 +197,7 @@ describe('ThumbnailService', () => {
     });
     // quality 决定量化表与观感，保持 80；effort 只影响编码搜索强度（实测 −12% 端到端）
     expect(service.sharpInstance.webp).toHaveBeenCalledWith({ quality: 80, effort: 2 });
-    expect(service.sharpInstance.toFile).toHaveBeenCalledWith(webpPath);
+    expect(service.sharpInstance.toFile).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${webpPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..*\\.tmp$`)));
     expect(result).toBe(`thumbnail-protocol://${path.basename(webpPath)}`);
   });
 

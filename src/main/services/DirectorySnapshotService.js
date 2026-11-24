@@ -250,6 +250,7 @@ function createDirectorySnapshotService({
     }
 
     async function scanChildFast(candidate, entries) {
+      const completeness = { directMedia: 'complete', children: 'complete' };
       const mediaRelativePaths = [];
       let childDirectoryCount = 0;
       for (const entry of entries) {
@@ -258,7 +259,15 @@ function createDirectorySnapshotService({
           continue;
         }
         if (!entry.isFile() || !isSupportedMedia(entry.name)) continue;
-        mediaRelativePaths.push(joinPortableRelativePath(candidate.relativePath, entry.name));
+        try {
+          mediaRelativePaths.push(joinPortableRelativePath(candidate.relativePath, entry.name));
+        } catch (error) {
+          if (error?.code === 'INVALID_RELATIVE_PATH') {
+            setCompletenessPartial(completeness, CHILD_COMPLETENESS_FIELDS);
+            continue;
+          }
+          throw error;
+        }
       }
       mediaRelativePaths.sort(naturalCompare);
       const facts = {
@@ -269,12 +278,12 @@ function createDirectorySnapshotService({
         ref: { sourceId: locator.ref.sourceId, relativePath: candidate.relativePath },
         name: candidate.name,
         status: 'ready',
-        completeness: { directMedia: 'complete', children: 'complete' },
+        completeness,
         facts,
         ...(Number.isFinite(candidate.mtimeMs) ? { mtimeMs: candidate.mtimeMs } : {}),
         approximate: createApproximate(
           'ready',
-          { directMedia: 'complete', children: 'complete' },
+          completeness,
           facts,
           mediaRelativePaths.slice(0, 4),
           observedAt

@@ -1,13 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { listDirectoryFiles } from '../../data/files';
 
 /** 当前目录的非图片文件；读取失败时给空列表，不阻塞页面。 */
-export default function useOtherFiles(source, relativePath) {
+export default function useOtherFiles(source, relativePath, { enabled = true } = {}) {
   const [files, setFiles] = useState([]);
   const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((value) => value + 1), []);
 
   useEffect(() => {
-    if (!source?.sourceId) return undefined;
+    if (!source?.sourceId || !enabled) {
+      setFiles([]);
+      setError('');
+      return undefined;
+    }
     let alive = true;
     setFiles([]);
     setError('');
@@ -21,7 +27,7 @@ export default function useOtherFiles(source, relativePath) {
     return () => {
       alive = false;
     };
-  }, [source, relativePath]);
+  }, [source, relativePath, enabled, tick]);
 
-  return { files, error };
+  return { files, error, reload };
 }

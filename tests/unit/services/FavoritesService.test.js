@@ -277,4 +277,33 @@ describe('FavoritesService', () => {
     FavoritesService.stopFavoritesWatcher();
     expect(watcherClose).toHaveBeenCalled();
   });
+
+  test('serializes concurrent saves so conflicting writes cannot both succeed', async () => {
+    const fs = require('fs');
+    const favoritesPath = path.join('/mock/userData', 'favorites.json');
+    fs.writeFileSync(favoritesPath, JSON.stringify({
+      folders: [],
+      albums: [],
+      images: [],
+      collections: [],
+      version: 1,
+      lastModified: Date.now()
+    }));
+
+    FavoritesService.registerIpcHandlers();
+
+    const [first, second] = await Promise.all([
+      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { folders: [], albums: [{ path: '/a' }], images: [], collections: [] }, 1),
+      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { folders: [], albums: [{ path: '/b' }], images: [], collections: [] }, 1)
+    ]);
+
+    expect(first.success).toBe(true);
+    expect(first.version).toBe(2);
+    expect(second.success).toBe(false);
+    expect(second.conflict).toBe(true);
+    expect(second.currentVersion).toBe(2);
+
+    const stored = JSON.parse(fs.readFileSync(favoritesPath, 'utf8'));
+    expect(stored.albums).toEqual([{ path: '/a' }]);
+  });
 });

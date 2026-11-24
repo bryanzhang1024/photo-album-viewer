@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   loadFavorites,
-  isFolderFavorited,
-  isImageFavorited,
+  subscribeFavorites,
+  createFavoritesLookup,
   toggleFolderFavorite,
   toggleImageFavorite
 } from '../../data/favorites';
@@ -28,16 +28,24 @@ export default function useCosFavorites() {
     loadFavorites()
       .then((data) => { if (alive) setFavorites(data); })
       .catch(() => {});
-    return () => { alive = false; };
+    const unsubscribe = subscribeFavorites((next) => {
+      if (alive) setFavorites(next);
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
   }, []);
 
+  const lookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
+
   const isAlbumFavorited = useCallback(
-    (albumPath) => (albumPath ? isFolderFavorited(favorites, albumPath) : false),
-    [favorites]
+    (albumPath) => Boolean(albumPath && lookup.folderPaths.has(albumPath)),
+    [lookup]
   );
   const isPhotoFavorited = useCallback(
-    (imagePath) => (imagePath ? isImageFavorited(favorites, imagePath) : false),
-    [favorites]
+    (imagePath) => Boolean(imagePath && lookup.imagePaths.has(imagePath)),
+    [lookup]
   );
   const toggleAlbum = useCallback(async (entry) => {
     if (!entry?.path) return;

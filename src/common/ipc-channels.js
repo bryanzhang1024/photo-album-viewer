@@ -24,6 +24,7 @@ module.exports = {
     SAVE_FAVORITES: 'save-favorites',
     LOAD_FAVORITES: 'load-favorites',
     CLEAR_THUMBNAIL_CACHE: 'clear-thumbnail-cache',
+    THUMBNAIL_CACHE_INVALIDATED: 'thumbnail-cache-invalidated',
     SHOW_IN_FOLDER: 'show-in-folder',
     COPY_IMAGE_TO_CLIPBOARD: 'copy-image-to-clipboard',
     COPY_IMAGES_TO_CLIPBOARD: 'copy-images-to-clipboard',
