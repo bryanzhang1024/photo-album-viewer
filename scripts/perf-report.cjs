@@ -1,16 +1,38 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const REQUIRED_METRICS = {
+  startup: { interactiveMs: '启动到可交互' },
+  directory: {
+    albumOpenMs: '大相册首次打开', albumWarmOpenMs: '大相册暖态重进',
+    wideDirOpenMs: '宽目录网格打开', wideListOpenMs: '宽目录列表打开'
+  },
+  thumbnails: { coldReadyMs: '冷缓存首屏出图', warmReadyMs: '暖缓存首屏出图' },
+  scroll: { frameP95Ms: '滚动帧间隔 p95', droppedFramePct: '滚动超预算帧占比' },
+  cos: {
+    searchMs: 'Cos 搜索 p50', searchP95Ms: 'Cos 搜索 p95',
+    shallowMs: 'Cos 浅页 p50', shallowP95Ms: 'Cos 浅页 p95',
+    deepMs: 'Cos 深页 p50', deepP95Ms: 'Cos 深页 p95',
+    lastMs: 'Cos 末页 p50', lastP95Ms: 'Cos 末页 p95'
+  },
+  viewer: { p50Ms: '大图翻页 p50', p95Ms: '大图翻页 p95' },
+  tabs: { p50Ms: '标签切换 p50', p95Ms: '标签切换 p95' }
+};
+
 const PERFORMANCE_SCENARIOS = [
   { id: 'startup', label: '启动到首屏可用', required: true },
-  { id: 'folder-open', label: '目录打开与首屏呈现', required: false },
-  { id: 'tab-switch', label: '高负载标签切换', required: true },
-  { id: 'scroll', label: '长列表滚动与帧间隔', required: true },
+  { id: 'directory', label: '目录打开与首屏呈现', required: true },
   { id: 'thumbnails', label: '缩略图生成与队列', required: true },
-  { id: 'cos-query', label: 'Cos 筛选与翻页', required: false },
-  { id: 'viewer-flip', label: '大图查看器翻页', required: false },
-  { id: 'long-run', label: '长时间运行内存', required: true }
+  { id: 'scroll', label: '长列表滚动与帧间隔', required: true },
+  { id: 'cos', label: 'Cos 筛选与翻页', required: true },
+  { id: 'viewer', label: '大图查看器翻页', required: true },
+  { id: 'tabs', label: '高负载标签切换', required: true },
+  { id: 'long-run', label: '收尾内存', required: false }
 ];
+
+const LEGACY_IDS = {
+  directory: 'folder-open', cos: 'cos-query', viewer: 'viewer-flip', tabs: 'tab-switch'
+};
 
 function readJson(file) {
   try {
@@ -30,74 +52,25 @@ function percentile(values, ratio) {
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1)];
 }
 
-function hasAnyFiniteMetric(obj, keys) {
-  if (!obj || typeof obj !== 'object') return false;
-  return keys.some((key) => isFiniteNumber(obj[key]));
+function isMetric(value) {
+  return isFiniteNumber(value) && value >= 0;
+}
+
+function hasInvalidValue(value) {
+  if (value === null) return true;
+  if (typeof value === 'number') return !isMetric(value);
+  return typeof value === 'object' && Object.values(value).some(hasInvalidValue);
 }
 
 function validateCollectedScenario(id, data) {
-  if (!data || typeof data !== 'object') return { status: 'missing', evidence: [] };
-  if (data.correctness === false || data.ok === false) {
-    return { status: 'invalid', reason: 'correctness-failed', evidence: [data] };
-  }
-  const samples = isFiniteNumber(data.samples) ? data.samples : null;
-  if (samples !== null && samples <= 0) {
-    return { status: 'invalid', reason: 'zero-samples', evidence: [data] };
-  }
-
-  if (id === 'startup') {
-    if (!hasAnyFiniteMetric(data, ['interactiveMs', 'p50Ms', 'p95Ms'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'folder-open') {
-    if (!hasAnyFiniteMetric(data, ['p50Ms', 'p95Ms', 'albumOpenMs', 'wideDirOpenMs'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'tab-switch') {
-    if (!hasAnyFiniteMetric(data, ['p50Ms', 'p95Ms', 'medianMs'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'scroll') {
-    if (!hasAnyFiniteMetric(data, ['p50Ms', 'p95Ms', 'frameP95Ms'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'thumbnails') {
-    if (!hasAnyFiniteMetric(data, ['coldP95Ms', 'warmP95Ms', 'p95Ms', 'coldReadyMs', 'warmReadyMs'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'cos-query') {
-    if (!hasAnyFiniteMetric(data, ['p50Ms', 'p95Ms', 'searchMs', 'pageMs'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'viewer-flip') {
-    if (!hasAnyFiniteMetric(data, ['p50Ms', 'p95Ms'])) {
-      return { status: 'invalid', reason: 'missing-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  if (id === 'long-run') {
-    const hasMemory = isFiniteNumber(data.heapAfterBytes)
-      || isFiniteNumber(data.rssBytes)
-      || isFiniteNumber(data.retainedAfter?.usedSize)
-      || isFiniteNumber(data.memory?.retainedAfter?.usedSize);
-    if (!hasMemory) {
-      return { status: 'invalid', reason: 'missing-memory-metrics', evidence: [data] };
-    }
-    return { status: 'measured', evidence: [data] };
-  }
-  return { status: 'invalid', reason: 'unknown-scenario', evidence: [data] };
+  if (data === undefined || data === null) return { status: 'missing', evidence: [] };
+  const invalid = (reason) => ({ status: 'invalid', reason, evidence: [data] });
+  if (data.correctness !== true || data.ok === false) return invalid('correctness-failed');
+  if (!Number.isInteger(data.samples) || data.samples <= 0) return invalid('invalid-samples');
+  if (hasInvalidValue(data)) return invalid('invalid-values');
+  const keys = id === 'long-run' ? ['heapAfterBytes', 'rssBytes'] : Object.keys(REQUIRED_METRICS[id]);
+  if (!keys.every((key) => isMetric(data[key]))) return invalid('missing-or-invalid-metrics');
+  return { status: 'measured', evidence: [data] };
 }
 
 function legacyTabSwitch(evidenceDir) {
@@ -108,7 +81,7 @@ function legacyTabSwitch(evidenceDir) {
   const validRows = rows.filter((row) => isFiniteNumber(row.switches) && row.switches > 0 && isFiniteNumber(row.p95Ms));
   if (!validRows.length) return { status: 'invalid', reason: 'invalid-tab-switch-samples', evidence: rows };
   return {
-    status: 'measured',
+    status: 'verification-only',
     evidence: validRows.map((row) => ({
       load: `${row.kind}-${row.pagesPerTab}`,
       samples: row.switches,
@@ -134,7 +107,7 @@ function legacyScroll(evidenceDir) {
       };
     }
     return {
-      status: 'measured',
+      status: 'verification-only',
       evidence: [{
         samples: values.length,
         p50Ms: percentile(values, 0.5),
@@ -192,125 +165,115 @@ function collectPerformanceReport({ evidenceDir, generatedAt = new Date().toISOS
     ? collected.scenarios
     : null;
 
-  const scenarios = {};
-  for (const def of PERFORMANCE_SCENARIOS) {
-    if (fromCollected && Object.prototype.hasOwnProperty.call(fromCollected, def.id)) {
-      scenarios[def.id] = validateCollectedScenario(def.id, fromCollected[def.id]);
-      continue;
-    }
-    if (def.id === 'startup') {
-      const raw = readJson(path.join(evidenceDir, 'startup.json'));
-      scenarios.startup = validateCollectedScenario('startup', raw);
-    } else if (def.id === 'thumbnails') {
-      const raw = readJson(path.join(evidenceDir, 'thumbnails.json'));
-      scenarios.thumbnails = validateCollectedScenario('thumbnails', raw);
-    } else if (def.id === 'tab-switch') {
-      scenarios['tab-switch'] = legacyTabSwitch(evidenceDir);
-    } else if (def.id === 'scroll') {
-      scenarios.scroll = legacyScroll(evidenceDir);
-    } else if (def.id === 'long-run') {
-      scenarios['long-run'] = legacyLongRun(evidenceDir);
-    } else {
-      scenarios[def.id] = { status: 'missing', evidence: [] };
-    }
-  }
-
-  const required = PERFORMANCE_SCENARIOS
-    .filter((item) => item.required)
-    .map(({ id }) => scenarios[id]);
+  const legacy = {
+    startup: () => validateCollectedScenario('startup', readJson(path.join(evidenceDir, 'startup.json'))),
+    thumbnails: () => validateCollectedScenario('thumbnails', readJson(path.join(evidenceDir, 'thumbnails.json'))),
+    tabs: () => legacyTabSwitch(evidenceDir),
+    scroll: () => legacyScroll(evidenceDir),
+    'long-run': () => legacyLongRun(evidenceDir)
+  };
+  const scenarios = PERFORMANCE_SCENARIOS.map((definition) => {
+    const { id } = definition;
+    // Never backfill a missing measurement in this run from an earlier evidence file.
+    const result = fromCollected
+      ? validateCollectedScenario(id, fromCollected[id] ?? fromCollected[LEGACY_IDS[id]])
+      : legacy[id]?.() ?? { status: 'missing', evidence: [] };
+    return { ...definition, ...result };
+  });
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     generatedAt,
-    version: version || collected?.version || null,
+    version: collected?.version || version || null,
     gitSha: collected?.gitSha || null,
+    metadata: collected?.metadata || null,
     datasetSignature: collected?.datasetSignature || null,
-    ready: required.every((item) => item.status === 'measured'),
-    scenarios: PERFORMANCE_SCENARIOS.map((definition) => ({ ...definition, ...scenarios[definition.id] }))
+    ready: scenarios.every(({ required, status }) => !required || status === 'measured'),
+    scenarios
   };
 }
 
-function extractPrimaryMetrics(report) {
-  const byId = new Map((report?.scenarios || []).map((s) => [s.id, s]));
-  const first = (id) => byId.get(id)?.evidence?.[0] || null;
-
-  const startup = first('startup');
-  const folderOpen = first('folder-open');
-  const tabSwitch = first('tab-switch');
-  const scroll = first('scroll');
-  const thumbnails = first('thumbnails');
-  const cosQuery = first('cos-query');
-  const viewerFlip = first('viewer-flip');
-  const longRun = first('long-run');
-
-  return [
-    { id: 'startup.interactiveMs', label: '启动到可交互 (ms)', lowerIsBetter: true, value: startup?.interactiveMs ?? startup?.p50Ms ?? startup?.p95Ms ?? null },
-    { id: 'folder-open.p50Ms', label: '打开大目录 p50 (ms)', lowerIsBetter: true, value: folderOpen?.p50Ms ?? folderOpen?.albumOpenMs ?? null },
-    { id: 'folder-open.wideDirOpenMs', label: '打开宽目录 (ms)', lowerIsBetter: true, value: folderOpen?.wideDirOpenMs ?? null },
-    { id: 'tab-switch.p50Ms', label: '标签切换 p50 (ms)', lowerIsBetter: true, value: tabSwitch?.p50Ms ?? tabSwitch?.medianMs ?? null },
-    { id: 'tab-switch.p95Ms', label: '标签切换 p95 (ms)', lowerIsBetter: true, value: tabSwitch?.p95Ms ?? null },
-    { id: 'scroll.frameP95Ms', label: '长列表滚动帧间隔 p95 (ms)', lowerIsBetter: true, value: scroll?.frameP95Ms ?? scroll?.p95Ms ?? null },
-    { id: 'thumbnails.coldReadyMs', label: '缩略图冷缓存首屏出图 (ms)', lowerIsBetter: true, value: thumbnails?.coldReadyMs ?? thumbnails?.coldP95Ms ?? thumbnails?.p95Ms ?? null },
-    { id: 'thumbnails.warmReadyMs', label: '缩略图暖缓存首屏出图 (ms)', lowerIsBetter: true, value: thumbnails?.warmReadyMs ?? thumbnails?.warmP95Ms ?? null },
-    { id: 'cos-query.p50Ms', label: 'Cos 搜索/翻页 p50 (ms)', lowerIsBetter: true, value: cosQuery?.p50Ms ?? cosQuery?.searchMs ?? null },
-    { id: 'viewer-flip.p50Ms', label: '大图翻页 p50 (ms)', lowerIsBetter: true, value: viewerFlip?.p50Ms ?? null },
-    { id: 'viewer-flip.p95Ms', label: '大图翻页 p95 (ms)', lowerIsBetter: true, value: viewerFlip?.p95Ms ?? null },
-    { id: 'long-run.heapAfterMB', label: 'GC 后渲染堆内存 (MB)', lowerIsBetter: true, value: isFiniteNumber(longRun?.heapAfterBytes) ? Number((longRun.heapAfterBytes / 1048576).toFixed(2)) : null },
-    { id: 'long-run.rssMB', label: '主进程 RSS 内存 (MB)', lowerIsBetter: true, value: isFiniteNumber(longRun?.rssBytes) ? Number((longRun.rssBytes / 1048576).toFixed(2)) : null }
-  ];
+function comparableMetrics(report) {
+  if (report?.ready !== true || !Array.isArray(report.scenarios)) return null;
+  const metrics = new Map();
+  for (const [id, keys] of Object.entries(REQUIRED_METRICS)) {
+    const matches = report.scenarios.filter((scenario) => scenario?.id === id);
+    if (matches.length !== 1 || matches[0].status !== 'measured') return null;
+    const data = matches[0].evidence?.[0];
+    if (validateCollectedScenario(id, data).status !== 'measured') return null;
+    for (const [key, label] of Object.entries(keys)) {
+      metrics.set(`${id}.${key}`, { label: `${label} (${key.endsWith('Pct') ? '%' : 'ms'})`, value: data[key] });
+    }
+  }
+  return metrics;
 }
 
-function comparePerformanceReports(baseline, candidate, { regressionThresholdPct = 15 } = {}) {
-  const baseMetrics = extractPrimaryMetrics(baseline);
-  const candMetrics = new Map(extractPrimaryMetrics(candidate).map((item) => [item.id, item]));
-  const rows = [];
-  let regressions = 0;
-  let improvements = 0;
+function buildIdentity(report) {
+  const { appSha256, appCommit, appLabel, sourceSha256 } = report?.metadata || {};
+  return appSha256 || appCommit || appLabel || sourceSha256;
+}
 
-  for (const base of baseMetrics) {
-    const cand = candMetrics.get(base.id);
-    if (!isFiniteNumber(base.value) && !isFiniteNumber(cand?.value)) continue;
-    const baseVal = isFiniteNumber(base.value) ? base.value : null;
-    const candVal = isFiniteNumber(cand?.value) ? cand.value : null;
-    let delta = null;
-    let deltaPct = null;
-    let verdict = 'incomplete';
-    if (baseVal !== null && candVal !== null) {
-      delta = Number((candVal - baseVal).toFixed(2));
-      deltaPct = baseVal === 0 ? 0 : Number((((candVal - baseVal) / baseVal) * 100).toFixed(1));
-      const worse = base.lowerIsBetter ? deltaPct > regressionThresholdPct : deltaPct < -regressionThresholdPct;
-      const better = base.lowerIsBetter ? deltaPct < -5 : deltaPct > 5;
-      if (worse) {
-        verdict = 'regressed';
-        regressions += 1;
-      } else if (better) {
-        verdict = 'improved';
-        improvements += 1;
-      } else {
-        verdict = 'neutral';
-      }
-    }
-    rows.push({
-      id: base.id,
-      label: base.label,
-      baseline: baseVal,
-      candidate: candVal,
-      delta,
-      deltaPct,
-      verdict
-    });
-  }
-
-  return {
+function comparePerformanceReports(baseline, candidate, { aa, regressionThresholdPct = 10 } = {}) {
+  const comparison = {
     baselineVersion: baseline?.version || null,
     candidateVersion: candidate?.version || null,
-    baselineReady: Boolean(baseline?.ready),
-    candidateReady: Boolean(candidate?.ready),
-    ok: Boolean(baseline?.ready) && Boolean(candidate?.ready) && regressions === 0,
-    regressions,
-    improvements,
-    rows
+    baselineReady: baseline?.ready === true,
+    candidateReady: candidate?.ready === true,
+    measurementValid: false,
+    noRegression: false,
+    significantImprovement: false,
+    ok: false,
+    regressions: 0,
+    improvements: 0,
+    rows: []
   };
+  const signature = baseline?.datasetSignature;
+  if (typeof signature !== 'string' || !signature.trim() || signature !== candidate?.datasetSignature) {
+    return { ...comparison, reason: 'dataset-signature-mismatch-or-missing' };
+  }
+  const base = comparableMetrics(baseline);
+  const next = comparableMetrics(candidate);
+  if (!base?.size || !next?.size) return { ...comparison, reason: 'report-not-ready-or-missing-valid-metrics' };
+
+  let repeatMetrics = [];
+  if (aa !== undefined) {
+    const identity = buildIdentity(aa[0]);
+    if (aa.length < 2 || !identity || aa.some(
+      (run) => run?.datasetSignature !== signature || buildIdentity(run) !== identity
+    )) return { ...comparison, reason: 'aa-requires-at-least-two-same-build-and-dataset-reports' };
+    repeatMetrics = aa.map(comparableMetrics);
+    if (repeatMetrics.some((run) => !run?.size)) return { ...comparison, reason: 'aa-report-not-ready-or-missing-valid-metrics' };
+  }
+
+  for (const [id, { label, value: baselineValue }] of base) {
+    const candidateValue = next.get(id).value;
+    const values = repeatMetrics.map((run) => run.get(id).value);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    // Relative max/min spread for A/A. At zero use 100% for a mixed zero/nonzero
+    // series; an A/B transition from zero is still an unbounded relative change.
+    const noisePct = !values.length || min === max ? 0 : min === 0 ? 100 : (max - min) / min * 100;
+    const thresholdPct = Math.max(10, regressionThresholdPct, noisePct);
+    const delta = candidateValue - baselineValue;
+    const deltaPct = baselineValue === 0 && delta !== 0 ? null
+      : baselineValue === 0 ? 0 : delta / baselineValue * 100;
+    let verdict = 'neutral';
+    if (deltaPct === null || deltaPct > thresholdPct) {
+      verdict = 'regressed';
+      comparison.regressions += 1;
+    } else if (deltaPct < -thresholdPct) {
+      verdict = 'improved';
+      comparison.improvements += 1;
+    }
+    comparison.rows.push({
+      id, label, baseline: baselineValue, candidate: candidateValue, delta, deltaPct, noisePct, thresholdPct, verdict
+    });
+  }
+  comparison.measurementValid = comparison.rows.length > 0;
+  comparison.noRegression = comparison.measurementValid && comparison.regressions === 0;
+  comparison.significantImprovement = comparison.measurementValid && comparison.improvements > 0;
+  comparison.ok = comparison.noRegression;
+  return comparison;
 }
 
 function renderComparisonMarkdown(comparison) {
@@ -319,15 +282,17 @@ function renderComparisonMarkdown(comparison) {
     '',
     `- 基线版本：${comparison.baselineVersion || '未知'}（ready=${comparison.baselineReady}）`,
     `- 候选版本：${comparison.candidateVersion || '未知'}（ready=${comparison.candidateReady}）`,
-    `- 结论：${comparison.ok ? '通过（无超阈值退化）' : '未通过（存在缺项或退化）'} · 改善 ${comparison.improvements} 项 · 退化 ${comparison.regressions} 项`,
+    `- 测量有效：${comparison.measurementValid ? '是' : '否'}${comparison.reason ? `（${comparison.reason}）` : ''}`,
+    `- 无超阈值回归：${comparison.measurementValid ? (comparison.noRegression ? '是' : '否') : '不适用'} · 退化 ${comparison.regressions} 项`,
+    `- 达到显著改善：${comparison.measurementValid ? (comparison.significantImprovement ? '是' : '否') : '不适用'} · 改善 ${comparison.improvements} 项`,
     '',
-    '| 指标 | 基线 | 候选 | 差值 | 变化 | 判定 |',
-    '|---|---:|---:|---:|---:|---|'
+    '| 指标 | 基线 | 候选 | 差值 | 变化 | A/A 噪声 | 阈值 | 判定 |',
+    '|---|---:|---:|---:|---:|---:|---:|---|'
   ];
+  const fmt = (value) => Number(value.toFixed(2));
   for (const row of comparison.rows) {
-    const fmt = (v) => (v === null ? '—' : String(v));
-    const pct = row.deltaPct === null ? '—' : `${row.deltaPct > 0 ? '+' : ''}${row.deltaPct}%`;
-    lines.push(`| ${row.label} | ${fmt(row.baseline)} | ${fmt(row.candidate)} | ${fmt(row.delta)} | ${pct} | ${row.verdict} |`);
+    const pct = row.deltaPct === null ? '不适用（基线为 0）' : `${fmt(row.deltaPct)}%`;
+    lines.push(`| ${row.label} | ${fmt(row.baseline)} | ${fmt(row.candidate)} | ${fmt(row.delta)} | ${pct} | ${fmt(row.noisePct)}% | ${fmt(row.thresholdPct)}% | ${row.verdict} |`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -358,14 +323,16 @@ if (require.main === module) {
   if (args[0] === '--compare') {
     const baselinePath = args[1];
     const candidatePath = args[2];
-    if (!baselinePath || !candidatePath) {
-      console.error('Usage: node scripts/perf-report.cjs --compare <baseline.json> <candidate.json>');
+    const aaPaths = args[3] === '--aa' && args[4]?.split(',').map((file) => file.trim());
+    if (!baselinePath || !candidatePath || (args.length !== 3 && (args.length !== 5 || !aaPaths?.every(Boolean)))) {
+      console.error('Usage: node scripts/perf-report.cjs --compare <baseline.json> <candidate.json> [--aa <aa1.json,aa2.json,...>]');
       process.exit(1);
     }
     const baseline = readJson(baselinePath);
     const candidate = readJson(candidatePath);
-    const comparison = comparePerformanceReports(baseline, candidate);
+    const comparison = comparePerformanceReports(baseline, candidate, { aa: aaPaths ? aaPaths.map(readJson) : undefined });
     console.log(renderComparisonMarkdown(comparison));
+    console.log(JSON.stringify(comparison));
     process.exitCode = comparison.ok ? 0 : 2;
   } else {
     const evidenceDir = process.env.PAV_PERF_EVIDENCE_DIR || path.resolve('.3things/acceptance/evidence');
