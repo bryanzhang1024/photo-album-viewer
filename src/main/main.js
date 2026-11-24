@@ -1260,6 +1260,10 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
     }
 
     await shell.trashItem(normalizedPath);
+    await FavoritesService.removeTrashedImages([normalizedPath]).catch((error) => {
+      // The photo is already in the trash; don't report the move itself as failed.
+      console.error('清理已删除图片的收藏失败:', error);
+    });
     FileSystemService.clearAlbumImageMetadataCache(path.dirname(normalizedPath));
     cosLibraryService.invalidateMediaPath(normalizedPath);
     return { success: true, filePath: normalizedPath };
@@ -1470,16 +1474,23 @@ ipcMain.handle(CHANNELS.VALIDATE_NAVIGATION_TARGET_V1, async (event, payload) =>
   }
 });
 
-// 创建新窗口查看文件夹
+let settingsWindow = null;
 ipcMain.handle(CHANNELS.OPEN_SETTINGS_WINDOW, async () => {
   try {
-    const settingsWindow = createWindow(null, {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      if (settingsWindow.isMinimized()) settingsWindow.restore();
+      settingsWindow.focus();
+      return { success: true, windowId: settingsWindow.id };
+    }
+
+    settingsWindow = createWindow(null, {
       width: 760,
       height: 560,
       minWidth: 720,
       minHeight: 480,
       hashUrl: '#/settings'
     });
+    settingsWindow.once('closed', () => { settingsWindow = null; });
     return { success: true, windowId: settingsWindow.id };
   } catch (error) {
     console.error('打开设置窗口失败:', error);

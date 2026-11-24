@@ -110,6 +110,36 @@ describe('App · 标签页与照片来源', () => {
     ))).toBe(true);
   });
 
+  test('窄窗口手动展开侧栏后保持展开，拉宽时按默认规则恢复', async () => {
+    const originalWidth = window.innerWidth;
+    window.innerWidth = 1200;
+    try {
+      installElectronMock();
+      render(<App />);
+      const sidebar = screen.getByLabelText('侧栏');
+      const resize = (width) => {
+        window.innerWidth = width;
+        window.dispatchEvent(new Event('resize'));
+      };
+
+      expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+      resize(1000);
+      await screen.findByRole('button', { name: '显示侧栏' });
+      await userEvent.click(screen.getByRole('button', { name: '显示侧栏' }));
+      expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+      await userEvent.click(screen.getByRole('button', { name: '隐藏侧栏' }));
+      expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+
+      resize(1200);
+      await waitFor(() => expect(sidebar).toHaveAttribute('data-collapsed', 'false'));
+      await userEvent.click(screen.getByRole('button', { name: '隐藏侧栏' }));
+      resize(1500);
+      await waitFor(() => expect(sidebar).toHaveAttribute('data-collapsed', 'true'));
+    } finally {
+      window.innerWidth = originalWidth;
+    }
+  });
+
   test('前进后退按钮在初始状态下是禁用的', async () => {
     installElectronMock();
     render(<App />);

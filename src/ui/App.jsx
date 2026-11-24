@@ -110,7 +110,7 @@ function titleFor(location, sources) {
 
 export default function App({ startup = getBrowseWindowStartup(window.location) }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarManuallyToggled, setSidebarManuallyToggled] = useState(false);
+  const sidebarManuallyToggled = useRef(false);
   const [sources, setSources] = useState([]);
   const [sourceError, setSourceError] = useState('');
   const [viewMode, setViewMode] = useState('grid');
@@ -175,11 +175,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   useEffect(() => {
     if (isNarrowBreakpoint(breakpoint)) {
       setSidebarCollapsed(true);
-      setSidebarManuallyToggled(false);
+      sidebarManuallyToggled.current = false;
       return;
     }
-    if (!sidebarManuallyToggled) setSidebarCollapsed(false);
-  }, [breakpoint, sidebarManuallyToggled]);
+    if (!sidebarManuallyToggled.current) setSidebarCollapsed(false);
+  }, [breakpoint]);
 
   useEffect(() => {
     applyTheme(settings.theme);
@@ -661,8 +661,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         }
         break;
       case 'close-tab':
-        if (tabs.length <= 1) window.close();
-        else closeTab(activeTabId);
+        closeTab(activeTabId);
         break;
       case 'close-window':
         window.close();
@@ -677,11 +676,15 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         window.dispatchEvent(new CustomEvent('pav:refresh'));
         break;
       case 'view-grid':
-        changeViewMode('grid');
+      case 'view-list': {
+        const mode = command === 'view-grid' ? 'grid' : 'list';
+        if (location.kind === 'favorites') {
+          window.dispatchEvent(new CustomEvent('pav:favorites-view-mode', { detail: mode }));
+        } else {
+          changeViewMode(mode);
+        }
         break;
-      case 'view-list':
-        changeViewMode('list');
-        break;
+      }
       case 'focus-search':
         focusSearchInput();
         break;
@@ -804,7 +807,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         title={title}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => {
-          setSidebarManuallyToggled(true);
+          // 窄窗里的临时展开/收起不改变宽窗的默认恢复规则。
+          if (!isNarrowBreakpoint(breakpoint)) sidebarManuallyToggled.current = true;
           setSidebarCollapsed((value) => !value);
         }}
         canGoBack={activeTab.historyIndex > 0}

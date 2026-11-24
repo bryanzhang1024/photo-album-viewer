@@ -116,7 +116,8 @@ const setupMainProcess = ({
   jest.doMock('../../src/main/services/FavoritesService', () => ({
     registerIpcHandlers: jest.fn(),
     startFavoritesWatcher: jest.fn(() => Promise.resolve()),
-    stopFavoritesWatcher: jest.fn()
+    stopFavoritesWatcher: jest.fn(),
+    removeTrashedImages: jest.fn(() => Promise.resolve())
   }));
   jest.doMock('../../src/main/services/FileSystemService', () => resolvedFileSystemService);
   jest.doMock(

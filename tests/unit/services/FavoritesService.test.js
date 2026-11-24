@@ -101,6 +101,45 @@ describe('FavoritesService', () => {
     expect(stored).toMatchObject({ version: 2, images: [{ path: '/new.jpg' }] });
   });
 
+  test('removes only matching image favorites after concurrent saves and broadcasts the new version', async () => {
+    const folder = { path: '/new/trip', name: 'trip' };
+    const album = { path: '/new/album', name: 'album' };
+    const movedFavorite = {
+      path: '/old/trip/deleted.jpg',
+      sourceId: SOURCE_ID,
+      relativePath: 'trip/deleted.jpg'
+    };
+    const legacyFavorite = { path: '/new/trip/./legacy.jpg' };
+    const keep = { path: '/new/trip/keep.jpg' };
+    const newest = { path: '/new/trip/new.jpg' };
+    FavoritesService.registerIpcHandlers({
+      sourceRootService: { listSourceRoots: async () => [{ sourceId: SOURCE_ID, rootPath: '/new' }] }
+    });
+    const windowStub = electron.BrowserWindow();
+
+    await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
+      folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep]
+    }, 1);
+    const save = electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
+      folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep, newest]
+    }, 2);
+    const paths = ['/new/trip/deleted.jpg', '/new/trip/legacy.jpg'];
+    const remove = FavoritesService.removeTrashedImages(paths);
+    await Promise.all([save, remove]);
+
+    const expected = { folders: [folder], albums: [album], images: [keep, newest], version: 4 };
+    expect(await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES)).toMatchObject(expected);
+    expect(windowStub.webContents.send).toHaveBeenLastCalledWith(
+      CHANNELS.FAVORITES_UPDATED, expect.objectContaining({
+        version: 4,
+        images: [expect.objectContaining(keep), expect.objectContaining(newest)]
+      })
+    );
+    windowStub.webContents.send.mockClear();
+    await FavoritesService.removeTrashedImages(paths);
+    expect(windowStub.webContents.send).not.toHaveBeenCalled();
+  });
+
   test('saving favorites bumps version and broadcasts updates', async () => {
     const fs = require('fs');
     const favoritesPath = path.join('/mock/userData', 'favorites.json');

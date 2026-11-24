@@ -44,7 +44,8 @@ export function loadSettings() {
 
 export const SETTINGS_STORAGE_KEY = SETTINGS_KEY;
 
-export function saveSettings(next) {
+export function saveSettings(changes) {
+  const next = { ...loadSettings(), ...changes };
   window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
   window.dispatchEvent(new CustomEvent('pav:settings-changed'));
 }
