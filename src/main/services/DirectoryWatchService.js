@@ -11,9 +11,10 @@ function createDirectoryWatchService({
 } = {}) {
   const watchers = new Map();
 
-  function close(key) {
+  function closeEntry(key, expectedEntry = null) {
     const entry = watchers.get(key);
     if (!entry) return;
+    if (expectedEntry && entry !== expectedEntry) return;
     if (entry.timer) clearTimeout(entry.timer);
     try {
       entry.watcher.close();
@@ -23,17 +24,20 @@ function createDirectoryWatchService({
     watchers.delete(key);
   }
 
+  function close(key) {
+    closeEntry(key, null);
+  }
+
   function watch(key, directoryPath, onChange) {
     close(key);
+    const entry = { watcher: null, timer: null };
     try {
       const watcher = fsWatch(directoryPath, { persistent: false }, () => {
-        const entry = watchers.get(key);
-        if (!entry) return;
+        if (watchers.get(key) !== entry) return;
         if (entry.timer) clearTimeout(entry.timer);
         entry.timer = setTimeout(() => {
-          const current = watchers.get(key);
-          if (!current) return;
-          current.timer = null;
+          if (watchers.get(key) !== entry) return;
+          entry.timer = null;
           try {
             onChange(directoryPath);
           } catch (error) {
@@ -41,11 +45,13 @@ function createDirectoryWatchService({
           }
         }, debounceMs);
       });
+      entry.watcher = watcher;
+      watchers.set(key, entry);
       watcher.on?.('error', () => {
+        if (watchers.get(key) !== entry) return;
         logger.warn('[Watch] 目录监听出错，停止监听:', directoryPath);
-        close(key);
+        closeEntry(key, entry);
       });
-      watchers.set(key, { watcher, timer: null });
       return true;
     } catch (error) {
       logger.warn('[Watch] 无法监听目录:', directoryPath, error?.message || error);

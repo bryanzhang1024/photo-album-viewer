@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SettingsIcon, SortAscIcon, SortDescIcon } from '../../icons';
@@ -15,10 +15,10 @@ import ImageViewer from '../../components/ImageViewer';
 import Menu from '../../components/Menu';
 import { albumImageAbsolutePath } from '../../data/album';
 import {
-  loadFavorites, isFolderFavorited, toggleFolderFavorite,
-  isImageFavorited, toggleImageFavorite
+  loadFavorites, subscribeFavorites, createFavoritesLookup,
+  toggleFolderFavorite, toggleImageFavorite
 } from '../../data/favorites';
-import { invoke, CHANNELS } from '../../data/ipc';
+import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
 import { openExternal } from '../../data/files';
 import {
@@ -62,21 +62,32 @@ export default function FolderPage({
   onOpenInNewWindow,
   selectionScope = ''
 }) {
-  const { status, snapshot, items, error, reload } = useFolderSnapshot(source, relativePath);
+  const { status, snapshot, items, error, reload, sourceId: snapshotSourceId, relativePath: snapshotPath } =
+    useFolderSnapshot(source, relativePath);
   const breakpoint = useBreakpoint();
   const windowWidth = useWindowWidth();
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
-  const { files: otherFiles } = useOtherFiles(source, relativePath);
+  const ready = status === 'ready';
+  const { files: otherFiles, reload: reloadOtherFiles } = useOtherFiles(source, relativePath, {
+    enabled: viewMode === 'list' || (
+      ready && snapshotSourceId === source.sourceId && snapshotPath === relativePath && items.length === 0
+    )
+  });
   const [sortState, setSortState] = useState(() => getFolderSort(source.sourceId, relativePath));
   const [density, setDensity] = useState(() => getFolderDensity(source.sourceId, relativePath));
   const [selectedKey, setSelectedKey] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
   const [deletedKeys, setDeletedKeys] = useState(() => new Set());
+  const batchInProgress = useRef(false);
+  const [batchMessage, setBatchMessage] = useState('');
   const [fitMode, setFitMode] = useState(() => (
     window.localStorage.getItem(fitStorageKey(source.sourceId, relativePath)) === '1'
   ));
   const [favorites, setFavorites] = useState(null);
+  const applyFavorites = useCallback((next) => {
+    setFavorites((current) => (next?.version ?? 0) < (current?.version ?? 0) ? current : next);
+  }, []);
   const [menu, setMenu] = useState(null);
 
   // 排序：文件夹层与照片层各用自己可用的字段；文件夹始终置顶；缺失值排最后。
@@ -112,9 +123,19 @@ export default function FolderPage({
 
   const filtered = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return sorted;
-    return sorted.filter((item) => String(item.name).toLowerCase().includes(query));
-  }, [sorted, searchQuery]);
+    return sorted.filter((item) => !deletedKeys.has(item.key)
+      && (!query || String(item.name).toLowerCase().includes(query)));
+  }, [sorted, searchQuery, deletedKeys]);
+
+  // Drop optimistic removals once the directory snapshot reflects them.
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const keys = new Set(items.map(item => item.key));
+    setDeletedKeys(previous => {
+      const remaining = [...previous].filter(key => keys.has(key));
+      return remaining.length === previous.size ? previous : new Set(remaining);
+    });
+  }, [items, status]);
 
   // 搜索也覆盖非图片文件（列表「其他文件」段），与规格 D06/S09 一致。
   const filteredOtherFiles = useMemo(() => {
@@ -133,13 +154,25 @@ export default function FolderPage({
       })),
     [sorted, deletedKeys, source.rootPath]
   );
+  // 搜索过滤后点开大图，只翻当前筛选结果（与 Cos 统一）
+  const viewerImages = useMemo(
+    () => filtered
+      .filter((item) => item.kind === 'image')
+      .map((item) => ({
+        ...item,
+        path: albumImageAbsolutePath(source.rootPath, item.relativePath),
+        lastModified: item.mtimeMs
+      })),
+    [filtered, source.rootPath]
+  );
   const selectableImages = useMemo(() => filtered
-    .filter(item => item.kind === 'image' && !deletedKeys.has(item.key))
+    .filter(item => item.kind === 'image')
     .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
-  [filtered, deletedKeys, source.rootPath]);
+  [filtered, source.rootPath]);
+  const gridScope = JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction, viewMode]);
   const multi = useImageMultiSelection({
     items: selectableImages,
-    scopeKey: JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction, viewMode]),
+    scopeKey: gridScope,
     enabled: viewMode === 'grid' && viewerIndex === null
   });
 
@@ -171,10 +204,9 @@ export default function FolderPage({
       onOpenFolder(crumb.relativePath, { siblings: folderSiblings });
     }
   };
-  const ready = status === 'ready';
   const formatCount = (value) => Number(value).toLocaleString('zh-CN');
   const folders = ready ? snapshot.facts.childDirectoryCount : 0;
-  const totalImages = ready ? snapshot.facts.directMediaCount : 0;
+  const totalImages = ready ? images.length : 0;
   const otherCount = filteredOtherFiles.length;
   const searching = String(searchQuery || '').trim().length > 0;
   const countText = ready
@@ -192,7 +224,7 @@ export default function FolderPage({
   };
 
   const openImageByKey = (key) => {
-    const index = images.findIndex((item) => item.key === key);
+    const index = viewerImages.findIndex((item) => item.key === key);
     if (index >= 0) setViewerIndex(index);
   };
 
@@ -215,6 +247,7 @@ export default function FolderPage({
   };
 
   const handleGridClick = (item, event) => {
+    setBatchMessage('');
     if (multi.handleClick(item.key, event)) {
       setSelectedKey('');
       return;
@@ -236,15 +269,49 @@ export default function FolderPage({
     let alive = true;
     loadFavorites()
       .then((data) => {
-        if (alive) setFavorites(data);
+        if (alive) applyFavorites(data);
       })
       .catch(() => {});
+    const off = subscribeFavorites((next) => {
+      if (alive) applyFavorites(next);
+    });
     return () => {
       alive = false;
+      off();
     };
-  }, []);
+  }, [applyFavorites]);
 
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
+  const trashSelection = async () => {
+    if (batchInProgress.current) return;
+    const selected = selectableImages.filter(item => multi.selectedKeys.has(item.key));
+    if (!selected.length || !window.confirm(`将 ${selected.length} 张图片移到废纸篓？`)) return;
+
+    batchInProgress.current = true;
+    setBatchMessage('正在移到废纸篓…');
+    const deleted = [];
+    try {
+      for (const item of selected) {
+        const result = await invoke(CHANNELS.TRASH_IMAGE, item.path).catch(() => null);
+        if (result?.success) deleted.push(item.key);
+      }
+      setDeletedKeys(previous => new Set([...previous, ...deleted]));
+      const failed = selected.length - deleted.length;
+      setBatchMessage(`已移到废纸篓 ${deleted.length} 张${failed ? ` · 失败 ${failed} 张` : ''}`);
+      if (deleted.length) reload();
+    } finally {
+      batchInProgress.current = false;
+    }
+  };
+
+  useEffect(() => { setBatchMessage(''); }, [gridScope]);
+
+  const dragImage = (event, item) => {
+    event.preventDefault();
+    if (event.target.closest?.('button') || batchInProgress.current) return;
+    startImageDrag(multi.selectedKeys.has(item.key) ? multi.selectedPaths : [itemAbsolutePath(item)]);
+  };
+
   const folderEntry = {
     path: albumPath,
     name: title,
@@ -253,16 +320,17 @@ export default function FolderPage({
     previewImages: images.slice(0, 4).map((image) => ({ path: image.path, name: image.name })),
     previewImagePath: images[0]?.path || ''
   };
-  const favorited = isFolderFavorited(favorites, albumPath);
+  const favoritesLookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
+  const favorited = favoritesLookup.folderPaths.has(albumPath);
   const isItemFavorited = (item) => (
     item.kind === 'image'
-      ? isImageFavorited(favorites, itemAbsolutePath(item))
-      : isFolderFavorited(favorites, itemAbsolutePath(item))
+      ? favoritesLookup.imagePaths.has(itemAbsolutePath(item))
+      : favoritesLookup.folderPaths.has(itemAbsolutePath(item))
   );
   const toggleFavorite = async () => {
     try {
       await toggleFolderFavorite(folderEntry);
-      setFavorites(await loadFavorites());
+      applyFavorites(await loadFavorites());
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -285,7 +353,7 @@ export default function FolderPage({
           previewImagePath: item.coverSamples?.[0] || ''
         });
       }
-      setFavorites(await loadFavorites());
+      applyFavorites(await loadFavorites());
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -302,6 +370,7 @@ export default function FolderPage({
         if (payload?.sourceId !== currentRef.sourceId) return;
         if (String(payload?.relativePath || '') !== currentRef.relativePath) return;
         reload();
+        reloadOtherFiles();
       });
     }
     return () => {
@@ -309,13 +378,16 @@ export default function FolderPage({
       else api?.removeListener?.(CHANNELS.DIRECTORY_CHANGED_V1);
       watchDirectory(null).catch(() => {});
     };
-  }, [source.sourceId, relativePath, reload]);
+  }, [source.sourceId, relativePath, reload, reloadOtherFiles]);
 
   useEffect(() => {
-    const onRefresh = () => reload();
+    const onRefresh = () => {
+      reload();
+      reloadOtherFiles();
+    };
     window.addEventListener('pav:refresh', onRefresh);
     return () => window.removeEventListener('pav:refresh', onRefresh);
-  }, [reload]);
+  }, [reload, reloadOtherFiles]);
 
   // 键盘导航：列表/网格方向键移动选中、Enter 打开；
   // Esc 统一由 App 的层级入口处理（先浮层/查看器/搜索框，再退一层）。
@@ -359,7 +431,14 @@ export default function FolderPage({
     const onKey = (event) => {
       // 查看器与输入框自己处理按键；Esc 统一由 App 的层级入口处理。
       if (viewerIndex !== null) return;
-      if (isEditableTarget(event.target)) return;
+      if (isEditableTarget(event.target) || event.isComposing) return;
+      if (viewMode === 'grid' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+        && (event.key === 'Delete' || event.key === 'Backspace') && multi.selectedKeys.size
+        && document.activeElement?.closest?.('.image-selection-grid') && !menu) {
+        event.preventDefault();
+        if (!event.repeat) void trashSelection();
+        return;
+      }
 
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
       if (!plain) return;
@@ -401,12 +480,10 @@ export default function FolderPage({
         if (selectedKey) openByKey(selectedKey);
         return;
       }
-      // R：随机打开当前文件夹里的一张图（网格/列表都可用）
-      if (event.key.toLowerCase() === 'r') {
-        if (images.length > 0) {
-          event.preventDefault();
-          setViewerIndex(Math.floor(Math.random() * images.length));
-        }
+      // R：随机打开当前筛选结果里的一张图（网格/列表都可用）
+      if (event.key.toLowerCase() === 'r' && viewerImages.length > 0) {
+        event.preventDefault();
+        setViewerIndex(Math.floor(Math.random() * viewerImages.length));
         return;
       }
       if (viewMode !== 'list') return;
@@ -443,9 +520,9 @@ export default function FolderPage({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, images,
+    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, viewerImages,
     isAlbum, siblings, siblingIndex,
-    onOpenFolder, source.rootPath, toggleItemFavorite, multi.clear
+    onOpenFolder, source.rootPath, toggleItemFavorite, multi.clear, multi.selectedKeys, trashSelection, menu
   ]);
 
   // 选中项滚动到可视区
@@ -571,6 +648,9 @@ export default function FolderPage({
         }
       }
     );
+    if (viewMode === 'grid' && multi.selectedKeys.has(item.key)) {
+      items.push({ key: 'trash-selection', label: '移到废纸篓', onSelect: trashSelection });
+    }
     return items;
   };
 
@@ -602,14 +682,18 @@ export default function FolderPage({
         ) : null}
         {ready && filtered.length === 0 && !searching && otherCount > 0 && viewMode === 'grid' ? (
           <div className="folder-state">
-            <div>这个文件夹里没有图片，有 {otherCount} 个其他文件。</div>
+            <div>这个文件夹里没有可显示的图片或子文件夹。</div>
             <button className="btn-primary" type="button" onClick={() => onViewModeChange('list')}>用列表查看</button>
           </div>
         ) : null}
         {ready && filtered.length > 0 && viewMode === 'grid' ? (
           <VirtualGrid
             items={filtered}
-            selection={{ ...multi, clear: () => { multi.clear(); setSelectedKey(''); } }}
+            preservePositionScope={gridScope}
+            selection={{ ...multi,
+              clear: () => { multi.clear(); setSelectedKey(''); setBatchMessage(''); },
+              setBoxSelection: (keys) => { multi.setBoxSelection(keys); setBatchMessage(''); }
+            }}
             minItemWidth={windowWidth < 760
               ? Math.max(200, DENSITIES[density].minWidth)
               : DENSITIES[density].minWidth}
@@ -626,6 +710,7 @@ export default function FolderPage({
                 coverMode={settings.folderCoverMode}
                 favorited={isItemFavorited(item)}
                 onClick={handleGridClick}
+                onDragStart={item.kind === 'image' ? dragImage : undefined}
                 onToggleFavorite={toggleItemFavorite}
                 onContextMenu={(event, target) => setMenu({
                   point: { x: event.clientX, y: event.clientY },
@@ -660,7 +745,7 @@ export default function FolderPage({
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
       <Menu
         open={Boolean(menu)}
         point={menu?.point}
@@ -668,10 +753,10 @@ export default function FolderPage({
         onClose={() => setMenu(null)}
         items={menu ? buildMenuItems(menu.item) : []}
       />
-      {viewerIndex !== null && images[viewerIndex] ? (
+      {viewerIndex !== null && viewerImages.length > 0 ? (
         <ImageViewer
-          images={images}
-          initialIndex={viewerIndex}
+          images={viewerImages}
+          initialIndex={Math.min(viewerIndex, viewerImages.length - 1)}
           title={title}
           albumPath={snapshot?.locator?.absolutePath || ''}
           albumName={title}

@@ -216,3 +216,54 @@ describe('容器文件夹封面（按需向下取图）', () => {
   });
 });
 });
+
+describe('文件夹网格 · 多选文件操作', () => {
+  beforeEach(() => window.localStorage.clear());
+
+  test('Delete 只把所选图片移到废纸篓，部分失败后仍可重试', async () => {
+    const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg', '3.jpg'] }) });
+    const original = window.electronAPI.invoke;
+    window.electronAPI.invoke = (channel, payload) => {
+      if (channel === 'trash-image') {
+        calls.push([channel, payload]);
+        return Promise.resolve({ success: payload !== '/A/2.jpg' });
+      }
+      return original(channel, payload);
+    };
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      renderPage();
+      fireEvent.click((await screen.findByText('1.jpg')).closest('article'), { metaKey: true });
+      fireEvent.click(screen.getByText('2.jpg').closest('article'), { metaKey: true });
+      const grid = screen.getByLabelText('文件网格');
+      grid.focus();
+      fireEvent.keyDown(grid, { key: 'Delete' });
+      await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(confirm.mock.calls[0][0]).toContain('2 张');
+      expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([
+        ['trash-image', '/A/1.jpg'], ['trash-image', '/A/2.jpg']
+      ]);
+      expect(screen.getByText('2.jpg').closest('article')).toHaveClass('selected');
+      expect(screen.getByText('3.jpg').closest('article')).not.toHaveClass('selected');
+      expect(screen.getByRole('status')).toHaveTextContent('失败 1 张');
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  test('从已选缩略图拖出整批，从未选中的缩略图只拖出一张', async () => {
+    const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg', '3.jpg'] }) });
+    window.electronAPI.send = (channel, payload) => calls.push([channel, payload]);
+    renderPage();
+    const card = (name) => screen.getByText(name).closest('article');
+    await screen.findByText('1.jpg');
+    fireEvent.click(card('1.jpg'), { metaKey: true });
+    fireEvent.click(card('2.jpg'), { metaKey: true });
+    fireEvent.dragStart(card('2.jpg').querySelector('.grid-card-cover'));
+    fireEvent.dragStart(card('3.jpg').querySelector('.grid-card-cover'));
+    expect(calls.filter(([channel]) => channel === 'drag-images')).toEqual([
+      ['drag-images', ['/A/1.jpg', '/A/2.jpg']], ['drag-images', ['/A/3.jpg']]
+    ]);
+  });
+});

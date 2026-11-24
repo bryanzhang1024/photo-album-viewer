@@ -1,4 +1,5 @@
 import { invoke, CHANNELS } from './ipc';
+import { getThumbnailCacheGeneration, requestThumbnail, subscribeThumbnailCacheInvalidation } from './thumbnails';
 
 export const getPersonState = () => invoke(CHANNELS.COS_GET_PERSON_STATE);
 export const setPersonLiked = (id, liked) => invoke(CHANNELS.COS_SET_PERSON_LIKED, id, liked);
@@ -21,14 +22,41 @@ export const getMediaThumbnail = (mediaId) => invoke(CHANNELS.COS_GET_MEDIA_THUM
 export const getMediaPath = (mediaId) => invoke(CHANNELS.COS_GET_MEDIA_PATH, mediaId);
 export const showSetInFolder = (setId) => invoke(CHANNELS.COS_SHOW_SET_IN_FOLDER, setId);
 
+const MAX_COS_THUMB_CACHE = 4000;
 const mediaThumbnailCache = new Map();
+subscribeThumbnailCacheInvalidation(() => {
+  mediaThumbnailCache.clear();
+});
 
-/** 套图封面缩略图（按 mediaId 缓存，避免重复请求）。 */
-export async function loadMediaThumbnail(mediaId) {
+export function invalidateMediaThumbnail(mediaId) {
+  if (mediaId) mediaThumbnailCache.delete(mediaId);
+}
+
+/** 套图封面缩略图（按 mediaId 有界缓存，避免重复请求）。 */
+export async function loadMediaThumbnail(mediaId, retainPath = () => true) {
   if (!mediaId) return '';
-  if (mediaThumbnailCache.has(mediaId)) return mediaThumbnailCache.get(mediaId);
-  const url = await getMediaThumbnail(mediaId).catch(() => null);
-  if (url) mediaThumbnailCache.set(mediaId, url);
+  if (mediaThumbnailCache.has(mediaId)) {
+    const hit = mediaThumbnailCache.get(mediaId);
+    if (!retainPath(hit.path)) return '';
+    mediaThumbnailCache.delete(mediaId);
+    mediaThumbnailCache.set(mediaId, hit);
+    return hit.url;
+  }
+  const generation = getThumbnailCacheGeneration();
+  const resolvedPath = await getMediaPath(mediaId).catch(() => null);
+  const path = typeof resolvedPath === 'string' ? resolvedPath : null;
+  if (generation !== getThumbnailCacheGeneration() || !retainPath(path)) return '';
+  // Keep the existing media-ID request if the path isn't available to track.
+  const request = path ? requestThumbnail(path, () => getMediaThumbnail(mediaId)) : getMediaThumbnail(mediaId);
+  const url = await request.catch(() => null);
+  if (generation !== getThumbnailCacheGeneration()) return '';
+  if (url) {
+    mediaThumbnailCache.set(mediaId, { path, url });
+    if (mediaThumbnailCache.size > MAX_COS_THUMB_CACHE) {
+      const oldest = mediaThumbnailCache.keys().next().value;
+      if (oldest !== undefined) mediaThumbnailCache.delete(oldest);
+    }
+  }
   return url || '';
 }
 

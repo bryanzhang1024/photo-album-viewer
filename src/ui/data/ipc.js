@@ -10,4 +10,8 @@ export function invoke(channel, ...args) {
   return window.electronAPI.invoke(channel, ...args);
 }
 
+export function startImageDrag(paths) {
+  window.electronAPI?.send?.(CHANNELS.DRAG_IMAGES, paths);
+}
+
 export { CHANNELS };

@@ -35,9 +35,11 @@ try {
     SAVE_FAVORITES: 'save-favorites',
     LOAD_FAVORITES: 'load-favorites',
     CLEAR_THUMBNAIL_CACHE: 'clear-thumbnail-cache',
+    THUMBNAIL_CACHE_INVALIDATED: 'thumbnail-cache-invalidated',
     SHOW_IN_FOLDER: 'show-in-folder',
     COPY_IMAGE_TO_CLIPBOARD: 'copy-image-to-clipboard',
     COPY_IMAGES_TO_CLIPBOARD: 'copy-images-to-clipboard',
+    DRAG_IMAGES: 'drag-images',
     TRASH_IMAGE: 'trash-image',
     CREATE_NEW_WINDOW: 'create-new-window',
     CREATE_NEW_INSTANCE: 'create-new-instance',
@@ -130,7 +132,8 @@ const LISTEN_CHANNELS = new Set([
   CHANNELS.COS_INDEX_PROGRESS,
   CHANNELS.COS_LIBRARY_UPDATED,
   CHANNELS.MENU_COMMAND,
-  CHANNELS.DIRECTORY_CHANGED_V1
+  CHANNELS.DIRECTORY_CHANGED_V1,
+  CHANNELS.THUMBNAIL_CACHE_INVALIDATED
 ]);
 
 function ensureInvokeChannel(channel) {
@@ -152,7 +155,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke(channel, ...args);
   },
   send(channel, ...args) {
-    ensureListenChannel(channel);
+    if (channel !== CHANNELS.DRAG_IMAGES) ensureListenChannel(channel);
     ipcRenderer.send(channel, ...args);
   },
   on(channel, listener) {

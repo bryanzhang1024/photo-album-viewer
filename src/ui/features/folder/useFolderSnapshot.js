@@ -1,20 +1,30 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDirectoryLevel, toFolderItems } from '../../data/directory';
 
 /** 读取一层目录快照并摊平成卡片列表。 */
 export default function useFolderSnapshot(source, relativePath) {
   const [state, setState] = useState({ status: 'idle', snapshot: null, items: [], error: '' });
   const [tick, setTick] = useState(0);
+  const forceNextRef = useRef(false);
+  const reload = useCallback(() => {
+    forceNextRef.current = true;
+    setTick((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     const sourceId = source?.sourceId;
     if (!sourceId) return undefined;
     let alive = true;
-    setState({ status: 'loading', snapshot: null, items: [], error: '' });
-    getDirectoryLevel(source, relativePath)
+    const forceRefresh = forceNextRef.current;
+    forceNextRef.current = false;
+    setState((previous) => previous.status === 'ready' && previous.sourceId === sourceId
+      && previous.relativePath === relativePath
+      ? previous
+      : { status: 'loading', snapshot: null, items: [], error: '' });
+    getDirectoryLevel(source, relativePath, forceRefresh ? { forceRefresh: true } : null)
       .then((snapshot) => {
         if (alive) {
-          setState({ status: 'ready', snapshot, items: toFolderItems(snapshot), error: '' });
+          setState({ status: 'ready', snapshot, items: toFolderItems(snapshot), error: '', sourceId, relativePath });
         }
       })
       .catch((error) => {
@@ -27,5 +37,5 @@ export default function useFolderSnapshot(source, relativePath) {
     };
   }, [source, relativePath, tick]);
 
-  return { ...state, reload: () => setTick((value) => value + 1) };
+  return { ...state, reload };
 }

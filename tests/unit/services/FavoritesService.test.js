@@ -63,6 +63,44 @@ describe('FavoritesService', () => {
     expect(() => require('fs').readFileSync(favoritesPath, 'utf8')).not.toThrow();
   });
 
+  test('concurrent first loads and a save initialize favorites only once', async () => {
+    const fs = require('fs');
+    const rename = fs.rename;
+    let releaseInitialization;
+    const pendingInitialization = new Promise((resolve) => { releaseInitialization = resolve; });
+    let signalInitialization;
+    const initializationStarted = new Promise((resolve) => { signalInitialization = resolve; });
+    const writtenVersions = [];
+    jest.spyOn(fs, 'rename').mockImplementation((from, to, callback) => {
+      const { version } = JSON.parse(fs.readFileSync(from, 'utf8'));
+      writtenVersions.push(version);
+      if (version === 1) {
+        signalInitialization();
+        pendingInitialization.then(() => rename(from, to, callback));
+      } else {
+        rename(from, to, callback);
+      }
+    });
+    jest.isolateModules(() => {
+      electron = require('electron');
+      FavoritesService = require('../../../src/main/services/FavoritesService');
+    });
+    FavoritesService.registerIpcHandlers();
+
+    const firstLoad = electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    await initializationStarted;
+    const secondLoad = electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    const save = electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { images: [{ path: '/new.jpg' }] }, 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseInitialization();
+
+    const [, , result] = await Promise.all([firstLoad, secondLoad, save]);
+    expect(result).toMatchObject({ success: true, version: 2 });
+    expect(writtenVersions).toEqual([1, 2]);
+    const stored = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    expect(stored).toMatchObject({ version: 2, images: [{ path: '/new.jpg' }] });
+  });
+
   test('saving favorites bumps version and broadcasts updates', async () => {
     const fs = require('fs');
     const favoritesPath = path.join('/mock/userData', 'favorites.json');
@@ -276,5 +314,34 @@ describe('FavoritesService', () => {
 
     FavoritesService.stopFavoritesWatcher();
     expect(watcherClose).toHaveBeenCalled();
+  });
+
+  test('serializes concurrent saves so conflicting writes cannot both succeed', async () => {
+    const fs = require('fs');
+    const favoritesPath = path.join('/mock/userData', 'favorites.json');
+    fs.writeFileSync(favoritesPath, JSON.stringify({
+      folders: [],
+      albums: [],
+      images: [],
+      collections: [],
+      version: 1,
+      lastModified: Date.now()
+    }));
+
+    FavoritesService.registerIpcHandlers();
+
+    const [first, second] = await Promise.all([
+      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { folders: [], albums: [{ path: '/a' }], images: [], collections: [] }, 1),
+      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { folders: [], albums: [{ path: '/b' }], images: [], collections: [] }, 1)
+    ]);
+
+    expect(first.success).toBe(true);
+    expect(first.version).toBe(2);
+    expect(second.success).toBe(false);
+    expect(second.conflict).toBe(true);
+    expect(second.currentVersion).toBe(2);
+
+    const stored = JSON.parse(fs.readFileSync(favoritesPath, 'utf8'));
+    expect(stored.albums).toEqual([{ path: '/a' }]);
   });
 });

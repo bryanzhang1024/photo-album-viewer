@@ -174,8 +174,15 @@ test('人物套图返回恢复同一页面身份，并定位最后看的套图�
   const invoke = installMock([{ kind: 'cos-sets', viewKind: 'cosers', entity }]);
   const original = invoke.getMockImplementation();
   invoke.mockImplementation((channel, ...args) => channel === 'cos-list-set-ids' ? Promise.resolve(sets.map(s => s.id)) : original(channel, ...args));
-  render(<App />);await ready();scroll(1600);await act(async () => {});
-  const card = document.querySelector('main [data-key="set-30"]');expect(card).toBeTruthy();fireEvent.click(card);
+  render(<App />);
+  await ready();
+  scroll(1600);
+  const card = await waitFor(() => {
+    const visibleCard = document.querySelector('main [data-key="set-30"]');
+    expect(visibleCard).toBeInTheDocument();
+    return visibleCard;
+  });
+  fireEvent.click(card);
   await screen.findByRole('button', { name: '下一套' }); await ready();fireEvent.keyDown(window, { key: 'ArrowRight' });await act(async () => {});
   fireEvent.keyDown(window, { key: 'Escape' });await ready();
   await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));

@@ -25,15 +25,24 @@ export default function VirtualGrid({
   selection = null,
   sectionBoundary = null,
   scrollToIndex = null,
+  preservePositionScope = null,
   renderItem
 }) {
   const ref = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
+  const scrollFrame = useRef(null);
   const loadRequested = useRef(false);
   const drag = useRef(null);
   const suppressClick = useRef(false);
   const [selectionBox, setSelectionBox] = useState(null);
+
+  useLayoutEffect(() => () => {
+    if (scrollFrame.current !== null) {
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -58,6 +67,31 @@ export default function VirtualGrid({
   const rowTop = row => PAD_TOP + row * rowHeight + (boundary !== null && row >= splitRows ? 30 : 0);
   const rowAtOffset = top => Math.max(0, Math.floor((top - PAD_TOP - (boundary !== null && top >= PAD_TOP + splitRows * rowHeight ? 30 : 0)) / rowHeight));
   const totalHeight = rows * rowHeight + PAD_TOP + (boundary !== null ? 30 : 0);
+  const previousPosition = useRef(null);
+  useLayoutEffect(() => {
+    const previous = previousPosition.current;
+    previousPosition.current = { items, scope: preservePositionScope };
+    const el = ref.current;
+    const currentTop = scrollFrame.current === null ? scrollTop : el?.scrollTop;
+    if (preservePositionScope === null || previous?.scope !== preservePositionScope
+      || previous.items.length <= items.length || !el || !currentTop) return;
+
+    const indices = new Map(items.map((item, index) => [item.key, index]));
+    const first = rowStart(rowAtOffset(currentTop));
+    let anchor = first;
+    while (anchor < previous.items.length && !indices.has(previous.items[anchor].key)) anchor++;
+    if (anchor === previous.items.length) {
+      anchor = first - 1;
+      while (anchor >= 0 && !indices.has(previous.items[anchor].key)) anchor--;
+    }
+    if (anchor < 0) return;
+
+    const index = indices.get(previous.items[anchor].key);
+    const offset = currentTop - rowTop(rowForIndex(first));
+    const top = rowTop(rowForIndex(index)) + offset;
+    el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    setScrollTop(el.scrollTop);
+  }, [items, preservePositionScope, scrollTop, columns, rowHeight, boundary]);
   const completedJump = useRef(null);
   useEffect(() => {
     const target = typeof scrollToIndex === 'object' ? scrollToIndex?.index : scrollToIndex;
@@ -81,8 +115,14 @@ export default function VirtualGrid({
   });
 
   const endDrag = () => {
+    const hadMoved = Boolean(drag.current?.moved);
     drag.current = null;
     setSelectionBox(null);
+    if (hadMoved) {
+      setTimeout(() => { suppressClick.current = false; }, 0);
+    } else {
+      suppressClick.current = false;
+    }
   };
   useEffect(() => {
     window.addEventListener('blur', endDrag);
@@ -103,14 +143,16 @@ export default function VirtualGrid({
       width: Math.abs(x - active.x), height: Math.abs(y - active.y) };
     setSelectionBox(box);
     const keys = [];
-    const startRow = Math.max(0, Math.floor((box.top - PAD_TOP) / rowHeight));
-    const endRow = Math.min(rows - 1, Math.floor((box.top + box.height - PAD_TOP) / rowHeight));
+    const startRow = rowAtOffset(box.top);
+    const endRow = Math.min(rows - 1, rowAtOffset(box.top + box.height));
     for (let row = startRow; row <= endRow; row++) {
-      for (let column = 0; column < columns; column++) {
-        const item = items[row * columns + column];
+      const start = rowStart(row);
+      const end = boundary !== null && row < splitRows ? Math.min(start + columns, boundary) : Math.min(start + columns, items.length);
+      const top = rowTop(row);
+      for (let column = 0; start + column < end; column++) {
+        const item = items[start + column];
         if (!item || !selection.selectableKeys.has(item.key)) continue;
         const left = PAD_X + column * (itemWidth + gapX);
-        const top = PAD_TOP + row * rowHeight;
         if (left < box.left + box.width && left + itemWidth > box.left
           && top < box.top + box.height && top + rowHeight - gapY > box.top) keys.push(item.key);
       }
@@ -118,8 +160,8 @@ export default function VirtualGrid({
     selection.setBoxSelection(keys);
   };
 
-  const firstRow = Math.max(0, Math.floor((scrollTop - PAD_TOP) / rowHeight) - 2);
-  const lastRow = Math.min(rows, Math.ceil((scrollTop + size.h) / rowHeight) + 2);
+  const firstRow = Math.max(0, rowAtOffset(scrollTop) - 2);
+  const lastRow = Math.min(rows, rowAtOffset(scrollTop + size.h) + 3);
 
   const maybeLoadMore = useCallback(() => {
     if (!hasMore || loadingMore || loadRequested.current) return;
@@ -172,10 +214,10 @@ export default function VirtualGrid({
       onPointerDown={event => {
         if (!selection || event.button !== 0) return;
         suppressClick.current = false;
+        const el = event.currentTarget;
+        if (!event.target.closest?.('button')) el.focus({ preventScroll: true });
         if (event.target.closest?.('.grid-card')) return;
         event.preventDefault();
-        const el = event.currentTarget;
-        el.focus({ preventScroll: true });
         const bounds = el.getBoundingClientRect();
         drag.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top, moved: false };
         el.setPointerCapture?.(event.pointerId);
@@ -194,7 +236,13 @@ export default function VirtualGrid({
       }}
       onScroll={(event) => {
         if (drag.current) endDrag();
-        setScrollTop(event.currentTarget.scrollTop);
+        if (scrollFrame.current === null) {
+          scrollFrame.current = requestAnimationFrame(() => {
+            scrollFrame.current = null;
+            // A jump or an anchor restore may have changed the DOM since the scroll event.
+            if (ref.current) setScrollTop(ref.current.scrollTop);
+          });
+        }
         rememberScroll(event.currentTarget);
         maybeLoadMore();
       }}

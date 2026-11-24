@@ -1,0 +1,24 @@
+{
+  "installedVersion": "4.14.0",
+  "sameVolume": true,
+  "sourceFilesRetained": true,
+  "single": [
+    {
+      "name": "pav-414-NFfFez-000.jpg",
+      "size": 412,
+      "sha256": "60d81f5ed1f0b22dab8576f758670cb91e00322ab0ed6f95d5dd38295f1a7e7d"
+    }
+  ],
+  "batch": [
+    {
+      "name": "pav-414-NFfFez-001.jpg",
+      "size": 412,
+      "sha256": "60d81f5ed1f0b22dab8576f758670cb91e00322ab0ed6f95d5dd38295f1a7e7d"
+    },
+    {
+      "name": "pav-414-NFfFez-002.jpg",
+      "size": 412,
+      "sha256": "60d81f5ed1f0b22dab8576f758670cb91e00322ab0ed6f95d5dd38295f1a7e7d"
+    }
+  ]
+}

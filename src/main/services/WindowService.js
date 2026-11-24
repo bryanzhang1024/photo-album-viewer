@@ -144,9 +144,13 @@ function createWindow(launchTarget = null, options = {}) {
     ? 'http://localhost:3000/'
     : `file://${path.join(__dirname, '../../../build/index.html')}`;
 
-  const finalUrl = hashUrl
+  const isSecondaryBrowseWindow = Boolean(mainWindow) && !hashUrl;
+  const rawFinalUrl = hashUrl
     ? `${startUrl}${hashUrl}`
     : buildWindowUrl(startUrl, launchTarget);
+  const finalUrl = isSecondaryBrowseWindow
+    ? `${rawFinalUrl}${rawFinalUrl.includes('?') ? '&' : (rawFinalUrl.includes('#') ? '?' : '#/?')}session=ephemeral`
+    : rawFinalUrl;
   if (launchTarget) {
     console.log('创建窗口的URL:', finalUrl);
   }

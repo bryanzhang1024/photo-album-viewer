@@ -65,6 +65,7 @@ const createAppStub = () => {
 const createIpcMainStub = () => {
   const handlers = new Map();
   return {
+    on: jest.fn(),
     handle: jest.fn((channel, handler) => {
       handlers.set(channel, handler);
     }),

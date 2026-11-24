@@ -4,137 +4,207 @@ const fs = require('fs');
 const { promisify } = require('util');
 const CHANNELS = require(path.join(__dirname, '..', '..', 'common', 'ipc-channels.js'));
 const {
-    attachFavoritesLocators,
-    materializeFavoritesData
+  attachFavoritesLocators,
+  materializeFavoritesData
 } = require(path.join(__dirname, '..', '..', 'common', 'favorite-locator.js'));
 
-const stat = promisify(fs.stat);
 const readFile = promisify(fs.readFile);
 const writeFile = promisify(fs.writeFile);
+const rename = promisify(fs.rename);
+const unlink = promisify(fs.unlink);
 
 const FAVORITES_FILE_PATH = path.join(app.getPath('userData'), 'favorites.json');
 let favoritesWatcher = null;
 let watcherRestartTimer = null;
+let watchDebounceTimer = null;
 let sourceRootService = null;
+let saveChain = Promise.resolve();
+let writeSequence = 0;
+let suppressWatchUntil = 0;
+
+function enqueueSave(task) {
+  const next = saveChain.then(task, task);
+  saveChain = next.catch(() => {});
+  return next;
+}
+
+async function writeFavoritesAtomic(data) {
+  const serialized = JSON.stringify(data, null, 2);
+  const tempPath = `${FAVORITES_FILE_PATH}.${process.pid}.${++writeSequence}.tmp`;
+  suppressWatchUntil = Date.now() + 350;
+  try {
+    await writeFile(tempPath, serialized, 'utf8');
+    await rename(tempPath, FAVORITES_FILE_PATH);
+  } catch (error) {
+    await unlink(tempPath).catch(() => {});
+    throw error;
+  }
+}
+
+function broadcastFavorites(payload) {
+  BrowserWindow.getAllWindows().forEach((window) => {
+    if (window.webContents && !window.webContents.isDestroyed()) {
+      window.webContents.send(CHANNELS.FAVORITES_UPDATED, payload);
+    }
+  });
+}
 
 function scheduleWatcherRestart(delayMs = 1000) {
-    if (watcherRestartTimer) {
-        return;
-    }
+  if (watcherRestartTimer) {
+    return;
+  }
 
-    watcherRestartTimer = setTimeout(() => {
-        watcherRestartTimer = null;
-        startFavoritesWatcher().catch((error) => {
-            console.error('重新启动收藏文件监听失败:', error);
-        });
-    }, delayMs);
+  watcherRestartTimer = setTimeout(() => {
+    watcherRestartTimer = null;
+    startFavoritesWatcher().catch((error) => {
+      console.error('重新启动收藏文件监听失败:', error);
+    });
+  }, delayMs);
 
-    if (typeof watcherRestartTimer.unref === 'function') {
-        watcherRestartTimer.unref();
-    }
+  if (typeof watcherRestartTimer.unref === 'function') {
+    watcherRestartTimer.unref();
+  }
+}
+
+async function readFavoritesFile() {
+  return JSON.parse(await readFile(FAVORITES_FILE_PATH, 'utf8'));
+}
+
+// Called only inside the save queue. Re-read in case a queued save already created the file.
+async function loadOrInitializeFavorites() {
+  try {
+    return await readFavoritesFile();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    const defaultData = {
+      folders: [],
+      albums: [],
+      images: [],
+      collections: [],
+      version: 1,
+      lastModified: Date.now()
+    };
+    await writeFavoritesAtomic(defaultData);
+    return defaultData;
+  }
 }
 
 async function loadFavoritesInternal() {
-    try {
-        await stat(FAVORITES_FILE_PATH);
-    } catch (err) {
-        const defaultData = { folders: [], albums: [], images: [], collections: [], version: 1, lastModified: Date.now() };
-        await writeFile(FAVORITES_FILE_PATH, JSON.stringify(defaultData, null, 2));
-        return defaultData;
-    }
-    const data = await readFile(FAVORITES_FILE_PATH, 'utf8');
-    return JSON.parse(data);
+  try {
+    return await readFavoritesFile();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    return enqueueSave(loadOrInitializeFavorites);
+  }
 }
 
 async function listSourceRoots() {
-    if (!sourceRootService) return [];
-    return await sourceRootService.listSourceRoots();
+  if (!sourceRootService) return [];
+  return await sourceRootService.listSourceRoots();
 }
 
 async function loadFavoritesForRenderer() {
-    const data = await loadFavoritesInternal();
-    return materializeFavoritesData(data, await listSourceRoots());
+  const data = await loadFavoritesInternal();
+  return materializeFavoritesData(data, await listSourceRoots());
 }
 
 async function startFavoritesWatcher() {
-    try {
-        if (favoritesWatcher) {
-            favoritesWatcher.close();
-            favoritesWatcher = null;
-        }
-        // 确保收藏文件存在后再监听，避免首次启动时 ENOENT
-        await loadFavoritesInternal();
-
-        favoritesWatcher = fs.watch(FAVORITES_FILE_PATH, (eventType, filename) => {
-            if (eventType === 'rename') {
-                // 文件被替换/删除后，底层 watch 会失效，需重建 watcher
-                scheduleWatcherRestart(300);
-                return;
-            }
-
-            if (eventType === 'change') {
-                setTimeout(async () => {
-                    try {
-                        const favoritesData = await loadFavoritesForRenderer();
-                        BrowserWindow.getAllWindows().forEach(window => {
-                            if (window.webContents && !window.webContents.isDestroyed()) {
-                                window.webContents.send(CHANNELS.FAVORITES_UPDATED, favoritesData);
-                            }
-                        });
-                    } catch (error) {
-                        console.error('文件监听处理失败:', error);
-                    }
-                }, 100);
-            }
-        });
-    } catch (error) {
-        console.error('启动文件监听失败:', error);
-        scheduleWatcherRestart();
+  try {
+    if (favoritesWatcher) {
+      favoritesWatcher.close();
+      favoritesWatcher = null;
     }
+    // 确保收藏文件存在后再监听，避免首次启动时 ENOENT
+    await loadFavoritesInternal();
+
+    const watcher = fs.watch(FAVORITES_FILE_PATH, (eventType) => {
+      if (favoritesWatcher !== watcher) return;
+      if (eventType === 'rename') {
+        // 原子 rename 也会触发 rename 事件；重建监听并在非自身写入时同步
+        scheduleWatcherRestart(300);
+        if (Date.now() < suppressWatchUntil) return;
+      }
+
+      if (eventType === 'change' || eventType === 'rename') {
+        if (Date.now() < suppressWatchUntil) return;
+        if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
+        watchDebounceTimer = setTimeout(async () => {
+          watchDebounceTimer = null;
+          try {
+            const favoritesData = await loadFavoritesForRenderer();
+            broadcastFavorites(favoritesData);
+          } catch (error) {
+            console.error('文件监听处理失败:', error);
+          }
+        }, 120);
+        if (typeof watchDebounceTimer.unref === 'function') {
+          watchDebounceTimer.unref();
+        }
+      }
+    });
+    favoritesWatcher = watcher;
+  } catch (error) {
+    console.error('启动文件监听失败:', error);
+    scheduleWatcherRestart();
+  }
 }
 
 function stopFavoritesWatcher() {
-    if (favoritesWatcher) {
-        favoritesWatcher.close();
-        favoritesWatcher = null;
-    }
-    if (watcherRestartTimer) {
-        clearTimeout(watcherRestartTimer);
-        watcherRestartTimer = null;
-    }
+  if (favoritesWatcher) {
+    favoritesWatcher.close();
+    favoritesWatcher = null;
+  }
+  if (watcherRestartTimer) {
+    clearTimeout(watcherRestartTimer);
+    watcherRestartTimer = null;
+  }
+  if (watchDebounceTimer) {
+    clearTimeout(watchDebounceTimer);
+    watchDebounceTimer = null;
+  }
 }
 
 function registerIpcHandlers(options = {}) {
-    sourceRootService = options.sourceRootService || null;
+  sourceRootService = options.sourceRootService || null;
 
-    ipcMain.handle(CHANNELS.LOAD_FAVORITES, async () => {
-        return await loadFavoritesForRenderer();
-    });
+  ipcMain.handle(CHANNELS.LOAD_FAVORITES, async () => {
+    return await loadFavoritesForRenderer();
+  });
 
-    ipcMain.handle(CHANNELS.SAVE_FAVORITES, async (event, favoritesData, expectedVersion) => {
-        try {
-            const currentData = await loadFavoritesInternal();
-            if (expectedVersion !== undefined && currentData.version !== expectedVersion) {
-                return { success: false, error: '版本冲突，请刷新后重试', currentVersion: currentData.version, expectedVersion: expectedVersion };
-            }
-            const locatedData = attachFavoritesLocators(favoritesData, await listSourceRoots());
-            const enhancedData = { ...locatedData, version: (currentData.version || 1) + 1, lastModified: Date.now() };
-            await writeFile(FAVORITES_FILE_PATH, JSON.stringify(enhancedData, null, 2));
-            BrowserWindow.getAllWindows().forEach(window => {
-                if (window.webContents && !window.webContents.isDestroyed()) {
-                    window.webContents.send(CHANNELS.FAVORITES_UPDATED, enhancedData);
-                }
-            });
-            return { success: true, version: enhancedData.version };
-        } catch (error) {
-            console.error('保存收藏数据失败:', error);
-            return { success: false, error: error.message };
+  ipcMain.handle(CHANNELS.SAVE_FAVORITES, async (event, favoritesData, expectedVersion) => {
+    return enqueueSave(async () => {
+      try {
+        const currentData = await loadOrInitializeFavorites();
+        if (expectedVersion !== undefined && currentData.version !== expectedVersion) {
+          return {
+            success: false,
+            conflict: true,
+            error: '版本冲突，请刷新后重试',
+            currentVersion: currentData.version,
+            expectedVersion
+          };
         }
+        const roots = await listSourceRoots();
+        const locatedData = attachFavoritesLocators(favoritesData, roots);
+        const enhancedData = {
+          ...locatedData,
+          version: (currentData.version || 1) + 1,
+          lastModified: Date.now()
+        };
+        await writeFavoritesAtomic(enhancedData);
+        const materialized = materializeFavoritesData(enhancedData, roots);
+        broadcastFavorites(materialized);
+        return { success: true, version: enhancedData.version, data: materialized };
+      } catch (error) {
+        console.error('保存收藏数据失败:', error);
+        return { success: false, error: error.message };
+      }
     });
+  });
 }
 
 module.exports = {
-    startFavoritesWatcher,
-    stopFavoritesWatcher,
-    registerIpcHandlers
+  startFavoritesWatcher,
+  stopFavoritesWatcher,
+  registerIpcHandlers
 };

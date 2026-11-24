@@ -37,7 +37,6 @@ const ALLOWED_LEGACY_CHANNELS = new Map([
   ['VALIDATE_NAVIGATION_TARGET_V1', '旧版窗口启动时校验目标，新界面在打开前已校验'],
   ['GET_IMAGE_THUMBNAIL', '旧版按绝对路径取图，新界面用自定义协议加载缩略图'],
   ['GET_BATCH_THUMBNAILS', '旧版批量取图，新界面用自定义协议'],
-  ['CANCEL_THUMBNAILS', '旧版取消请求，新界面无批量队列'],
   ['GET_ALBUM_IMAGE_COUNT', '旧版相册计数，新界面快照自带计数'],
   ['UPDATE_PERFORMANCE_SETTINGS', '旧版性能设置入口，新界面设置页未接'],
   ['CREATE_NEW_WINDOW', '旧版单窗口打开，新界面用 CREATE_NEW_INSTANCE'],

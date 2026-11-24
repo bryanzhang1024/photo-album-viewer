@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   loadFavorites,
-  isFolderFavorited,
-  isImageFavorited,
+  subscribeFavorites,
+  createFavoritesLookup,
   toggleFolderFavorite,
   toggleImageFavorite
 } from '../../data/favorites';
@@ -15,29 +15,41 @@ import {
 export default function useCosFavorites() {
   const [favorites, setFavorites] = useState(null);
 
+  const applyFavorites = useCallback((next) => {
+    setFavorites((current) => (next && (next.version ?? 0) >= (current?.version ?? 0) ? next : current));
+  }, []);
+
   const reload = useCallback(async () => {
     try {
-      setFavorites(await loadFavorites());
+      applyFavorites(await loadFavorites());
     } catch (_error) {
       // 收藏读取失败时按未收藏显示，不阻塞浏览
     }
-  }, []);
+  }, [applyFavorites]);
 
   useEffect(() => {
     let alive = true;
     loadFavorites()
-      .then((data) => { if (alive) setFavorites(data); })
+      .then((data) => { if (alive) applyFavorites(data); })
       .catch(() => {});
-    return () => { alive = false; };
-  }, []);
+    const unsubscribe = subscribeFavorites((next) => {
+      if (alive) applyFavorites(next);
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [applyFavorites]);
+
+  const lookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
 
   const isAlbumFavorited = useCallback(
-    (albumPath) => (albumPath ? isFolderFavorited(favorites, albumPath) : false),
-    [favorites]
+    (albumPath) => Boolean(albumPath && lookup.folderPaths.has(albumPath)),
+    [lookup]
   );
   const isPhotoFavorited = useCallback(
-    (imagePath) => (imagePath ? isImageFavorited(favorites, imagePath) : false),
-    [favorites]
+    (imagePath) => Boolean(imagePath && lookup.imagePaths.has(imagePath)),
+    [lookup]
   );
   const toggleAlbum = useCallback(async (entry) => {
     if (!entry?.path) return;
