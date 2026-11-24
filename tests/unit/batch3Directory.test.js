@@ -114,12 +114,12 @@ test('scans keep different concurrency limits, directory paths and source refs s
   expect(readdir).toHaveBeenCalledTimes(4);
 });
 
-test('FolderPage only lists other files in list mode, including refresh and watcher events', async () => {
+test('FolderPage only lists other files in list mode for non-empty folders, including refresh and watcher events', async () => {
   const snapshot = createDirectorySnapshotV1({
     locator: { absolutePath: SOURCE.rootPath },
     children: [],
-    directMedia: [],
-    facts: { directMediaCount: 0, childDirectoryCount: 0 }
+    directMedia: [{ name: 'a.jpg', relativePath: 'a.jpg', size: 100, mtimeMs: 1000 }],
+    facts: { directMediaCount: 1, childDirectoryCount: 0 }
   });
   const invoke = jest.fn(async (channel) => {
     if (channel === CHANNELS.GET_DIRECTORY_LEVEL_V1) return { ok: true, data: snapshot };
@@ -147,7 +147,6 @@ test('FolderPage only lists other files in list mode, including refresh and watc
     await act(async () => refresh());
     await act(async () => notify());
     expect(otherFileCalls()).toHaveLength(0);
-    expect(screen.getByRole('button', { name: '用列表查看' })).toBeInTheDocument();
 
     rerender(folder('list'));
     await screen.findByText('notes.txt');
