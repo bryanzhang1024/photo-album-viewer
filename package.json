@@ -19,6 +19,8 @@
     "bench:thumb": "electron scripts/bench-thumbnails-3.js",
     "bench:cache": "jest --config jest.perf.config.js",
     "perf:report": "node scripts/perf-report.cjs",
+    "perf:collect": "node scripts/perf-collect.mjs",
+    "perf:compare": "node scripts/perf-report.cjs --compare",
     "probe:thumb": "cross-env PROBE_TIMEOUT=20000 electron scripts/probe-native-thumb.js",
     "test:e2e": "node scripts/click-smoke.mjs",
     "check:unwired": "node scripts/check-unwired.mjs",
