@@ -131,6 +131,7 @@ function createDirectorySnapshotService({
 } = {}) {
   // 目录快照缓存：目录 mtime 不变就直接返回上次结果（目录 mtime 会在增删改名时变化）
   const snapshotCache = new Map();
+  const inFlightScans = new Map();
   let scanSequence = 0;
   const mediaExtensions = new Set(
     Array.from(supportedFormats, (extension) => String(extension).toLowerCase())
@@ -176,10 +177,34 @@ function createDirectorySnapshotService({
     }
   }
 
-  async function scanDirectorySnapshot(locator, options = {}) {
-    const cacheKey = `${locator.ref.sourceId}:${locator.ref.relativePath}`;
-    const sequence = ++scanSequence;
+  function scanDirectorySnapshot(locator, options = {}) {
     const forceRefresh = options.useCache === false;
+    const concurrencyLimit = normalizeConcurrencyLimit(options.concurrencyLimit);
+    // 相同绝对路径可以属于不同来源，快照中的引用和相对路径不能混用。
+    const cacheKey = JSON.stringify([
+      locator.absolutePath, locator.pathFlavor, locator.name,
+      locator.ref.sourceId, locator.ref.relativePath
+    ]);
+    if (forceRefresh) {
+      return scan(locator, cacheKey, ++scanSequence, concurrencyLimit, true);
+    }
+
+    const scanKey = JSON.stringify([cacheKey, concurrencyLimit]);
+    const pending = inFlightScans.get(scanKey);
+    // 强刷完成后，即使旧扫描尚未结束，也不能让新调用拿到旧结果。
+    if (pending && !(snapshotCache.get(cacheKey)?.sequence > pending.sequence)) {
+      return pending.promise;
+    }
+
+    const sequence = ++scanSequence;
+    const promise = scan(locator, cacheKey, sequence, concurrencyLimit, false).finally(() => {
+      if (inFlightScans.get(scanKey)?.promise === promise) inFlightScans.delete(scanKey);
+    });
+    inFlightScans.set(scanKey, { sequence, promise });
+    return promise;
+  }
+
+  async function scan(locator, cacheKey, sequence, concurrencyLimit, forceRefresh) {
     let directoryMtimeMs = null;
     if (!forceRefresh) {
       directoryMtimeMs = await readDirectoryMtime(locator.absolutePath);
@@ -193,7 +218,6 @@ function createDirectorySnapshotService({
     }
 
     const pathApi = locator.pathFlavor === 'win32' ? path.win32 : path.posix;
-    const concurrencyLimit = normalizeConcurrencyLimit(options.concurrencyLimit);
     const schedule = createScheduler(concurrencyLimit);
     const readDirectory = (target) => schedule(() => fsApi.readdir(target, { withFileTypes: true }));
     const readStats = (target) => schedule(() => fsApi.stat(target));

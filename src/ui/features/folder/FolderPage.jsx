@@ -67,7 +67,9 @@ export default function FolderPage({
   const windowWidth = useWindowWidth();
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
-  const { files: otherFiles, reload: reloadOtherFiles } = useOtherFiles(source, relativePath);
+  const { files: otherFiles, reload: reloadOtherFiles } = useOtherFiles(source, relativePath, {
+    enabled: viewMode === 'list'
+  });
   const [sortState, setSortState] = useState(() => getFolderSort(source.sourceId, relativePath));
   const [density, setDensity] = useState(() => getFolderDensity(source.sourceId, relativePath));
   const [selectedKey, setSelectedKey] = useState('');
@@ -668,16 +670,16 @@ export default function FolderPage({
             <button className="btn-primary" type="button" onClick={reload}>重试</button>
           </div>
         ) : null}
-        {ready && filtered.length === 0 && !searching && otherCount === 0 ? <div className="folder-state">这个文件夹是空的</div> : null}
+        {ready && filtered.length === 0 && !searching && otherCount === 0 && viewMode === 'list' ? <div className="folder-state">这个文件夹是空的</div> : null}
         {ready && filtered.length === 0 && filteredOtherFiles.length === 0 && searching ? (
           <div className="folder-state">
             <div>没有找到「{String(searchQuery || '').trim()}」。</div>
             <button className="btn-primary" type="button" onClick={() => onSearchChange?.('')}>清除搜索</button>
           </div>
         ) : null}
-        {ready && filtered.length === 0 && !searching && otherCount > 0 && viewMode === 'grid' ? (
+        {ready && filtered.length === 0 && !searching && viewMode === 'grid' ? (
           <div className="folder-state">
-            <div>这个文件夹里没有图片，有 {otherCount} 个其他文件。</div>
+            <div>这个文件夹里没有可显示的图片或子文件夹。</div>
             <button className="btn-primary" type="button" onClick={() => onViewModeChange('list')}>用列表查看</button>
           </div>
         ) : null}
