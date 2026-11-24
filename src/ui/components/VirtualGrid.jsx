@@ -31,10 +31,18 @@ export default function VirtualGrid({
   const ref = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
+  const scrollFrame = useRef(null);
   const loadRequested = useRef(false);
   const drag = useRef(null);
   const suppressClick = useRef(false);
   const [selectionBox, setSelectionBox] = useState(null);
+
+  useLayoutEffect(() => () => {
+    if (scrollFrame.current !== null) {
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -64,11 +72,12 @@ export default function VirtualGrid({
     const previous = previousPosition.current;
     previousPosition.current = { items, scope: preservePositionScope };
     const el = ref.current;
+    const currentTop = scrollFrame.current === null ? scrollTop : el?.scrollTop;
     if (preservePositionScope === null || previous?.scope !== preservePositionScope
-      || previous.items.length <= items.length || !el || !scrollTop) return;
+      || previous.items.length <= items.length || !el || !currentTop) return;
 
     const indices = new Map(items.map((item, index) => [item.key, index]));
-    const first = rowStart(rowAtOffset(scrollTop));
+    const first = rowStart(rowAtOffset(currentTop));
     let anchor = first;
     while (anchor < previous.items.length && !indices.has(previous.items[anchor].key)) anchor++;
     if (anchor === previous.items.length) {
@@ -78,7 +87,7 @@ export default function VirtualGrid({
     if (anchor < 0) return;
 
     const index = indices.get(previous.items[anchor].key);
-    const offset = scrollTop - rowTop(rowForIndex(first));
+    const offset = currentTop - rowTop(rowForIndex(first));
     const top = rowTop(rowForIndex(index)) + offset;
     el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
     setScrollTop(el.scrollTop);
@@ -227,7 +236,13 @@ export default function VirtualGrid({
       }}
       onScroll={(event) => {
         if (drag.current) endDrag();
-        setScrollTop(event.currentTarget.scrollTop);
+        if (scrollFrame.current === null) {
+          scrollFrame.current = requestAnimationFrame(() => {
+            scrollFrame.current = null;
+            // A jump or an anchor restore may have changed the DOM since the scroll event.
+            if (ref.current) setScrollTop(ref.current.scrollTop);
+          });
+        }
         rememberScroll(event.currentTarget);
         maybeLoadMore();
       }}

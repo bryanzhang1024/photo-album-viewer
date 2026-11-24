@@ -121,6 +121,7 @@ class CosLibraryService {
       console.warn('[Cos]', this.intakeError, error.message);
     }
     this.catalog.firstIntakeDates = this.intakeDates;
+    this.catalog.clearSetListCache();
   }
 
   async initializeOnce() {
@@ -344,8 +345,7 @@ class CosLibraryService {
       ...(this.people ? { personMetadata: this.people.metadata } : {}),
       rootCatalogs: Object.fromEntries(this.rootCatalogs),
       createdAt: this.lastIndexedAt,
-      summary: this.summary,
-      catalog: this.catalog.exportSnapshot()
+      summary: this.summary
     }, { pretty: false });
   }
 
@@ -573,6 +573,7 @@ class CosLibraryService {
       }
     }
     if (invalidated) {
+      this.catalog.clearSetListCache();
       this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
     }
     if (invalidated || snapshotChanged) this.revision += 1;

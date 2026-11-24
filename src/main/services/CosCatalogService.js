@@ -8,6 +8,7 @@ const UNSPECIFIED_LOOK_ID = 'look:__unspecified__';
 const UNKNOWN_COSER_ID = 'coser:__unknown__';
 const SINGLETON_COSERS_ID = 'coser:__singletons__';
 const DEFAULT_PAGE_SIZE = 100;
+const SET_LIST_CACHE_LIMIT = 32;
 const INDEX_CONCURRENCY = 16;
 
 const SPECIAL_LOOKS = new Map([
@@ -96,6 +97,11 @@ class CosCatalogService {
     this.coserSets = new Map();
     this.characterLookSets = new Map();
     this.personGroupsCache = null;
+    this.setListCache = new Map();
+  }
+
+  clearSetListCache() {
+    this.setListCache.clear();
   }
 
   async buildIndex(roots, options = {}) {
@@ -227,6 +233,7 @@ class CosCatalogService {
   }
 
   ingestRecord(record) {
+    this.clearSetListCache();
     const existing = this.sets.get(record.id);
     if (existing) {
       existing.lastModified = Math.max(existing.lastModified || 0, record.lastModified || 0);
@@ -380,6 +387,7 @@ class CosCatalogService {
   }
 
   setPersonData(data) {
+    this.clearSetListCache();
     this.personData = data;
     this.personGroupsCache = null;
     this.personByName = new Map((data?.identity?.people || []).map(p => [p.canonical_name, p]));
@@ -572,7 +580,7 @@ class CosCatalogService {
     return candidates.filter((record) => !query || record.searchText.includes(query));
   }
 
-  orderedSets(options = {}, candidates = this.matchingSets(options)) {
+  orderedSets(options = {}, candidates = this.matchingSets(options), orderInfo) {
     const direction = options.sortDirection === 'desc' ? -1 : 1;
     if (options.sortBy === 'firstIntakeAt') {
       const dates = this.firstIntakeDates;
@@ -581,7 +589,7 @@ class CosCatalogService {
       );
     }
     if (options.sortBy === 'sourceOrder') {
-      const info = this.orderInfo(options, candidates);
+      const info = orderInfo || this.orderInfo(options, candidates);
       return candidates.sort((a, b) => {
         const left = this.sourcePositions?.get(a.id)?.get(info.sequenceId)?.position_number;
         const right = this.sourcePositions?.get(b.id)?.get(info.sequenceId)?.position_number;
@@ -598,10 +606,43 @@ class CosCatalogService {
   }
 
   listSets(options = {}) {
-    const records = this.orderedSets(options);
-    const info = options.sortBy === 'sourceOrder' ? this.orderInfo(options, records) : null;
-    const items = records.map(record => ({ ...this.toSetDto(record), ...(info ? { sourceOrder: this.sourcePositions?.get(record.id)?.get(info.sequenceId)?.position_number ?? null, hasOtherSourceOrder: Boolean(this.sourcePositions?.get(record.id)?.size) } : {}) }));
-    return { ...paginate(items, options), ...(info ? { orderInfo: info } : {}) };
+    // The cache is scoped to the current index and person data; pagination isn't part of the key.
+    const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
+    const filters = [options.kind, options.type, options.theme, options.characterId, options.lookId, options.coserId];
+    const sequenceId = options.sortBy === 'sourceOrder' ? options.sequenceId : null;
+    const keyParts = [query, ...filters, options.sortBy, options.sortDirection, sequenceId];
+    const key = keyParts.every(value => value == null || typeof value === 'string')
+      ? JSON.stringify(keyParts)
+      : null;
+    let entry = this.setListCache.get(key);
+    if (entry) {
+      this.setListCache.delete(key);
+    } else {
+      const candidates = this.matchingSets(options);
+      const info = options.sortBy === 'sourceOrder' ? this.orderInfo(options, candidates) : null;
+      entry = { records: this.orderedSets(options, candidates, info), info };
+    }
+    if (key !== null) {
+      this.setListCache.set(key, entry);
+      if (this.setListCache.size > SET_LIST_CACHE_LIMIT) {
+        this.setListCache.delete(this.setListCache.keys().next().value);
+      }
+    }
+
+    const { records, info } = entry;
+    const page = paginate(records, options);
+    page.items = page.items.map(record => {
+      const item = this.toSetDto(record);
+      if (!info) return item;
+      const positions = this.sourcePositions?.get(record.id);
+      return {
+        ...item,
+        sourceOrder: positions?.get(info.sequenceId)?.position_number ?? null,
+        hasOtherSourceOrder: Boolean(positions?.size)
+      };
+    });
+    if (info) page.orderInfo = { ...info, sources: info.sources.map(source => ({ ...source })) };
+    return page;
   }
 
   listSetIds(options = {}) {
