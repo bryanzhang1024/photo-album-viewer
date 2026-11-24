@@ -159,7 +159,7 @@ class CosLibraryService {
         }
         this.rebuildCatalog();
         this.lastIndexedAt = cache.createdAt || null;
-        this.cached = true;
+        this.cached = this.rootCatalogs.size > 0;
       } catch (error) {
         this.rootCatalogs.clear();
         this.catalog.reset();
@@ -188,11 +188,15 @@ class CosLibraryService {
 
   async updateRootStatuses() {
     await Promise.all(this.roots.map(async (root) => {
+      root.readError = null;
       try {
         const stats = await this.fs.stat(root.path);
         root.status = stats.isDirectory() ? 'online' : 'offline';
       } catch (error) {
         root.status = 'offline';
+        if (error.code === 'EACCES' || error.code === 'EPERM') {
+          root.readError = this.catalog.makeError(root.id, '', error);
+        }
       }
     }));
   }
@@ -261,7 +265,10 @@ class CosLibraryService {
     let refreshed = 0;
     const failures = [];
     for (const root of this.roots) {
-      if (root.status !== 'online') continue;
+      if (root.status !== 'online') {
+        if (root.readError) failures.push(root.readError);
+        continue;
+      }
       const next = new CosCatalogService({ fs: this.fs });
       await next.buildIndex([root], { ...options, onProgress: progress => {
         if (progress.processed === 1 || progress.processed === progress.total || progress.processed % 50 === 0) {
@@ -270,14 +277,15 @@ class CosLibraryService {
         }
       } });
       const errors = next.getErrors();
-      const rootLevelFailure = errors.some((item) => !item.relativePath);
+      const rootLevelFailure = errors.find((item) => !item.relativePath);
+      if (rootLevelFailure) {
+        // A failed enumeration is not an empty index; keep the last known snapshot, if any.
+        root.readError = rootLevelFailure;
+        failures.push(rootLevelFailure);
+        continue;
+      }
       if (errors.length && this.rootCatalogs.has(root.id)) {
         failures.push(...errors);
-        root.refreshError = true;
-        if (rootLevelFailure) {
-          // 根目录本身不可读：保留整根旧快照，避免误删。
-          continue;
-        }
         // 仅个别子目录损坏：保留受损子目录的旧记录，其余健康套图正常更新。
         const failedRelPaths = new Set(errors.map((item) => item.relativePath).filter(Boolean));
         const previousSnapshot = this.rootCatalogs.get(root.id);
@@ -299,8 +307,6 @@ class CosLibraryService {
     }
     this.pruneDeletedMedia(this.refreshDeletes || []);
     this.rebuildCatalog();
-    this.catalog.errors.push(...failures);
-    this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
     if (refreshed) this.lastIndexedAt = this.now();
     this.cached = this.rootCatalogs.size > 0;
     let revision;
@@ -309,7 +315,12 @@ class CosLibraryService {
       await this.saveCache();
     } while (revision !== this.revision);
     const partial = failures.length > 0 || this.roots.some(root => root.status !== 'online');
-    return { ...this.getStatus(), ok: !partial, code: failures.length ? 'INDEX_READ_FAILED' : partial ? 'OFFLINE_ROOTS' : undefined, refreshedRoots: refreshed };
+    return {
+      ...this.getStatus({ refreshing: false }),
+      ok: !partial,
+      code: failures.length ? 'INDEX_READ_FAILED' : partial ? 'OFFLINE_ROOTS' : undefined,
+      refreshedRoots: refreshed
+    };
   }
 
   rebuildCatalog() {
@@ -349,11 +360,12 @@ class CosLibraryService {
     }, { pretty: false });
   }
 
-  getStatus() {
+  getStatus({ refreshing = Boolean(this.refreshing) } = {}) {
+    const rootReadErrors = this.roots.flatMap(root => root.readError ? [root.readError] : []);
     let state = 'ready';
     if (this.roots.length === 0) state = 'empty';
-    else if (this.roots.some((root) => root.status !== 'online')) state = 'partial';
-    if (!this.cached && this.refreshing) state = 'indexing';
+    else if (rootReadErrors.length || this.roots.some((root) => root.status !== 'online')) state = 'partial';
+    if (!this.cached && refreshing) state = 'indexing';
 
     const labelCounts = new Map();
     for (const root of this.roots) {
@@ -379,15 +391,15 @@ class CosLibraryService {
     return {
       state,
       roots: this.roots.map(({ id, status, kind }, index) => ({ id, label: displayLabels[index], status, kind })),
-      summary: { ...this.summary },
+      summary: { ...this.summary, errorCount: this.summary.errorCount + rootReadErrors.length },
       lastIndexedAt: this.lastIndexedAt,
       cached: this.cached,
-      refreshing: Boolean(this.refreshing),
+      refreshing,
       refreshError: this.refreshError || null,
       intakeError: this.intakeError || null,
       revision: this.revision,
       facets: this.catalog.getFacets(),
-      errors: this.catalog.getErrors()
+      errors: [...this.catalog.getErrors(), ...rootReadErrors]
     };
   }
 
@@ -473,38 +485,60 @@ class CosLibraryService {
     return this.catalog.resolveMediaPath(mediaId);
   }
 
+  async findSetAlbumLocation(setId) {
+    const record = this.catalog.sets.get(setId);
+    for (const location of record?.locations || []) {
+      const root = this.roots.find(r => r.id === location.rootId && r.status === 'online');
+      if (!root) continue;
+      const albumPath = path.resolve(root.path, location.relativePath);
+      if (!albumPath.startsWith(`${root.path}${path.sep}`)) continue;
+      try {
+        const metadata = JSON.parse(await this.fs.readFile(path.join(albumPath, 'cosset.json'), 'utf8'));
+        if (metadata.id === setId) return { ...location, albumPath };
+      } catch { /* stale path: callers may retry after rebuilding current locations */ }
+    }
+    return null;
+  }
+
   async resolveSetAlbumPath(setId, { refreshIfMissing = true } = {}) {
-    const find = async () => {
-      const record = this.catalog.getSet(setId);
-      if (!record) return null;
-      for (const location of record.locations) {
-        const root = this.roots.find(r => r.id === location.rootId && r.status === 'online');
-        if (!root) continue;
-        const resolved = path.resolve(root.path, location.relativePath);
-        if (!resolved.startsWith(`${root.path}${path.sep}`)) continue;
-        try {
-          const metadata = JSON.parse(await this.fs.readFile(path.join(resolved, 'cosset.json'), 'utf8'));
-          if (metadata.id === setId) return resolved;
-        } catch { /* stale path: retry after rebuilding current locations */ }
-      }
-      return null;
-    };
-    const current = await find();
-    if (current || !refreshIfMissing) return current;
+    const current = await this.findSetAlbumLocation(setId);
+    if (current || !refreshIfMissing) return current?.albumPath || null;
     await this.refresh();
-    return find();
+    return (await this.findSetAlbumLocation(setId))?.albumPath || null;
   }
 
   async getSetImagesPage(setId, options = {}) {
-    if (options.forceRefresh) await this.refresh();
-    const albumPath = await this.resolveSetAlbumPath(setId, { refreshIfMissing: false });
+    // Finish any already-running full rebuild before changing a single album in its catalog.
+    if (options.forceRefresh && this.refreshing) await this.refreshing.catch(() => {});
+    const revision = this.revision;
+    const location = await this.findSetAlbumLocation(setId);
+    if (revision !== this.revision) return this.getSetImagesPage(setId, options);
     const record = this.catalog.sets.get(setId);
-    if (!albumPath || !record) return { success: false, images: [], totalCount: 0, error: '收藏所在目录不可用' };
-    if (!record.imageMetadata || options.forceRefresh) {
+    if (!location || !record) return { success: false, images: [], totalCount: 0, error: '收藏所在目录不可用' };
+    const { albumPath, rootId, relativePath } = location;
+    if (options.forceRefresh) {
+      let media;
+      try {
+        media = await this.catalog.readSetMedia(albumPath, rootId, relativePath);
+      } catch (error) {
+        return { success: false, images: [], totalCount: 0, error: error.message };
+      }
+      if (revision !== this.revision || this.refreshing) return this.getSetImagesPage(setId, options);
+      this.catalog.replaceSetMedia(record, media);
+      const cachedSet = this.rootCatalogs.get(rootId)?.sets.find(item => item.id === setId);
+      if (cachedSet) {
+        cachedSet.media = media.length ? { rootId, paths: media.map(item => item.relativePath) } : null;
+        cachedSet.coverMediaId = record.coverMediaId;
+        cachedSet.imageCount = record.imageCount;
+      }
+      this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
+      this.revision += 1;
+    }
+    if (!record.imageMetadata) {
       record.imageMetadata = Promise.all(record.media.map(async item => {
         try {
           const stats = await this.fs.stat(item.absolutePath);
-          return { path: item.absolutePath, name: item.name, size: stats.size, lastModified: stats.mtime };
+          return { path: item.absolutePath, name: item.name, size: stats.size, lastModified: stats.mtime, mtimeMs: stats.mtimeMs };
         } catch {
           return { path: item.absolutePath, name: item.name, size: 0, lastModified: null, unavailable: true };
         }

@@ -10,7 +10,7 @@ const IMAGES = [
   { path: '/A/a/3.jpg', name: '3.jpg', size: 4096, mtimeMs: 0 }
 ];
 
-function renderViewer(onClose = jest.fn()) {
+function renderViewer(onClose = jest.fn(), images = IMAGES) {
   window.electronAPI = {
     platform: 'darwin',
     invoke: jest.fn(async (channel) => {
@@ -20,7 +20,7 @@ function renderViewer(onClose = jest.fn()) {
   };
   render(
     <ImageViewer
-      images={IMAGES}
+      images={images}
       initialIndex={0}
       title="套图"
       albumPath="/A/a"
@@ -95,6 +95,20 @@ describe('查看器 · Esc 分层与输入', () => {
 
     const title = screen.getByText(/1–2 \/ 3/);
     expect(title).toBeInTheDocument();
+  });
+
+  test.each([
+    [4, '3–4 / 4'],
+    [5, '5 / 5']
+  ])('双页查看 %i 张图片时，向前回绕落在最后一个跨页边界', async (count, lastSpread) => {
+    const images = Array.from({ length: count }, (_, index) => ({
+      path: `/A/a/${index + 1}.jpg`, name: `${index + 1}.jpg`
+    }));
+    renderViewer(jest.fn(), images);
+    await userEvent.keyboard('v{ArrowLeft}');
+    expect(screen.getByText(`· ${lastSpread}`)).toBeInTheDocument();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(screen.getByText(`· 1–2 / ${count}`)).toBeInTheDocument();
   });
 
   test('滚轮防抖：连续小位移不翻页，累计过阈值只翻一张', async () => {
@@ -183,7 +197,7 @@ describe('查看器 · Esc 分层与输入', () => {
     renderViewer();
     expect(screen.getByRole('button', { name: '复制文件' }).getAttribute('title')).toContain('⌘C');
     expect(screen.getByRole('button', { name: '复制像素' }).getAttribute('title')).toContain('⌘⇧C');
-    expect(screen.getByRole('button', { name: '旋转' }).getAttribute('title')).toContain('旋转');
+    expect(screen.getByRole('button', { name: '旋转' })).toHaveAttribute('title', '旋转 90°（E / Q）');
     expect(screen.getByRole('button', { name: '移到废纸篓' }).getAttribute('title')).toContain('废纸篓');
   });
 

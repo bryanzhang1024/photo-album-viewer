@@ -86,8 +86,8 @@ function createPathApprovalService({
     return loadPromise;
   }
 
-  /** 登记一个根目录。传进来的是文件时取它所在目录。 */
-  async function register(candidatePath, { persist: shouldPersist = true } = {}) {
+  /** 登记一个根目录。传进来的是文件时默认取它所在目录；directoryOnly 为 true 时仅接受目录。 */
+  async function register(candidatePath, { persist: shouldPersist = true, directoryOnly = false } = {}) {
     await load();
     const normalized = normalize(candidatePath);
     if (!normalized) return false;
@@ -100,6 +100,10 @@ function createPathApprovalService({
       return false;
     }
 
+    if (directoryOnly && !stats.isDirectory()) {
+      logger.warn('[Security] 拒绝将非目录路径登记为根目录:', normalized);
+      return false;
+    }
     const rootPath = stats.isDirectory() ? normalized : path.dirname(normalized);
     const realRoot = (await realpathOrNull(rootPath)) || rootPath;
     // 整盘根（含通过软链接指向根的情况）不能作为授权根

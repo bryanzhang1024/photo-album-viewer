@@ -96,51 +96,54 @@ function ensureInvalidationListener() {
 }
 
 export function invalidateThumbnailKey(rootPath, relativePath, absolutePath = '') {
-  if (absolutePath) {
-    for (const key of absoluteCache.keys()) {
-      if (key === absolutePath || key.startsWith(`${absolutePath}@`)) absoluteCache.delete(key);
-    }
-    cache.delete(absolutePath);
-    return;
+  const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
+  if (!path) return;
+  for (const key of cache.keys()) {
+    if (key === path || key.startsWith(`${path}\u0000`)) cache.delete(key);
   }
-  if (rootPath && relativePath) {
-    const abs = resolvePortableRelativePath(rootPath, relativePath);
-    cache.delete(abs);
+  for (const key of absoluteCache.keys()) {
+    if (key.startsWith(`${path}\u0000`)) absoluteCache.delete(key);
   }
+}
+
+function requestThumbnailUrl(absolutePath, priority, mtimeMs) {
+  const args = Number.isFinite(mtimeMs) ? [priority, mtimeMs] : [priority];
+  return requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, ...args));
 }
 
 /**
  * 取缩略图 URL。主进程负责生成并返回 thumbnail-protocol 地址；
- * 结果按绝对路径有界缓存，同一张图不会重复请求。
+ * 结果按绝对路径和文件版本有界缓存，同一张图不会重复请求。
  */
-export async function loadThumbnail(rootPath, relativePath, priority = 0) {
+export async function loadThumbnail(rootPath, relativePath, priority = 0, mtimeMs) {
   ensureInvalidationListener();
   if (!rootPath || !relativePath) return null;
   const absolutePath = resolvePortableRelativePath(rootPath, relativePath);
-  if (cache.has(absolutePath)) {
-    const hit = cache.get(absolutePath);
-    setBounded(cache, absolutePath, hit);
+  const key = Number.isFinite(mtimeMs) ? `${absolutePath}\u0000${mtimeMs}` : absolutePath;
+  if (cache.has(key)) {
+    const hit = cache.get(key);
+    setBounded(cache, key, hit);
     return hit;
   }
   const generation = cacheGeneration;
-  const url = await requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, priority));
+  const url = await requestThumbnailUrl(absolutePath, priority, mtimeMs);
   if (generation !== cacheGeneration) return null;
-  if (url) setBounded(cache, absolutePath, url);
+  if (url) setBounded(cache, key, url);
   return url || null;
 }
 
 /** 已知绝对路径时取缩略图（主进程生成，已授权根之外的路径会被拒绝）。 */
-export async function loadThumbnailByPath(absolutePath, resolution = 600, priority = 0) {
+export async function loadThumbnailByPath(absolutePath, resolution = 600, priority = 0, mtimeMs) {
   ensureInvalidationListener();
   if (!absolutePath) return '';
-  const key = `${absolutePath}@${resolution}`;
+  const key = `${absolutePath}\u0000${resolution}\u0000${Number.isFinite(mtimeMs) ? mtimeMs : ''}`;
   if (absoluteCache.has(key)) {
     const hit = absoluteCache.get(key);
     setBounded(absoluteCache, key, hit);
     return hit;
   }
   const generation = cacheGeneration;
-  const url = await requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, priority))
+  const url = await requestThumbnailUrl(absolutePath, priority, mtimeMs)
     .catch(() => null);
   if (generation !== cacheGeneration) return '';
   if (url) setBounded(absoluteCache, key, url);

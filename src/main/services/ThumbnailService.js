@@ -234,8 +234,11 @@ class ThumbnailService {
   /**
    * 生成缓存文件名
    */
-  generateCacheFilename(imagePath, width, height, format = 'webp') {
-    const hash = crypto.createHash('md5').update(imagePath + width + height).digest('hex');
+  generateCacheFilename(imagePath, width, height, format = 'webp', sourceMtimeMs) {
+    const identity = Number.isFinite(sourceMtimeMs)
+      ? JSON.stringify([imagePath, width, height, sourceMtimeMs])
+      : imagePath + width + height;
+    const hash = crypto.createHash('md5').update(identity).digest('hex');
     return path.join(this.cacheDir, `${hash}.${format}`);
   }
 
@@ -250,11 +253,12 @@ class ThumbnailService {
    * @param {number} width 目标宽度
    * @param {number} height 目标高度
    * @param {number} priority 0（可见，优先）或 >0（屏外前瞻）
+   * @param {number} [mtimeMs] 请求侧快照的文件版本，在线时仍以原图 stat 为准。
    */
-  async generateThumbnail(imagePath, width = 300, height = 300, priority = PRIORITY_VISIBLE) {
+  async generateThumbnail(imagePath, width = 300, height = 300, priority = PRIORITY_VISIBLE, mtimeMs) {
     this.metrics.requestCount++;
 
-    const key = `${imagePath}:${width}:${height}`;
+    const key = JSON.stringify([imagePath, width, height, Number.isFinite(mtimeMs) ? mtimeMs : null]);
     const existing = this.pendingTasks.get(key);
     if (existing) {
       this.metrics.dedupHits++;
@@ -266,10 +270,7 @@ class ThumbnailService {
       imagePath,
       width,
       height,
-      cacheFilenames: {
-        webp: this.generateCacheFilename(imagePath, width, height, 'webp'),
-        png: this.generateCacheFilename(imagePath, width, height, 'png')
-      },
+      mtimeMs,
       generation: this.cacheGeneration,
       priority: this.normalizePriority(priority),
       state: 'checking',
@@ -288,9 +289,11 @@ class ThumbnailService {
     return task.deferred.promise;
   }
 
-  async isFreshCache(imagePath, cacheFile) {
+  async isFreshCache(imagePath, cacheFile, sourceVersion) {
     const cached = await fs.promises.stat(cacheFile).catch(() => null);
     if (!cached?.isFile() || cached.size <= 0) return false;
+    // The cache filename already encodes the exact mtime for versioned requests.
+    if (Number.isFinite(sourceVersion)) return true;
 
     const source = await fs.promises.stat(imagePath).catch(() => null);
     if (source) return source.mtimeMs <= cached.mtimeMs + 1;
@@ -300,14 +303,24 @@ class ThumbnailService {
   }
 
   async checkCacheAndQueue(task) {
-    const { imagePath, cacheFilenames, generation } = task;
+    const { imagePath, width, height, mtimeMs, generation } = task;
     if (this.cacheClear) await this.cacheClear.catch(() => {});
     if (task.state !== 'checking') return;
     if (!this.cacheDirReady) await this.ensureCacheDir();
     if (task.state !== 'checking') return;
 
-    for (const [format, cacheFile] of Object.entries(cacheFilenames)) {
-      const fresh = await this.isFreshCache(imagePath, cacheFile);
+    let sourceVersion;
+    if (Number.isFinite(mtimeMs)) {
+      const source = await fs.promises.stat(imagePath).catch(() => null);
+      if (task.state !== 'checking') return;
+      sourceVersion = source?.mtimeMs ?? mtimeMs;
+    }
+    task.cacheFilenames = {
+      webp: this.generateCacheFilename(imagePath, width, height, 'webp', sourceVersion),
+      png: this.generateCacheFilename(imagePath, width, height, 'png', sourceVersion)
+    };
+    for (const [format, cacheFile] of Object.entries(task.cacheFilenames)) {
+      const fresh = await this.isFreshCache(imagePath, cacheFile, sourceVersion);
       if (task.state !== 'checking') return;
       if (!fresh) continue;
 
@@ -914,8 +927,8 @@ async function ensureCacheDir() {
   return thumbnailService.ensureCacheDir();
 }
 
-async function generateThumbnail(imagePath, width, height, priority) {
-  return thumbnailService.generateThumbnail(imagePath, width, height, priority);
+async function generateThumbnail(imagePath, width, height, priority, mtimeMs) {
+  return thumbnailService.generateThumbnail(imagePath, width, height, priority, mtimeMs);
 }
 
 async function cancelPending(imagePaths) {

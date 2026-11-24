@@ -9,8 +9,7 @@ import {
 
 /**
  * Cos 页共用收藏状态：与文件夹页写同一份 favorites.json。
- * 套图收藏身份 = 套图目录的绝对路径（主进程在 favoriteTargets 里给出）；
- * 照片收藏身份 = 图片绝对路径。收藏页按路径去重，两处看到的是同一条。
+ * 套图与照片仍以绝对路径去重；套图另存 cosSetId，让收藏页不依赖普通照片来源也能打开。
  */
 export default function useCosFavorites() {
   const [favorites, setFavorites] = useState(null);

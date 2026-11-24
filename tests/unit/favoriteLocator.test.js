@@ -1,6 +1,7 @@
 const {
   attachFavoriteLocator,
   attachFavoritesLocators,
+  hasFavoriteFolderLocation,
   materializeFavoritePath,
   materializeFavoritesData
 } = require('../../src/common/favorite-locator');
@@ -22,6 +23,13 @@ const sources = [
 ];
 
 describe('favorite locator', () => {
+  test('recognizes a Cos id or an independent portable SourceRoot locator', () => {
+    expect(hasFavoriteFolderLocation({ cosSetId: 'cos-set-1' })).toBe(true);
+    expect(hasFavoriteFolderLocation({ sourceId: ROOT_SOURCE_ID, relativePath: '' })).toBe(true);
+    expect(hasFavoriteFolderLocation({ sourceId: ROOT_SOURCE_ID, relativePath: '../other' })).toBe(false);
+    expect(hasFavoriteFolderLocation({ cosSetId: '   ', path: '/old/album' })).toBe(false);
+  });
+
   test('attaches the unique longest SourceRoot location', () => {
     expect(attachFavoriteLocator({
       id: 'image_1',

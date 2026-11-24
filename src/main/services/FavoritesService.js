@@ -5,7 +5,8 @@ const { promisify } = require('util');
 const CHANNELS = require(path.join(__dirname, '..', '..', 'common', 'ipc-channels.js'));
 const {
   attachFavoritesLocators,
-  materializeFavoritesData
+  materializeFavoritesData,
+  materializeFavoritePath
 } = require(path.join(__dirname, '..', '..', 'common', 'favorite-locator.js'));
 
 const readFile = promisify(fs.readFile);
@@ -108,6 +109,31 @@ async function loadFavoritesForRenderer() {
   return materializeFavoritesData(data, await listSourceRoots());
 }
 
+function removeTrashedImages(filePaths) {
+  const removedPaths = new Set(filePaths);
+  return enqueueSave(async () => {
+    const current = await loadOrInitializeFavorites();
+    if (!Array.isArray(current.images) || current.images.length === 0) return;
+
+    const roots = await listSourceRoots();
+    const images = current.images.filter((image) => {
+      const imagePath = materializeFavoritePath(image, roots)?.path;
+      return typeof imagePath !== 'string' || !path.isAbsolute(imagePath)
+        || !removedPaths.has(path.resolve(imagePath));
+    });
+    if (images.length === current.images.length) return;
+
+    const next = {
+      ...current,
+      images,
+      version: (current.version || 1) + 1,
+      lastModified: Date.now()
+    };
+    await writeFavoritesAtomic(next);
+    broadcastFavorites(materializeFavoritesData(next, roots));
+  });
+}
+
 async function startFavoritesWatcher() {
   try {
     if (favoritesWatcher) {
@@ -206,5 +232,6 @@ function registerIpcHandlers(options = {}) {
 module.exports = {
   startFavoritesWatcher,
   stopFavoritesWatcher,
+  removeTrashedImages,
   registerIpcHandlers
 };

@@ -37,7 +37,7 @@ export default function GridCard({
       meta={isFolder ? folderMeta(item) : imageMeta(item)}
       cover={isFolder
         ? <FolderCover item={item} rootPath={rootPath} coverMode={coverMode} />
-        : <Thumb rootPath={rootPath} relativePath={item.relativePath} />}
+        : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} />}
       onClick={(event) => onClick?.(item, event)}
       onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(item) : undefined}
       onDragStart={onDragStart ? (event) => onDragStart(event, item) : undefined}

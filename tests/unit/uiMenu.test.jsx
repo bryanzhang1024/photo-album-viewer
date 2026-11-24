@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
@@ -66,14 +66,54 @@ describe('菜单命令 → 渲染层行为', () => {
     await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(1));
   });
 
-  test('只剩一个标签时关闭标签 = 关窗口', async () => {
+  test('单标签 ⌘W 回到文件夹首页，⇧⌘W 仍关闭窗口', async () => {
     const closeSpy = jest.spyOn(window, 'close').mockImplementation(() => {});
-    render(<App />);
-    await screen.findByRole('tablist');
+    try {
+      render(<App />);
+      const sidebar = screen.getByLabelText('侧栏');
+      await userEvent.click(within(sidebar).getByRole('button', { name: '我的收藏' }));
+      expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
 
-    send('close-tab');
-    expect(closeSpy).toHaveBeenCalled();
-    closeSpy.mockRestore();
+      act(() => send('close-tab'));
+      expect(closeSpy).not.toHaveBeenCalled();
+      expect(screen.getAllByRole('tab')).toHaveLength(1);
+      expect(screen.getByRole('tab', { name: '文件夹' })).toBeInTheDocument();
+
+      act(() => send('close-window'));
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSpy.mockRestore();
+    }
+  });
+
+  test('收藏页与页头按钮共享 ⌘1、⌘2 视图状态', async () => {
+    const invoke = window.electronAPI.invoke.getMockImplementation();
+    window.electronAPI.invoke.mockImplementation((channel) => (
+      channel === 'load-favorites'
+        ? Promise.resolve({ folders: [{ id: 'f1', path: '/A', name: '收藏的目录' }] })
+        : invoke(channel)
+    ));
+    const { container } = render(<App />);
+    await userEvent.click(within(screen.getByLabelText('侧栏')).getByRole('button', { name: '我的收藏' }));
+    await screen.findByText('收藏的目录');
+    const grid = screen.getByRole('button', { name: '网格视图' });
+    const list = screen.getByRole('button', { name: '列表视图' });
+    expect(grid).toHaveClass('on');
+
+    act(() => send('view-list'));
+    expect(list).toHaveClass('on');
+    expect(grid).not.toHaveClass('on');
+    expect(container.querySelector('.fav-row')).toHaveTextContent('收藏的目录');
+
+    act(() => send('view-grid'));
+    expect(container.querySelector('.grid-card')).toHaveTextContent('收藏的目录');
+    expect(grid).toHaveClass('on');
+
+    await userEvent.click(list);
+    expect(list).toHaveClass('on');
+    act(() => send('view-grid'));
+    expect(grid).toHaveClass('on');
+    expect(list).not.toHaveClass('on');
   });
 
   test('⌘1 网格 / ⌘2 列表 切换当前文件夹视图', async () => {

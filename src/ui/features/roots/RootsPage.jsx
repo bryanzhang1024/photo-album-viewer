@@ -77,7 +77,14 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
   const [activity, setActivity] = useState({});
   const [failed, setFailed] = useState({});
   const [resume, setResume] = useState(null);
+  const [resumeUnavailable, setResumeUnavailable] = useState(false);
   const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setTick((value) => value + 1);
+    window.addEventListener('pav:refresh', refresh);
+    return () => window.removeEventListener('pav:refresh', refresh);
+  }, []);
 
   const sourcesById = useMemo(() => {
     const map = new Map();
@@ -88,6 +95,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
   // 接着看：本地记录 → 过滤掉已移除的来源 → 取前两条 → 读封面与张数。
   useEffect(() => {
     let alive = true;
+    setResumeUnavailable(false);
     const records = listRecentLocations()
       .map((record) => ({ record, source: sourcesById.get(record.sourceId) }))
       .filter(({ source }) => Boolean(source))
@@ -122,10 +130,20 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
               : item
           )));
         })
-        .catch(() => {
-          // 文件夹被删、盘没挂：删掉这条记录，免得下次还画一张坏卡。
-          forgetLocation(record.sourceId);
-          if (alive) setResume((prev) => (prev || []).filter((item) => item.sourceId !== record.sourceId));
+        .catch(async (error) => {
+          if (!alive) return;
+          setResume((prev) => (prev || []).filter((item) => item.sourceId !== record.sourceId));
+
+          // ENOENT can mean either a deleted subfolder or an unmounted source.
+          if (record.relativePath && (error?.code === 'ENOENT' || error?.code === 'ENOTDIR')) {
+            const root = await getDirectoryLevel(source, '').catch(() => null);
+            if (!alive) return;
+            if (root && (!root.status || root.status === 'ready')) {
+              forgetLocation(record.sourceId, record);
+              return;
+            }
+          }
+          setResumeUnavailable(true);
         });
     });
 
@@ -292,9 +310,9 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
               )}
             </section>
 
-            {failedCount > 0 ? (
+            {failedCount > 0 || resumeUnavailable ? (
               <div className="roots-foot">
-                <span>{failedCount} 个位置读不到</span>
+                <span>{failedCount ? `${failedCount} 个位置读不到` : '有上次打开的位置暂时读不到'}</span>
                 <button className="text-button" type="button" onClick={() => setTick((value) => value + 1)}>
                   重试
                 </button>

@@ -26,6 +26,8 @@ function buildWindowUrl(startUrl, launchTarget = null) {
   params.set('sourceId', launchTarget.sourceId);
   params.set('relativePath', launchTarget.relativePath);
   params.set('view', launchTarget.viewMode);
+  // An explicit launch target takes priority over the main window's saved tabs.
+  params.set('session', 'ephemeral');
   if (launchTarget.initialMediaRelativePath) {
     params.set('image', launchTarget.initialMediaRelativePath);
   }
@@ -144,11 +146,11 @@ function createWindow(launchTarget = null, options = {}) {
     ? 'http://localhost:3000/'
     : `file://${path.join(__dirname, '../../../build/index.html')}`;
 
-  const isSecondaryBrowseWindow = Boolean(mainWindow) && !hashUrl;
+  const isSecondaryBlankWindow = Boolean(mainWindow) && !hashUrl && !launchTarget;
   const rawFinalUrl = hashUrl
     ? `${startUrl}${hashUrl}`
     : buildWindowUrl(startUrl, launchTarget);
-  const finalUrl = isSecondaryBrowseWindow
+  const finalUrl = isSecondaryBlankWindow
     ? `${rawFinalUrl}${rawFinalUrl.includes('?') ? '&' : (rawFinalUrl.includes('#') ? '?' : '#/?')}session=ephemeral`
     : rawFinalUrl;
   if (launchTarget) {

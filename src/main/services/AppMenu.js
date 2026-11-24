@@ -65,7 +65,7 @@ function buildAppMenu({ send }) {
         { type: 'separator' },
         command('放大图片', 'CmdOrCtrl+=', 'zoom-in'),
         command('缩小图片', 'CmdOrCtrl+-', 'zoom-out'),
-        command('实际大小', 'CmdOrCtrl+0', 'zoom-reset'),
+        command('适应窗口', 'CmdOrCtrl+0', 'zoom-reset'),
         { type: 'separator' },
         { role: 'togglefullscreen', label: '切换全屏' }
       ]

@@ -30,7 +30,7 @@ export const SHORTCUTS = {
   viewerClose: { keys: 'Esc / ⌫', label: '关闭' },
   viewerPrev: { keys: '← / A', label: '上一张' },
   viewerNext: { keys: '→ / D', label: '下一张' },
-  viewerZoom: { keys: '⌘+ / ⌘− / ⌘0', label: '缩放' },
+  viewerZoom: { keys: '⌘+ / ⌘− / ⌘0', label: '缩放 / 适应窗口' },
   viewerRotate: { keys: 'E / Q', label: '右旋 / 左旋' },
   viewerRandom: { keys: 'R', label: '随机一张' },
   viewerDual: { keys: 'V', label: '双页' },
@@ -47,7 +47,7 @@ export const SHORTCUTS = {
 const SCOPE_KEYS = {
   folder: ['back', 'forward', 'up', 'search', 'gridView', 'listView', 'reload', 'settings', 'closeTab'],
   roots: ['back', 'forward', 'newTab', 'settings', 'closeTab'],
-  favorites: ['back', 'forward', 'settings', 'closeTab'],
+  favorites: ['back', 'forward', 'gridView', 'listView', 'settings', 'closeTab'],
   cos: ['back', 'forward', 'settings', 'closeTab'],
   cosSearch: ['back', 'forward', 'up', 'search', 'reload', 'settings', 'closeTab'],
   viewer: ['viewerClose', 'viewerPrev', 'viewerNext', 'viewerCopy']

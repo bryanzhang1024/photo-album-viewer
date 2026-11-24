@@ -11,6 +11,8 @@ import { invoke, CHANNELS } from '../../data/ipc';
 import './favorites.css';
 
 import { statusHint } from '../../data/shortcuts';
+import { getRootPathFlavor } from '../../../common/path-codec';
+import { hasFavoriteFolderLocation } from '../../../common/favorite-locator';
 
 const STATUS_HINTS = statusHint('favorites');
 
@@ -44,7 +46,23 @@ function FavoriteCover({ samples, broken }) {
   );
 }
 
-export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
+function withAlbumDetails(image) {
+  const imagePath = image.path || '';
+  const isWindowsPath = getRootPathFlavor(imagePath) === 'win32';
+  const portablePath = isWindowsPath
+    ? imagePath.replace(/\\/g, '/')
+    : imagePath;
+  const separator = portablePath.lastIndexOf('/');
+  const isDriveRoot = isWindowsPath && separator === 2;
+  // Use the current image location; saved albumPath can be stale after source relocation.
+  const albumPath = separator < 0
+    ? image.albumPath
+    : portablePath.slice(0, separator === 0 || isDriveRoot ? separator + 1 : separator);
+  const directoryName = albumPath?.split('/').filter(Boolean).pop();
+  return { ...image, albumPath, albumName: image.albumName || directoryName || albumPath };
+}
+
+export default function FavoritesPage({ onOpenFolder }) {
   const breakpoint = useBreakpoint();
   const compactHeader = isNarrowBreakpoint(breakpoint);
   const [data, setData] = useState(null);
@@ -52,13 +70,19 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
   const [viewMode, setViewMode] = useState('grid');
   const [sortKey, setSortKey] = useState(() => window.localStorage.getItem('pav.favsort.field') || 'addedAt');
   const [sortDir, setSortDir] = useState(() => window.localStorage.getItem('pav.favsort.dir') || 'desc');
+  const [error, setError] = useState('');
+  const [viewerIndex, setViewerIndex] = useState(null);
 
   useEffect(() => {
     window.localStorage.setItem('pav.favsort.field', sortKey);
     window.localStorage.setItem('pav.favsort.dir', sortDir);
   }, [sortKey, sortDir]);
-  const [error, setError] = useState('');
-  const [viewerIndex, setViewerIndex] = useState(null);
+
+  useEffect(() => {
+    const onViewMode = (event) => setViewMode(event.detail);
+    window.addEventListener('pav:favorites-view-mode', onViewMode);
+    return () => window.removeEventListener('pav:favorites-view-mode', onViewMode);
+  }, []);
 
   const applyFavorites = useCallback((next) => {
     setData((current) => (next && (next.version ?? 0) >= (current?.version ?? 0) ? next : current));
@@ -76,12 +100,13 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
     };
   }, [applyFavorites]);
 
-  const compare = (left, right) => {
+  const imageSortKey = sortKey === 'imageCount' ? 'addedAt' : sortKey;
+  const compare = (field, left, right) => {
     const sign = sortDir === 'asc' ? 1 : -1;
-    if (sortKey === 'name') {
+    if (field === 'name') {
       return sign * String(left.name ?? '').localeCompare(String(right.name ?? ''), 'zh-Hans-CN', { numeric: true });
     }
-    if (sortKey === 'imageCount') {
+    if (field === 'imageCount') {
       return sign * ((Number(left.imageCount) || 0) - (Number(right.imageCount) || 0));
     }
     return sign * ((Number(left.addedAt) || 0) - (Number(right.addedAt) || 0));
@@ -90,12 +115,12 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
   const folders = useMemo(() => {
     // loadFavorites 已按路径合并 folders/albums，这里不再分类，kind 只用于展示
     const items = [...(data?.folders || []), ...(data?.albums || [])];
-    return items.sort(compare);
+    return items.sort((left, right) => compare(sortKey, left, right));
   }, [data, sortKey, sortDir]);
 
   const images = useMemo(
-    () => (data?.images || []).slice().sort(compare),
-    [data, sortKey, sortDir]
+    () => (data?.images || []).slice().sort((left, right) => compare(imageSortKey, left, right)),
+    [data, imageSortKey, sortDir]
   );
 
   // 收藏记录可能落在 folders 或 albums（kind 只影响分组），取消时按 id/路径在三组里都删。
@@ -128,12 +153,23 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
     }
   };
 
+  const onImageDeleted = ({ path }) => {
+    setData((current) => {
+      if (!current?.images?.some((image) => image.path === path)) return current;
+      return { ...current, images: current.images.filter((image) => image.path !== path) };
+    });
+  };
+
+  useEffect(() => {
+    if (images.length === 0) setViewerIndex(null);
+  }, [images.length]);
+
   const countText = data
     ? (tab === 'folders' ? `${folders.length} 个收藏` : `${images.length} 张图片`)
     : '读取中…';
 
   const openFolder = (item) => {
-    if (!item.sourceId || typeof item.relativePath !== 'string') return;
+    if (!hasFavoriteFolderLocation(item)) return;
     onOpenFolder?.(item);
   };
 
@@ -145,11 +181,11 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
         count={countText}
         controls={(
           <>
-            <select className="ctrl-select" aria-label="排序" value={sortKey}
+            <select className="ctrl-select" aria-label="排序" value={tab === 'folders' ? sortKey : imageSortKey}
               onChange={(event) => setSortKey(event.target.value)}>
               <option value="addedAt">收藏时间</option>
               <option value="name">名称</option>
-              <option value="imageCount">张数</option>
+              {tab === 'folders' ? <option value="imageCount">张数</option> : null}
             </select>
             <button
               className="icon-button"
@@ -191,7 +227,7 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
             <div className="fav-scroll">
               <div className="card-grid">
                 {folders.map((item) => {
-                  const broken = !item.sourceId || typeof item.relativePath !== 'string';
+                  const broken = !hasFavoriteFolderLocation(item);
                   const samples = coverSamples(item);
                   const single = item.kind === 'photoSet' || item.kind === 'album';
                   return (
@@ -286,20 +322,13 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
         )}
       </div>
       <StatusBar left={countText} right={STATUS_HINTS} />
-      {viewerIndex !== null && images[viewerIndex] ? (
+      {viewerIndex !== null && images.length > 0 ? (
         <ImageViewer
-          images={images.map((image) => ({
-            path: image.path,
-            name: image.name,
-            size: image.size,
-            lastModified: image.lastModified
-          }))}
+          images={images.map(withAlbumDetails)}
           initialIndex={viewerIndex}
           title="图片收藏"
-          albumPath=""
-          albumName="图片收藏"
           onClose={() => setViewerIndex(null)}
-          onDeleted={() => {}}
+          onDeleted={onImageDeleted}
         />
       ) : null}
     </>

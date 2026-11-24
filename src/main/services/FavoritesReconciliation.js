@@ -271,6 +271,11 @@ function createReconciliationPlan({ favorites, sources, scanRoots, fsApi = fs })
     if (!image?.path || fsApi.existsSync(image.path)) continue;
 
     const name = path.basename(image.path);
+    const expectedSize = Number.isFinite(image.size) && image.size > 0 ? image.size : null;
+    const sameName = index.filesByBasename.get(name) || [];
+    const candidates = expectedSize === null
+      ? sameName
+      : sameName.filter((candidate) => candidate.size === expectedSize);
     const albumResolution = resolveAlbumPath(image.albumPath);
     let selectedPath = null;
     let reason = null;
@@ -278,7 +283,10 @@ function createReconciliationPlan({ favorites, sources, scanRoots, fsApi = fs })
     if (albumResolution && image.albumPath) {
       const relativePath = path.relative(image.albumPath, image.path);
       const relativeCandidate = path.join(albumResolution.newPath, relativePath);
-      if (!relativePath.startsWith('..') && fsApi.existsSync(relativeCandidate)) {
+      const matches = expectedSize === null
+        ? fsApi.existsSync(relativeCandidate)
+        : candidates.some((candidate) => candidate.path === relativeCandidate);
+      if (!relativePath.startsWith('..') && matches) {
         selectedPath = relativeCandidate;
         reason = albumResolution.reason === 'normalizedParentDate'
           ? 'normalizedParentDate'
@@ -286,7 +294,6 @@ function createReconciliationPlan({ favorites, sources, scanRoots, fsApi = fs })
       }
     }
 
-    let candidates = index.filesByBasename.get(name) || [];
     if (!selectedPath && albumResolution) {
       const inAlbum = candidates.filter((candidate) => (
         candidate.path.startsWith(`${albumResolution.newPath}${path.sep}`)
@@ -299,19 +306,9 @@ function createReconciliationPlan({ favorites, sources, scanRoots, fsApi = fs })
       }
     }
 
-    const expectedSize = Number.isFinite(image.size) && image.size > 0 ? image.size : null;
-    if (!selectedPath && expectedSize !== null) {
-      const sizeMatches = candidates.filter((candidate) => candidate.size === expectedSize);
-      if (sizeMatches.length === 1) {
-        selectedPath = sizeMatches[0].path;
-        reason = 'filenameAndSize';
-      }
-      if (sizeMatches.length > 0) candidates = sizeMatches;
-    }
-
     if (!selectedPath && candidates.length === 1) {
       selectedPath = candidates[0].path;
-      reason = 'filenameUnique';
+      reason = expectedSize === null ? 'filenameUnique' : 'filenameAndSize';
     }
 
     if (!selectedPath) {

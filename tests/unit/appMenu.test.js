@@ -33,7 +33,7 @@ describe('应用菜单', () => {
     expect(byAccel['CmdOrCtrl+F'].label).toBe('聚焦搜索');
     expect(byAccel['CmdOrCtrl+='].label).toBe('放大图片');
     expect(byAccel['CmdOrCtrl+-'].label).toBe('缩小图片');
-    expect(byAccel['CmdOrCtrl+0'].label).toBe('实际大小');
+    expect(byAccel['CmdOrCtrl+0'].label).toBe('适应窗口');
   });
 
   test('不再有系统的关闭窗口/重载/网页缩放项，避免抢键', () => {

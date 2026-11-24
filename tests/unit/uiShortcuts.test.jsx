@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { SHORTCUTS, HELP_GROUPS, helpRowsFor, statusHint } from '../../src/ui/data/shortcuts';
+import { loadSettings, SETTINGS_STORAGE_KEY } from '../../src/ui/data/settings';
 import SettingsPage from '../../src/ui/features/settings/SettingsPage';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 
@@ -76,6 +77,25 @@ describe('快捷键单一事实源', () => {
 });
 
 describe('设置窗口 · 快捷键帮助页', () => {
+  test('保存单项设置不会覆盖打开窗口后写入的其他字段', async () => {
+    installMock();
+    const original = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const store = (settings) => window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    try {
+      store({ ...loadSettings(), theme: 'auto', showFilename: true });
+      render(<SettingsPage />);
+
+      // Another window has written to storage, but this window hasn't handled its event yet.
+      store({ ...loadSettings(), showFilename: false, zoomStep: 0.4 });
+      await userEvent.click(screen.getByRole('button', { name: '暗色' }));
+
+      expect(loadSettings()).toMatchObject({ theme: 'dark', showFilename: false, zoomStep: 0.4 });
+    } finally {
+      if (original === null) window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
+      else window.localStorage.setItem(SETTINGS_STORAGE_KEY, original);
+    }
+  });
+
   test('有快捷键标签，列出浏览、列表与查看器的键位', async () => {
     installMock();
     render(<SettingsPage />);
@@ -89,6 +109,7 @@ describe('设置窗口 · 快捷键帮助页', () => {
     expect(screen.getByText('E / ⇧⌘]')).toBeInTheDocument();
     expect(screen.getByText('Esc / ⌫')).toBeInTheDocument();
     expect(screen.getByText('随机一张')).toBeInTheDocument();
+    expect(screen.getByText('缩放 / 适应窗口')).toBeInTheDocument();
     // 帮助页说明 Esc 是「上一层」，不再写「取消选中」
     expect(screen.getByText('上一层')).toBeInTheDocument();
     expect(screen.queryByText('取消选中')).not.toBeInTheDocument();

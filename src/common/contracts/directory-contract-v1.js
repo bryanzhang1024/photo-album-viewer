@@ -19,9 +19,9 @@ const RUNTIME_SOURCE_FIELDS = new Set(['sourceId', 'rootPath']);
 const DIRECTORY_REF_FIELDS = new Set(['sourceId', 'relativePath']);
 const SNAPSHOT_FIELDS = new Set([
   'contractVersion', 'ref', 'locator', 'name', 'status', 'observedAt', 'revision',
-  'completeness', 'facts', 'directMedia', 'children', 'approximate'
+  'completeness', 'facts', 'directMedia', 'children', 'approximate', 'mtimeMs'
 ]);
-const LOCATOR_FIELDS = new Set(['absolutePath']);
+const LOCATOR_FIELDS = new Set(['absolutePath', 'realPath']);
 const ROOT_COMPLETENESS_FIELDS = new Set(['entries', 'directMedia', 'children']);
 const CHILD_COMPLETENESS_FIELDS = new Set(['directMedia', 'children']);
 const FACT_FIELDS = new Set(['directMediaCount', 'childDirectoryCount']);
@@ -651,6 +651,7 @@ function validateLocatorAt(value, path, issues) {
   const record = readPlainDataRecord(value, path, issues, LOCATOR_FIELDS);
   if (!record) return null;
   validateRequiredNonEmptyString(record, 'absolutePath', path, issues);
+  if (hasOwn(record, 'realPath')) validateRequiredNonEmptyString(record, 'realPath', path, issues);
   return record;
 }
 
@@ -664,6 +665,7 @@ function validateDirectorySnapshotAt(value, path, issues) {
   validateRequiredEnum(record, 'status', path, DIRECTORY_STATUSES, issues);
   validateRequiredNonNegativeNumber(record, 'observedAt', path, issues);
   validateRequiredNonEmptyString(record, 'revision', path, issues);
+  if (hasOwn(record, 'mtimeMs')) validateRequiredFiniteNumber(record, 'mtimeMs', path, issues);
   const completeness = validateRequiredObjectField(
     record,
     'completeness',

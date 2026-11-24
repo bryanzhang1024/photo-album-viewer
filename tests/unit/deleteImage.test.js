@@ -28,6 +28,26 @@ describe('trash image IPC', () => {
     expect(electron.shell.trashItem).toHaveBeenCalledWith(path.resolve(filePath));
   });
 
+  test('the single-file channel used for batch deletes cleans up only successful trash operations', async () => {
+    const { electron } = setupMainProcess();
+    const { removeTrashedImages } = require('../../src/main/services/FavoritesService');
+    const moved = '/photos/trip/moved.jpg';
+    const failed = '/photos/trip/failed.jpg';
+    electron.shell.trashItem.mockResolvedValueOnce().mockRejectedValueOnce(new Error('trash unavailable'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      expect(await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, moved)).toMatchObject({ success: true });
+      expect(await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, failed)).toMatchObject({ success: false });
+      expect(removeTrashedImages).toHaveBeenCalledTimes(1);
+      expect(removeTrashedImages).toHaveBeenCalledWith([moved]);
+      expect(electron.shell.trashItem.mock.invocationCallOrder[0])
+        .toBeLessThan(removeTrashedImages.mock.invocationCallOrder[0]);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   test('rejects a non-image file before moving it to trash', async () => {
     const { electron } = setupMainProcess();
 

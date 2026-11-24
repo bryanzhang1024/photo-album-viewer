@@ -52,6 +52,69 @@ describe('App · 标签页与照片来源', () => {
     return within(screen.getByLabelText('侧栏'));
   }
 
+  test.each([false, true])('从收藏进 Cos 套图并可切下一套（普通来源已登记：%s）', async (hasSource) => {
+    const { invoke } = installElectronMock({ sources: hasSource ? [SOURCE_A] : [] });
+    const baseInvoke = invoke.getMockImplementation();
+    invoke.mockImplementation(async (channel, payload, ...args) => {
+      if (channel === 'load-favorites') return {
+        albums: [{
+          id: 'cos-favorite',
+          kind: 'photoSet',
+          path: '/A/firefly',
+          name: '收藏的 Cos 套图',
+          cosSetId: 'firefly',
+          ...(hasSource ? { sourceId: SOURCE_A.sourceId, relativePath: 'firefly' } : {})
+        }]
+      };
+      if (channel === 'cos-get-set-images') return { images: [], totalCount: 0 };
+      if (channel === 'cos-get-set') return { id: payload, displayName: payload === 'firefly' ? '流萤套图' : '下一套作品' };
+      if (channel === 'cos-list-set-ids') return ['firefly', 'next'];
+      return baseInvoke(channel, payload, ...args);
+    });
+    render(<App />);
+
+    await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+    const favorite = await screen.findByText('收藏的 Cos 套图');
+    expect(screen.queryByText('位置不可用')).not.toBeInTheDocument();
+    await userEvent.click(favorite);
+
+    expect(await screen.findByText('流萤套图')).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith('cos-get-set-images', 'firefly', expect.any(Object));
+    const next = screen.getByRole('button', { name: '下一套' });
+    await waitFor(() => expect(next).toBeEnabled());
+    await userEvent.click(next);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-get-set-images', 'next', expect.any(Object)));
+  });
+
+  test('旧收藏仍按普通来源打开，不尝试把路径解释成 Cos 套图', async () => {
+    const { invoke } = installElectronMock();
+    const baseInvoke = invoke.getMockImplementation();
+    invoke.mockImplementation(async (channel, payload) => {
+      if (channel === 'load-favorites') return {
+        albums: [{
+          id: 'legacy-favorite',
+          kind: 'photoSet',
+          path: '/A/legacy',
+          name: '旧收藏',
+          sourceId: SOURCE_A.sourceId,
+          relativePath: 'legacy'
+        }]
+      };
+      return baseInvoke(channel, payload);
+    });
+    render(<App />);
+
+    await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+    await userEvent.click(await screen.findByText('旧收藏'));
+
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(
+      'get-directory-level-v1', expect.objectContaining({
+        ref: { sourceId: SOURCE_A.sourceId, relativePath: 'legacy' }
+      })
+    ));
+    expect(invoke.mock.calls.some(([channel]) => channel === 'cos-get-set-images')).toBe(false);
+  });
+
   test('关闭标签后回到剩下的那个标签，关掉最后一个会留下一个空白标签', async () => {
     installElectronMock();
     render(<App />);
@@ -108,6 +171,36 @@ describe('App · 标签页与照片来源', () => {
     expect(calls.some(([channel, payload]) => (
       channel === 'remove-source-root-v1' && payload.sourceId === 'src_a'
     ))).toBe(true);
+  });
+
+  test('窄窗口手动展开侧栏后保持展开，拉宽时按默认规则恢复', async () => {
+    const originalWidth = window.innerWidth;
+    window.innerWidth = 1200;
+    try {
+      installElectronMock();
+      render(<App />);
+      const sidebar = screen.getByLabelText('侧栏');
+      const resize = (width) => {
+        window.innerWidth = width;
+        window.dispatchEvent(new Event('resize'));
+      };
+
+      expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+      resize(1000);
+      await screen.findByRole('button', { name: '显示侧栏' });
+      await userEvent.click(screen.getByRole('button', { name: '显示侧栏' }));
+      expect(sidebar).toHaveAttribute('data-collapsed', 'false');
+      await userEvent.click(screen.getByRole('button', { name: '隐藏侧栏' }));
+      expect(sidebar).toHaveAttribute('data-collapsed', 'true');
+
+      resize(1200);
+      await waitFor(() => expect(sidebar).toHaveAttribute('data-collapsed', 'false'));
+      await userEvent.click(screen.getByRole('button', { name: '隐藏侧栏' }));
+      resize(1500);
+      await waitFor(() => expect(sidebar).toHaveAttribute('data-collapsed', 'true'));
+    } finally {
+      window.innerWidth = originalWidth;
+    }
   });
 
   test('前进后退按钮在初始状态下是禁用的', async () => {

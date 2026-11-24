@@ -45,6 +45,20 @@ describe('thumbnail consumers', () => {
     );
   }
 
+  test.each([
+    { rootPath: '/photos', relativePath: 'cover.jpg' },
+    { absolutePath: imagePath }
+  ])('reloads a mounted thumbnail when its file mtime changes: %j', async (location) => {
+    const nextUrl = 'thumbnail-protocol://updated.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockResolvedValueOnce(nextUrl);
+    const { container, rerender } = render(<Thumb {...location} mtimeMs={100} />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl));
+    rerender(<Thumb {...location} lastModified={200} />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', nextUrl));
+    expect(api.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.GET_THUMBNAIL))
+      .toEqual([[CHANNELS.GET_THUMBNAIL, imagePath, 0, 100], [CHANNELS.GET_THUMBNAIL, imagePath, 0, 200]]);
+  });
+
   test('only cancels when the last folder or Cos card for the same path unmounts', async () => {
     const pending = deferred();
     api.invoke.mockImplementation((channel) => {
@@ -152,6 +166,24 @@ describe('disk thumbnail cache', () => {
     cacheStat.resolve(Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' })));
     await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
     expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  test('versioned requests reuse disk cache but regenerate for a changed, even older, source mtime', async () => {
+    const source = path.join(dir, 'cover.jpg');
+    await sharp({ create: { width: 5, height: 5, channels: 3, background: 'red' } }).jpeg().toFile(source);
+    const firstVersion = (await fs.promises.stat(source)).mtimeMs;
+    const first = await thumbnailService.generateThumbnail(source, 300, 300, 0, firstVersion);
+    expect(first).toMatch(/^thumbnail-protocol:/);
+    await expect(thumbnailService.generateThumbnail(source, 300, 300, 0, firstVersion)).resolves.toBe(first);
+
+    await sharp({ create: { width: 5, height: 5, channels: 3, background: 'blue' } }).jpeg().toFile(source);
+    await fs.promises.utimes(source, new Date(1_000_000), new Date(1_000_000));
+    const secondVersion = (await fs.promises.stat(source)).mtimeMs;
+    const next = await thumbnailService.generateThumbnail(source, 300, 300, 0, secondVersion);
+    expect(next).toMatch(/^thumbnail-protocol:/);
+    expect(next).not.toBe(first);
+    const { data } = await sharp(path.join(thumbnailService.cacheDir, next.split('://')[1])).raw().toBuffer({ resolveWithObject: true });
+    expect(data[2]).toBeGreaterThan(data[0]);
   });
 
   test('reuses a readable cache file when the source is offline', async () => {

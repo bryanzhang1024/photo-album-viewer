@@ -25,6 +25,7 @@ export default function FolderList({
   otherFiles = [],
   rootPath,
   selectedKey,
+  scrollToIndex,
   onSelect,
   onOpen,
   onOpenFile,
@@ -33,6 +34,8 @@ export default function FolderList({
   onSort
 }) {
   const ref = useRef(null);
+  const headRef = useRef(null);
+  const completedJump = useRef(null);
   const [size, setSize] = useState({ h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
 
@@ -49,17 +52,33 @@ export default function FolderList({
   const filesTop = PAD_TOP + items.length * ROW_HEIGHT + (otherFiles.length > 0 ? SECTION_HEAD : 0);
   const total = filesTop + otherFiles.length * ROW_HEIGHT + 8;
   const scrollItems = [...items, ...otherFiles.map((file) => ({ ...file, key: `file:${file.name}` }))];
+  const offsetForIndex = (index) => index < items.length
+    ? PAD_TOP + index * ROW_HEIGHT
+    : filesTop + (index - items.length) * ROW_HEIGHT;
   const rememberScroll = useScrollMemory(ref, {
     slot: 'list', items: scrollItems,
     indexAtOffset: (top) => top >= filesTop
       ? items.length + Math.floor((top - filesTop) / ROW_HEIGHT)
       : Math.floor(Math.max(0, top - PAD_TOP) / ROW_HEIGHT),
-    offsetForIndex: (index) => index < items.length
-      ? PAD_TOP + index * ROW_HEIGHT
-      : filesTop + (index - items.length) * ROW_HEIGHT,
+    offsetForIndex,
     ready: size.h > 0,
     onRestore: setScrollTop
   });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const index = scrollToIndex?.index;
+    if (!el || size.h <= 0 || completedJump.current === scrollToIndex
+      || !Number.isInteger(index) || index < 0 || index >= scrollItems.length) return;
+    const headerHeight = headRef.current?.offsetHeight || 0;
+    const top = headerHeight + offsetForIndex(index);
+    const nextTop = top < el.scrollTop + headerHeight
+      ? top - headerHeight
+      : Math.max(el.scrollTop, top + ROW_HEIGHT - size.h);
+    el.scrollTop = Math.max(0, Math.min(nextTop, el.scrollHeight - size.h));
+    setScrollTop(el.scrollTop);
+    completedJump.current = scrollToIndex;
+  }, [scrollToIndex, size.h, filesTop, items.length, scrollItems.length]);
+
   const first = Math.max(0, Math.floor((scrollTop - PAD_TOP) / ROW_HEIGHT) - 5);
   const last = Math.min(items.length + otherFiles.length, Math.ceil((scrollTop + size.h) / ROW_HEIGHT) + 5);
 
@@ -78,7 +97,7 @@ export default function FolderList({
           onDoubleClick={() => onOpen?.(item)}
         >
           <div className="c-name">
-            {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} className="row-thumb" />}
+            {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} className="row-thumb" />}
             <span>{item.name}</span>
           </div>
           {isPhotoLayer ? (
@@ -135,7 +154,7 @@ export default function FolderList({
         rememberScroll(event.currentTarget);
       }}
     >
-      <div className="list-head folder-list-head" role="row">
+      <div ref={headRef} className="list-head folder-list-head" role="row">
         {(isPhotoLayer ? [
           { label: '名称', field: 'name' },
           { label: '大小 / 类型', field: 'size' },

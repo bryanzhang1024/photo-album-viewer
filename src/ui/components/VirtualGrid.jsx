@@ -97,10 +97,18 @@ export default function VirtualGrid({
     const target = typeof scrollToIndex === 'object' ? scrollToIndex?.index : scrollToIndex;
     if (!Number.isInteger(target) || target < 0 || completedJump.current === scrollToIndex || loadingMore || !size.w) return;
     if (target >= items.length && hasMore) { onLoadMore?.(); return; }
+    if (target >= items.length && scrollToIndex?.align === 'nearest') return;
     const el = ref.current;
     if (!el) return;
     const top = Math.max(0, rowTop(rowForIndex(Math.min(target, items.length - 1))) - (boundary === target ? 30 : 0));
-    el.scrollTop = Math.min(top, el.scrollHeight - el.clientHeight);
+    let nextTop = top;
+    if (scrollToIndex?.align === 'nearest') {
+      const bottom = top + rowHeight - gapY;
+      if (top >= el.scrollTop) {
+        nextTop = Math.max(el.scrollTop, Math.min(top, bottom - el.clientHeight));
+      }
+    }
+    el.scrollTop = Math.max(0, Math.min(nextTop, el.scrollHeight - el.clientHeight));
     setScrollTop(el.scrollTop);
     completedJump.current = scrollToIndex;
   }, [scrollToIndex, items.length, hasMore, loadingMore, size.w, size.h, onLoadMore]);

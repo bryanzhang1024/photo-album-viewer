@@ -65,6 +65,8 @@ export default function ImageViewer({
     : images.findIndex((item) => item.path === position.path);
   const safeIndex = trackedIndex >= 0 ? trackedIndex : Math.max(0, Math.min(position.index, images.length - 1));
   const current = images[safeIndex];
+  const currentAlbumPath = current?.albumPath || albumPath;
+  const currentAlbumName = current?.albumName || albumName;
   const next = dual ? images[safeIndex + 1] : null;
   const displayTotal = Number.isFinite(totalCount) && totalCount > images.length ? totalCount : images.length;
 
@@ -149,7 +151,7 @@ export default function ImageViewer({
         return;
       }
       setWrapNotice('已到开头，已回到最后一张');
-      selectImage(Math.max(0, total - step));
+      selectImage(total - 1 - ((total - 1) % step));
     } else {
       selectImage(target);
     }
@@ -267,7 +269,7 @@ export default function ImageViewer({
   const toggleFavorite = async () => {
     if (!current) return;
     try {
-      await toggleImageFavorite(current, albumPath, albumName);
+      await toggleImageFavorite(current, currentAlbumPath, currentAlbumName);
       const fresh = await loadFavorites();
       applyFavorites(fresh);
     } catch (error) {
@@ -343,10 +345,23 @@ export default function ImageViewer({
   keyActionsRef.current = {
     close, go, infoOpen, copyCurrent, toggleFullscreen, rotateBy,
     zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent,
-    randomImage: () => {
-      if (images.length < 2) return;
-      const offset = 1 + Math.floor(Math.random() * (images.length - 1));
-      selectImage((safeIndex + offset) % images.length);
+    randomImage: async () => {
+      const canLoad = hasMore && typeof onLoadMore === 'function';
+      const count = canLoad ? displayTotal : images.length;
+      if (count < 2) return;
+      const offset = 1 + Math.floor(Math.random() * (count - 1));
+      const target = (safeIndex + offset) % count;
+      if (target < images.length) {
+        selectImage(target);
+        return;
+      }
+      const pending = { path: current?.path, dual, target };
+      pendingAdvanceRef.current = pending;
+      try {
+        // Paged callers can load through this absolute index rather than just the next page.
+        if (await onLoadMore(target) !== false) return;
+      } catch { /* Keep showing the current photo if loading fails. */ }
+      if (pendingAdvanceRef.current === pending) pendingAdvanceRef.current = null;
     }
   };
 
@@ -442,7 +457,7 @@ export default function ImageViewer({
       <div className="viewer-top">
         <button className="icon-button" type="button" aria-label="关闭" title="关闭查看器（Esc）"
           onClick={close}><ChevronLeftIcon /></button>
-        <div className="viewer-title" title={albumPath}>
+        <div className="viewer-title" title={currentAlbumPath}>
           {current.name} <span>· {safeIndex + 1}{dual && next ? `–${safeIndex + 2}` : ''} / {displayTotal}</span>
         </div>
         <div className="viewer-top-right">
@@ -513,12 +528,12 @@ export default function ImageViewer({
           <div className="vi-head">图片信息</div>
           <dl>
             <dt>文件名</dt><dd>{current.name}</dd>
-            <dt>所属</dt><dd>{albumName || title || '—'}</dd>
+            <dt>所属</dt><dd>{currentAlbumName || title || '—'}</dd>
             <dt>大小</dt><dd>{formatSize(current.size)}</dd>
             <dt>尺寸</dt><dd>{naturalSize ? `${naturalSize.width} × ${naturalSize.height}` : '—'}</dd>
             <dt>修改时间</dt><dd>{formatDate(current.lastModified || current.mtimeMs)}</dd>
             <dt>序号</dt><dd>{safeIndex + 1} / {displayTotal}</dd>
-            <dt>位置</dt><dd className="path">{albumPath}</dd>
+            <dt>位置</dt><dd className="path">{currentAlbumPath}</dd>
           </dl>
         </aside>
       ) : null}
@@ -528,7 +543,7 @@ export default function ImageViewer({
         <span className="viewer-zoom">{Math.round(zoom * 100)}%</span>
         <button className="icon-button" type="button" aria-label="放大" title="放大（+、⌘滚轮或单击图片）" onClick={zoomIn}>＋</button>
         <span className="viewer-sep" />
-        <button className="icon-button" type="button" aria-label="旋转" title="旋转 90°（E / R）" onClick={() => rotateBy(1)}><RotateIcon /></button>
+        <button className="icon-button" type="button" aria-label="旋转" title="旋转 90°（E / Q）" onClick={() => rotateBy(1)}><RotateIcon /></button>
         <button className={`icon-button${dual ? ' active' : ''}`} type="button" aria-label="双页" title="双页查看（V）" aria-pressed={dual}
           onClick={() => setDual((value) => !value)}><DualPageIcon /></button>
         <button className="icon-button" type="button" aria-label="适应窗口" title="适应窗口：缩放到能看全整张（100%）"

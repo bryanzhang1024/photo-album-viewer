@@ -1,9 +1,9 @@
 /** @jest-environment node */
 
 const {
+  createFolderLaunchTarget,
   createNavigationTargetForSource,
-  createVirtualComputerRootResponse,
-  ensureComputerRootSource
+  createVirtualComputerRootResponse
 } = require('../../../src/main/services/ComputerRootNavigationService');
 
 const SOURCE_ID = 'src_11111111-1111-4111-8111-111111111111';
@@ -18,45 +18,25 @@ const createSource = (overrides = {}) => ({
 });
 
 describe('ComputerRootNavigationService', () => {
-  test('creates the macOS computer root when it is missing', async () => {
-    const source = createSource();
+  test('launches --folder at the registered folder itself without authorizing ancestors', async () => {
+    const folder = '/Volumes/Photos/Private Album';
     const sourceRootService = {
-      listSourceRoots: jest.fn().mockResolvedValue([]),
-      saveSourceRoot: jest.fn().mockResolvedValue({ source, created: true })
+      saveSourceRoot: jest.fn().mockResolvedValue({ source: createSource({ rootPath: folder }) })
     };
-
-    await expect(ensureComputerRootSource(sourceRootService, 'darwin')).resolves.toBe(source);
-    expect(sourceRootService.saveSourceRoot).toHaveBeenCalledWith({
-      sourceId: null,
-      rootPath: '/',
-      label: '电脑'
-    });
+    const registerApprovedRoot = jest.fn().mockResolvedValue(true);
+    await expect(createFolderLaunchTarget(folder, { sourceRootService, registerApprovedRoot }))
+      .resolves.toMatchObject({ sourceId: SOURCE_ID, relativePath: '', viewMode: 'browse' });
+    expect(registerApprovedRoot.mock.calls).toEqual([[folder, { directoryOnly: true }]]);
+    expect(sourceRootService.saveSourceRoot.mock.calls)
+      .toEqual([[{ sourceId: null, rootPath: folder, label: null }]]);
   });
 
-  test('keeps the sourceId and updates an existing root label', async () => {
-    const existing = createSource({ label: '/' });
-    const updated = createSource();
-    const sourceRootService = {
-      listSourceRoots: jest.fn().mockResolvedValue([existing]),
-      saveSourceRoot: jest.fn().mockResolvedValue({ source: updated, created: false })
-    };
-
-    await expect(ensureComputerRootSource(sourceRootService, 'darwin')).resolves.toBe(updated);
-    expect(sourceRootService.saveSourceRoot).toHaveBeenCalledWith({
-      sourceId: SOURCE_ID,
-      rootPath: '/',
-      label: '电脑'
-    });
-  });
-
-  test('does not create a computer root outside macOS', async () => {
-    const sourceRootService = {
-      listSourceRoots: jest.fn(),
-      saveSourceRoot: jest.fn()
-    };
-
-    await expect(ensureComputerRootSource(sourceRootService, 'linux')).resolves.toBeNull();
-    expect(sourceRootService.listSourceRoots).not.toHaveBeenCalled();
+  test('does not create a source for a folder that could not be approved', async () => {
+    const sourceRootService = { saveSourceRoot: jest.fn() };
+    await expect(createFolderLaunchTarget('/', {
+      sourceRootService,
+      registerApprovedRoot: async () => false
+    })).resolves.toBeNull();
     expect(sourceRootService.saveSourceRoot).not.toHaveBeenCalled();
   });
 

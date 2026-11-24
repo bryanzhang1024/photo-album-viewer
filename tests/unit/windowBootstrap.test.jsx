@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
+import { getBrowseWindowStartup } from '../../src/ui/App';
 import {
   HashRouter,
   Route,
@@ -45,6 +46,15 @@ describe('window HashRouter bootstrap', () => {
   test('rejects a legacy initialPath launch target', () => {
     expect(() => buildWindowUrl('http://localhost:3000/', '/Photos/旅行 100%'))
       .toThrow('Invalid window launch target');
+  });
+
+  test('a cold --folder launch opens its source root without restoring the regular tab session', () => {
+    const target = createNavigationTargetV1({ relativePath: '', viewMode: 'browse', initialMediaRelativePath: null });
+    const url = new URL(buildWindowUrl('http://localhost:3000/', target));
+    expect(getBrowseWindowStartup(url)).toEqual({
+      ephemeral: true,
+      initialLocation: { kind: 'folder', sourceId: target.sourceId, relativePath: '' }
+    });
   });
 
   test('exposes a generated canonical sourceId through useLocation.search', () => {

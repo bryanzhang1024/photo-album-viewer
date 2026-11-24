@@ -1,4 +1,5 @@
 import { invoke, CHANNELS } from './ipc';
+import { getFavoriteCosSetId } from '../../common/favorite-locator';
 
 /**
  * 收藏 identity 统一为「绝对路径」：folders 与 albums 两个数组里的同路径记录
@@ -18,9 +19,11 @@ function mergeFolderCollections(data) {
       byPath.set(entry.path, entry);
       return;
     }
+    const cosSetId = getFavoriteCosSetId(entry) || getFavoriteCosSetId(existing);
     byPath.set(entry.path, {
       ...existing,
       ...entry,
+      ...(cosSetId ? { cosSetId } : {}),
       imageCount: Math.max(existing.imageCount || 0, entry.imageCount || 0),
       previewImages: (entry.previewImages?.length || 0) >= (existing.previewImages?.length || 0)
         ? entry.previewImages
@@ -134,7 +137,7 @@ export function isFolderFavorited(favorites, folderPath) {
 export const isAlbumFavorited = isFolderFavorited;
 
 /**
- * 切换文件夹/相簿收藏。entry: { path, name, kind, imageCount, previewImages, previewImagePath }
+ * 切换文件夹/相簿收藏。Cos 套图额外提供 cosSetId，普通文件夹不需要。
  * kind 只影响分组展示：只有图片的目录用 'photoSet'，有子文件夹的用 'folder'。
  */
 export async function toggleFolderFavorite(entry) {
@@ -151,10 +154,12 @@ export async function toggleFolderFavorite(entry) {
     }
 
     const kind = entry.kind === 'photoSet' ? 'photoSet' : 'folder';
+    const cosSetId = getFavoriteCosSetId(entry);
     const record = {
       id: `${kind}_${Date.now()}`,
       kind,
       path: entry.path,
+      ...(cosSetId ? { cosSetId } : {}),
       name: entry.name,
       imageCount: entry.imageCount || 0,
       previewImages: entry.previewImages || [],

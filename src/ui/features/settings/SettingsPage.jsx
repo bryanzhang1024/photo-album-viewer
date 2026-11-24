@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
-  loadSettings, saveSettings, applyTheme, getCacheStats, clearThumbnailCache, formatBytes
+  saveSettings, applyTheme, getCacheStats, clearThumbnailCache, formatBytes
 } from '../../data/settings';
+import useSettings from '../../hooks/useSettings';
 import { getStatus, refresh } from '../../data/cos';
 import { HELP_GROUPS, helpRowsFor } from '../../data/shortcuts';
 import './settings.css';
@@ -47,15 +48,12 @@ function Switch({ checked, onChange }) {
 /** 独立的设置窗口（760×560），四个标签，读写与旧界面同一份设置。 */
 export default function SettingsPage() {
   const [tab, setTab] = useState(0);
-  const [settings, setSettings] = useState(() => loadSettings());
+  const settings = useSettings();
   const [cache, setCache] = useState(null);
   const [cosStatus, setCosStatus] = useState(null);
 
   const update = (key, value) => {
-    const next = { ...settings, [key]: value };
-    setSettings(next);
-    saveSettings(next);
-    if (key === 'theme') applyTheme(value);
+    saveSettings({ [key]: value });
   };
 
   useEffect(() => {
@@ -74,8 +72,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     applyTheme(settings.theme);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [settings.theme]);
 
   const loadCache = () => {
     getCacheStats().then(setCache).catch(() => setCache(null));

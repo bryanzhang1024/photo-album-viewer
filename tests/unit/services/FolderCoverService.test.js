@@ -90,6 +90,20 @@ describe('FolderCoverService', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  test('目录时间改变时不会从兜底缓存返回已删除的图片', async () => {
+    const root = makeTree(['容器/old.jpg', '容器/子/new.jpg']);
+    try {
+      const service = createFolderCoverService();
+      const first = await service.findCover(root, '容器', 100);
+      expect(first.samples).toContain('容器/old.jpg');
+      fs.unlinkSync(path.join(root, '容器/old.jpg'));
+      await expect(service.findCover(root, '容器', 200))
+        .resolves.toMatchObject({ samples: ['容器/子/new.jpg'] });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('目录不存在时返回空样本而不是抛错', async () => {
     const service = createFolderCoverService();
     await expect(service.findCover('/tmp/pav-not-exist-xyz', '子')).resolves.toMatchObject({

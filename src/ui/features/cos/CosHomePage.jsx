@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint from '../../hooks/useBreakpoint';
 import StatusBar from '../../shell/StatusBar';
@@ -35,25 +35,55 @@ export default function CosHomePage({ onNavigate }) {
   const [error, setError] = useState('');
   const [recent, setRecent] = useState([]);
   const [covers, setCovers] = useState({});
+  const statusRequest = useRef(0);
 
-  const loadStatus = () => {
-    getStatus()
-      .then((value) => setStatus(value))
-      .catch((reason) => setError(reason?.message || 'Cos 图库初始化失败'));
-  };
+  const loadStatus = useCallback(async () => {
+    const request = ++statusRequest.current;
+    try {
+      const value = await getStatus();
+      if (request !== statusRequest.current) return;
+      setStatus(value);
+      setError('');
+    } catch (reason) {
+      if (request === statusRequest.current) setError(reason?.message || 'Cos 图库初始化失败');
+    }
+  }, []);
+
+  const runRefresh = useCallback(async () => {
+    try {
+      await refresh();
+      await loadStatus();
+    } catch (reason) {
+      window.alert(reason?.message || '刷新索引失败');
+    } finally {
+      setProgress(null);
+    }
+  }, [loadStatus]);
 
   useEffect(() => {
     loadStatus();
-    const off = window.electronAPI?.on?.(CHANNELS.COS_INDEX_PROGRESS, (payload) => {
+    const api = window.electronAPI;
+    const onProgress = (payload) => {
       setProgress(payload?.done ? null : payload);
       if (payload?.done) loadStatus();
-    });
-    return () => {
-      if (typeof off === 'function') off();
-      else window.electronAPI?.removeListener?.(CHANNELS.COS_INDEX_PROGRESS);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const onLibraryUpdated = (payload) => {
+      if (payload?.refreshing) return;
+      setProgress(null);
+      loadStatus();
+    };
+    const offProgress = api?.on?.(CHANNELS.COS_INDEX_PROGRESS, onProgress);
+    const offUpdated = api?.on?.(CHANNELS.COS_LIBRARY_UPDATED, onLibraryUpdated);
+    window.addEventListener('pav:refresh', runRefresh);
+    return () => {
+      statusRequest.current += 1;
+      window.removeEventListener('pav:refresh', runRefresh);
+      if (typeof offProgress === 'function') offProgress();
+      else api?.removeListener?.(CHANNELS.COS_INDEX_PROGRESS, onProgress);
+      if (typeof offUpdated === 'function') offUpdated();
+      else api?.removeListener?.(CHANNELS.COS_LIBRARY_UPDATED, onLibraryUpdated);
+    };
+  }, [loadStatus, runRefresh]);
 
   useEffect(() => {
     if (!status) return undefined;
@@ -82,15 +112,10 @@ export default function CosHomePage({ onNavigate }) {
   const countText = summary
     ? `${Number(summary.setCount).toLocaleString('zh-CN')} 套 · ${Number(summary.imageCount).toLocaleString('zh-CN')} 张图片`
     : error ? '读取失败' : '读取中…';
-
-  const runRefresh = async () => {
-    try {
-      await refresh();
-      loadStatus();
-    } catch (reason) {
-      window.alert(reason?.message || '刷新索引失败');
-    }
-  };
+  const roots = status?.roots || [];
+  const rootReadErrors = (status?.errors || []).filter(item => item.relativePath === '');
+  const indexing = Boolean(progress || status?.state === 'indexing');
+  const indexReadFailed = rootReadErrors.length > 0 || Boolean(status?.refreshError);
 
   const dropRoot = async (root) => {
     const confirmed = window.confirm(`从 Cos 图库移除「${root.label}」？只移除索引配置，不修改磁盘文件。`);
@@ -128,7 +153,7 @@ export default function CosHomePage({ onNavigate }) {
       <div className="folder-body">
         {error ? <div className="folder-state error">{error}</div> : null}
 
-        {progress || status?.state === 'indexing' ? (
+        {indexing ? (
           <div className="cos-banner">
             <span className="cos-spinner" />
             <span>正在建立索引</span>
@@ -137,17 +162,29 @@ export default function CosHomePage({ onNavigate }) {
             <span className="cos-dim">建好后会缓存，下次打开只需几秒</span>
           </div>
         ) : null}
-        {status?.roots?.some((root) => root.status !== 'online') ? (
+        {roots.some(root => root.status !== 'online' && !rootReadErrors.some(item => item.rootId === root.id)) ? (
           <div className="cos-banner offline">
             <span>部分图库根目录离线，相关套图会标记为不可用；接回磁盘后点「刷新索引」即可恢复。</span>
           </div>
         ) : null}
         <div className="cos-scroll">
-          {status && summary && summary.setCount === 0 ? (
+          {indexReadFailed ? (
+            <div className="folder-state error" role="alert">
+              {status?.refreshError && <div>{status.refreshError}</div>}
+              {rootReadErrors.map(item => (
+                <div key={item.rootId}>{roots.find(root => root.id === item.rootId)?.label || '图库根目录'}：{item.message}</div>
+              ))}
+              <button className="btn-primary" type="button" onClick={runRefresh}>重试</button>
+            </div>
+          ) : null}
+          {status && summary?.setCount === 0 && !roots.length ? (
             <div className="folder-state">
               <div>还没有 Cos 索引。添加图库根目录后会开始建立索引。</div>
               <button className="btn-primary" type="button" onClick={addRoot}>添加根目录</button>
             </div>
+          ) : null}
+          {summary?.setCount === 0 && roots.length > 0 && status.state === 'ready' && !indexing && !indexReadFailed ? (
+            <div className="folder-state">暂无可索引的套图</div>
           ) : null}
           <div className="cos-big-grid">
             <BigCard
