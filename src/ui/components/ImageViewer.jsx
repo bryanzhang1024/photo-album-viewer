@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeftIcon, ChevronRightIcon, InfoIcon, RotateIcon, FullscreenIcon, FitIcon,
   DualPageIcon, TrashIcon, HeartIcon, CopyIcon, RevealIcon
@@ -40,7 +40,10 @@ export default function ImageViewer({
   onClose,
   onDeleted
 }) {
-  const [index, setIndex] = useState(() => Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))));
+  const [position, setPosition] = useState(() => {
+    const index = Math.max(0, Math.min(initialIndex, images.length - 1));
+    return { index, path: images[index]?.path };
+  });
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -56,82 +59,101 @@ export default function ImageViewer({
   const [favorites, setFavorites] = useState(null);
   const dragRef = useRef(null);
   const clickRef = useRef(null);
-  const currentPathRef = useRef(images[initialIndex]?.path || null);
   const pendingAdvanceRef = useRef(null);
-  const safeIndex = images.length > 0 ? Math.max(0, Math.min(index, images.length - 1)) : 0;
+  const trackedIndex = images[position.index]?.path === position.path
+    ? position.index
+    : images.findIndex((item) => item.path === position.path);
+  const safeIndex = trackedIndex >= 0 ? trackedIndex : Math.max(0, Math.min(position.index, images.length - 1));
   const current = images[safeIndex];
-  const next = images[safeIndex + 1];
+  const next = dual ? images[safeIndex + 1] : null;
   const displayTotal = Number.isFinite(totalCount) && totalCount > images.length ? totalCount : images.length;
 
-  useEffect(() => {
-    if (current?.path) {
-      currentPathRef.current = current.path;
+  const selectImage = useCallback((index) => {
+    pendingAdvanceRef.current = null;
+    setPosition({ index, path: images[index]?.path });
+  }, [images]);
+
+  useLayoutEffect(() => {
+    const pending = pendingAdvanceRef.current;
+    if (pending && (pending.path !== current?.path || pending.dual !== dual)) {
+      pendingAdvanceRef.current = null;
+    } else if (pending && images.length > pending.target) {
+      selectImage(pending.target);
+      return;
+    } else if (!hasMore) {
+      pendingAdvanceRef.current = null;
     }
+    // Keep the stable path on reorder, using the nearest surviving slot after deletion.
+    if (current && (position.index !== safeIndex || position.path !== current.path)) {
+      setPosition({ index: safeIndex, path: current.path });
+    }
+  }, [current, dual, hasMore, images.length, position, safeIndex, selectImage]);
+
+  useLayoutEffect(() => {
+    setBrokenLeft(false);
+    setNaturalSize(null);
   }, [current?.path]);
 
-  // 列表变更（如续页、删除、外部刷新）时优先按稳定路径保住当前帧
-  useEffect(() => {
-    if (images.length === 0) return;
-    if (pendingAdvanceRef.current !== null && images.length > pendingAdvanceRef.current) {
-      const target = pendingAdvanceRef.current;
-      pendingAdvanceRef.current = null;
-      setIndex(target);
-      setBrokenLeft(false);
-      setBrokenRight(false);
-      return;
-    }
-    const trackedPath = currentPathRef.current;
-    if (trackedPath) {
-      const found = images.findIndex((item) => item.path === trackedPath);
-      if (found >= 0 && found !== index) {
-        setIndex(found);
-        return;
-      }
-    }
-    if (index >= images.length) {
-      setIndex(Math.max(0, images.length - 1));
-    }
-  }, [images, index]);
+  useLayoutEffect(() => {
+    setBrokenRight(false);
+  }, [next?.path]);
+
+  useLayoutEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setRotation(0);
+  }, [current?.path, next?.path]);
 
   useEffect(() => {
     document.body.classList.add('viewer-open');
     return () => document.body.classList.remove('viewer-open');
   }, []);
 
+  const applyFavorites = useCallback((nextFavorites) => {
+    setFavorites((currentFavorites) => (
+      nextFavorites && (nextFavorites.version ?? 0) >= (currentFavorites?.version ?? 0)
+        ? nextFavorites
+        : currentFavorites
+    ));
+  }, []);
+
   useEffect(() => {
     let alive = true;
-    loadFavorites().then((data) => { if (alive) setFavorites(data); }).catch(() => { if (alive) setFavorites(null); });
-    const off = subscribeFavorites((nextFavs) => { if (alive) setFavorites(nextFavs); });
+    loadFavorites().then((data) => { if (alive) applyFavorites(data); }).catch(() => {});
+    const off = subscribeFavorites(applyFavorites);
     return () => {
       alive = false;
       off();
     };
-  }, []);
+  }, [applyFavorites]);
 
   const go = useCallback((delta) => {
     const step = dual ? 2 : 1;
     const total = Math.max(1, images.length);
     const target = safeIndex + delta * step;
-    if (delta > 0 && target >= total && hasMore && typeof onLoadMore === 'function') {
-      pendingAdvanceRef.current = total;
-      onLoadMore();
+    pendingAdvanceRef.current = null;
+    if (target >= total && hasMore) {
+      if (typeof onLoadMore === 'function') {
+        pendingAdvanceRef.current = { path: current?.path, dual, target: images.length };
+        onLoadMore();
+      }
       return;
     }
-    setBrokenLeft(false);
-    setBrokenRight(false);
     if (target >= total) {
       setWrapNotice('已到末尾，已回到第一张');
-      setIndex(0);
+      selectImage(0);
     } else if (target < 0) {
+      if (hasMore) {
+        setWrapNotice('已到开头，尚未加载全部图片');
+        if (safeIndex > 0) selectImage(0);
+        return;
+      }
       setWrapNotice('已到开头，已回到最后一张');
-      setIndex(Math.max(0, total - step));
+      selectImage(Math.max(0, total - step));
     } else {
-      setIndex(target);
+      selectImage(target);
     }
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-    setRotation(0);
-  }, [dual, images.length, safeIndex, hasMore, onLoadMore]);
+  }, [dual, images.length, safeIndex, current?.path, hasMore, onLoadMore, selectImage]);
 
   useEffect(() => {
     if (!wrapNotice) return undefined;
@@ -247,7 +269,7 @@ export default function ImageViewer({
     try {
       await toggleImageFavorite(current, albumPath, albumName);
       const fresh = await loadFavorites();
-      setFavorites(fresh);
+      applyFavorites(fresh);
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -305,41 +327,31 @@ export default function ImageViewer({
       return;
     }
     const nextCandidate = images[safeIndex + 1] || images[safeIndex - 1] || null;
-    currentPathRef.current = nextCandidate?.path || null;
+    pendingAdvanceRef.current = null;
     onDeleted?.(current);
     if (images.length <= 1) {
       close();
       return;
     }
-    setIndex(Math.min(safeIndex, images.length - 2));
+    setPosition((previous) => previous.path === current.path
+      ? { index: Math.min(safeIndex, images.length - 2), path: nextCandidate?.path }
+      : previous);
   };
 
   // 查看器键位：用 ref 保持最新回调，避免拖图/移动鼠标时反复重绑 window 监听。
   const keyActionsRef = useRef(null);
   keyActionsRef.current = {
     close, go, infoOpen, copyCurrent, toggleFullscreen, rotateBy,
-    zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent, imagesLength: images.length
+    zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent,
+    randomImage: () => {
+      if (images.length < 2) return;
+      const offset = 1 + Math.floor(Math.random() * (images.length - 1));
+      selectImage((safeIndex + offset) % images.length);
+    }
   };
 
   useEffect(() => {
     const isPlainKey = (event) => !event.metaKey && !event.ctrlKey && !event.altKey;
-    const resetView = () => {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      setRotation(0);
-      setBrokenLeft(false);
-      setBrokenRight(false);
-    };
-    const randomImage = () => {
-      const len = keyActionsRef.current.imagesLength;
-      if (len < 2) return;
-      setIndex((value) => {
-        let nextIdx = value;
-        while (nextIdx === value) nextIdx = Math.floor(Math.random() * len);
-        return nextIdx;
-      });
-      resetView();
-    };
     const onKey = (event) => {
       const actions = keyActionsRef.current;
       const key = event.key;
@@ -390,7 +402,7 @@ export default function ImageViewer({
       } else if (lower === 'q') {
         actions.rotateBy(-1);
       } else if (lower === 'r') {
-        randomImage();
+        actions.randomImage();
       } else if (lower === 'c') {
         actions.toggleFavorite();
       } else if (lower === 't') {
@@ -459,7 +471,7 @@ export default function ImageViewer({
                 <div>这张图片无法解码。</div>
               </div>
             ) : (
-              <img src={localImageUrl(current.path)} alt={current.name} style={{ transform }}
+              <img key={current.path} src={localImageUrl(current.path)} alt={current.name} style={{ transform }}
                 draggable={false} onLoad={onPrimaryImageLoad} onError={() => setBrokenLeft(true)} />
             )}
             {next ? (
@@ -468,7 +480,7 @@ export default function ImageViewer({
                   <div>这张图片无法解码。</div>
                 </div>
               ) : (
-                <img src={localImageUrl(next.path)} alt={next.name} style={{ transform }}
+                <img key={next.path} src={localImageUrl(next.path)} alt={next.name} style={{ transform }}
                   draggable={false} onLoad={onSecondaryImageLoad} onError={() => setBrokenRight(true)} />
               )
             ) : null}
@@ -483,11 +495,11 @@ export default function ImageViewer({
             )}
           </div>
         ) : (
-          <img className="viewer-image" src={localImageUrl(current.path)} alt={current.name}
+          <img key={current.path} className="viewer-image" src={localImageUrl(current.path)} alt={current.name}
             style={{ transform }} draggable={false} onLoad={onPrimaryImageLoad} onError={() => setBrokenLeft(true)} />
         )}
         <button className="viewer-nav left" type="button" aria-label="上一张"
-          title="上一张（←，到头会回到最后一张）" onClick={() => go(-1)}>
+          title={hasMore ? '上一张（←）' : '上一张（←，到头会回到最后一张）'} onClick={() => go(-1)}>
           <ChevronLeftIcon />
         </button>
         <button className="viewer-nav right" type="button" aria-label="下一张"

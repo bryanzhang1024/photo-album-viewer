@@ -15,27 +15,31 @@ import {
 export default function useCosFavorites() {
   const [favorites, setFavorites] = useState(null);
 
+  const applyFavorites = useCallback((next) => {
+    setFavorites((current) => (next && (next.version ?? 0) >= (current?.version ?? 0) ? next : current));
+  }, []);
+
   const reload = useCallback(async () => {
     try {
-      setFavorites(await loadFavorites());
+      applyFavorites(await loadFavorites());
     } catch (_error) {
       // 收藏读取失败时按未收藏显示，不阻塞浏览
     }
-  }, []);
+  }, [applyFavorites]);
 
   useEffect(() => {
     let alive = true;
     loadFavorites()
-      .then((data) => { if (alive) setFavorites(data); })
+      .then((data) => { if (alive) applyFavorites(data); })
       .catch(() => {});
     const unsubscribe = subscribeFavorites((next) => {
-      if (alive) setFavorites(next);
+      if (alive) applyFavorites(next);
     });
     return () => {
       alive = false;
       unsubscribe();
     };
-  }, []);
+  }, [applyFavorites]);
 
   const lookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
 

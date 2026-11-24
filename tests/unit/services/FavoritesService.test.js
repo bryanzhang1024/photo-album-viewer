@@ -63,6 +63,44 @@ describe('FavoritesService', () => {
     expect(() => require('fs').readFileSync(favoritesPath, 'utf8')).not.toThrow();
   });
 
+  test('concurrent first loads and a save initialize favorites only once', async () => {
+    const fs = require('fs');
+    const rename = fs.rename;
+    let releaseInitialization;
+    const pendingInitialization = new Promise((resolve) => { releaseInitialization = resolve; });
+    let signalInitialization;
+    const initializationStarted = new Promise((resolve) => { signalInitialization = resolve; });
+    const writtenVersions = [];
+    jest.spyOn(fs, 'rename').mockImplementation((from, to, callback) => {
+      const { version } = JSON.parse(fs.readFileSync(from, 'utf8'));
+      writtenVersions.push(version);
+      if (version === 1) {
+        signalInitialization();
+        pendingInitialization.then(() => rename(from, to, callback));
+      } else {
+        rename(from, to, callback);
+      }
+    });
+    jest.isolateModules(() => {
+      electron = require('electron');
+      FavoritesService = require('../../../src/main/services/FavoritesService');
+    });
+    FavoritesService.registerIpcHandlers();
+
+    const firstLoad = electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    await initializationStarted;
+    const secondLoad = electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    const save = electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { images: [{ path: '/new.jpg' }] }, 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseInitialization();
+
+    const [, , result] = await Promise.all([firstLoad, secondLoad, save]);
+    expect(result).toMatchObject({ success: true, version: 2 });
+    expect(writtenVersions).toEqual([1, 2]);
+    const stored = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    expect(stored).toMatchObject({ version: 2, images: [{ path: '/new.jpg' }] });
+  });
+
   test('saving favorites bumps version and broadcasts updates', async () => {
     const fs = require('fs');
     const favoritesPath = path.join('/mock/userData', 'favorites.json');

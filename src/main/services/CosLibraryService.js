@@ -198,7 +198,6 @@ class CosLibraryService {
 
   async addRoot(rootPath, options = {}) {
     return this.enqueueConfigOp(async () => {
-      if (this.refreshing) await this.refreshing;
       const normalizedPath = path.resolve(rootPath || '');
       if (!path.isAbsolute(rootPath || '')) throw new TypeError('Cos library root must be absolute');
       const stats = await this.fs.stat(normalizedPath);
@@ -206,9 +205,14 @@ class CosLibraryService {
 
       const id = rootIdForPath(normalizedPath);
       if (!this.roots.some((root) => root.id === id)) {
-        this.roots.push({ id, path: normalizedPath, label: path.basename(normalizedPath), status: 'online',
-          kind: path.basename(normalizedPath).startsWith('400') ? 'collections' : 'sets' });
-        await this.saveConfig();
+        const roots = [...this.roots, {
+          id, path: normalizedPath, label: path.basename(normalizedPath), status: 'online',
+          kind: path.basename(normalizedPath).startsWith('400') ? 'collections' : 'sets'
+        }];
+        await this.saveConfig(roots);
+        // A refresh may have started while the new config was being written.
+        while (this.refreshing) await this.refreshing.catch(() => {});
+        this.roots = roots;
       }
       await this.refresh(options);
       return this.getStatus();
@@ -217,11 +221,12 @@ class CosLibraryService {
 
   async removeRoot(rootId) {
     return this.enqueueConfigOp(async () => {
-      if (this.refreshing) await this.refreshing;
-      this.roots = this.roots.filter((root) => root.id !== rootId);
+      const roots = this.roots.filter((root) => root.id !== rootId);
+      await this.saveConfig(roots);
+      while (this.refreshing) await this.refreshing.catch(() => {});
+      this.roots = roots;
       this.rootCatalogs.delete(rootId);
       this.rebuildCatalog();
-      await this.saveConfig();
       if (this.roots.length === 0) {
         this.catalog.reset();
         this.summary = { ...EMPTY_SUMMARY };
@@ -237,11 +242,13 @@ class CosLibraryService {
 
   async refresh(options = {}) {
     if (this.refreshing) return this.refreshing;
+    this.refreshDeletes = new Set();
     this.refreshing = this.refreshOnce(options);
     this.refreshError = null;
     this.publish('status', this.getStatus());
     try { return await this.refreshing; } finally {
       this.refreshing = null;
+      this.refreshDeletes = null;
       this.publish('status', this.getStatus());
     }
   }
@@ -289,12 +296,17 @@ class CosLibraryService {
       this.rootCatalogs.set(root.id, next.exportSnapshot());
       refreshed += 1;
     }
+    this.pruneDeletedMedia(this.refreshDeletes || []);
     this.rebuildCatalog();
     this.catalog.errors.push(...failures);
     this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
     if (refreshed) this.lastIndexedAt = this.now();
     this.cached = this.rootCatalogs.size > 0;
-    await this.saveCache();
+    let revision;
+    do {
+      revision = this.revision;
+      await this.saveCache();
+    } while (revision !== this.revision);
     const partial = failures.length > 0 || this.roots.some(root => root.status !== 'online');
     return { ...this.getStatus(), ok: !partial, code: failures.length ? 'INDEX_READ_FAILED' : partial ? 'OFFLINE_ROOTS' : undefined, refreshedRoots: refreshed };
   }
@@ -318,10 +330,10 @@ class CosLibraryService {
     this.revision += 1;
   }
 
-  async saveConfig() {
+  async saveConfig(roots) {
     await writeJsonAtomic(this.fs, this.configPath, {
       version: 1,
-      roots: this.roots.map(({ id, path: rootPath, label, kind }) => ({ id, path: rootPath, label, kind }))
+      roots: roots.map(({ id, path: rootPath, label, kind }) => ({ id, path: rootPath, label, kind }))
     });
   }
 
@@ -461,7 +473,7 @@ class CosLibraryService {
     return this.catalog.resolveMediaPath(mediaId);
   }
 
-  async resolveSetAlbumPath(setId) {
+  async resolveSetAlbumPath(setId, { refreshIfMissing = true } = {}) {
     const find = async () => {
       const record = this.catalog.getSet(setId);
       if (!record) return null;
@@ -478,16 +490,16 @@ class CosLibraryService {
       return null;
     };
     const current = await find();
-    if (current) return current;
+    if (current || !refreshIfMissing) return current;
     await this.refresh();
     return find();
   }
 
   async getSetImagesPage(setId, options = {}) {
     if (options.forceRefresh) await this.refresh();
-    const albumPath = await this.resolveSetAlbumPath(setId);
-    if (!albumPath) return { success: false, images: [], totalCount: 0, error: '收藏所在目录不可用' };
+    const albumPath = await this.resolveSetAlbumPath(setId, { refreshIfMissing: false });
     const record = this.catalog.sets.get(setId);
+    if (!albumPath || !record) return { success: false, images: [], totalCount: 0, error: '收藏所在目录不可用' };
     if (!record.imageMetadata || options.forceRefresh) {
       record.imageMetadata = Promise.all(record.media.map(async item => {
         try {
@@ -498,12 +510,50 @@ class CosLibraryService {
         }
       }));
     }
-    return FileSystemService.getAlbumImagesPage(albumPath, options, await record.imageMetadata);
+    const pendingMetadata = record.imageMetadata;
+    const metadata = await pendingMetadata;
+    if (record.imageMetadata !== pendingMetadata || this.catalog.sets.get(setId) !== record) {
+      return this.getSetImagesPage(setId, { ...options, forceRefresh: false });
+    }
+    return FileSystemService.getAlbumImagesPage(albumPath, options, metadata);
+  }
+
+  pruneDeletedMedia(deletedPaths) {
+    let changed = false;
+    for (const target of deletedPaths) {
+      for (const root of this.roots) {
+        const relative = path.relative(root.path, target);
+        if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+        const directory = relative.split(path.sep)[0];
+        const snapshot = this.rootCatalogs.get(root.id);
+        for (const record of snapshot?.sets || []) {
+          if (!record.locations?.some((loc) => loc.rootId === root.id && loc.relativePath === directory)) continue;
+          const { media } = record;
+          if (!media) continue;
+          const entries = Array.isArray(media) ? media : (media.paths || media.names);
+          if (!Array.isArray(entries)) continue;
+          const remaining = entries.filter((entry) => {
+            if (Array.isArray(media)) return entry.rootId !== root.id || entry.relativePath !== relative;
+            return (media.paths ? entry : path.join(media.directory, entry)) !== relative;
+          });
+          if (remaining.length === entries.length) continue;
+          record.media = Array.isArray(media) ? remaining : {
+            ...media, [media.paths ? 'paths' : 'names']: remaining
+          };
+          record.imageCount = remaining.length;
+          record.coverMediaId = null;
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
 
   invalidateMediaPath(absolutePath) {
     if (!absolutePath || !this.catalog?.sets) return false;
     const target = path.resolve(absolutePath);
+    this.refreshDeletes?.add(target);
+    const snapshotChanged = this.pruneDeletedMedia([target]);
     let invalidated = false;
     for (const record of this.catalog.sets.values()) {
       if (!Array.isArray(record.media) || record.media.length === 0) continue;
@@ -524,8 +574,8 @@ class CosLibraryService {
     }
     if (invalidated) {
       this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
-      this.revision += 1;
     }
+    if (invalidated || snapshotChanged) this.revision += 1;
     return invalidated;
   }
 

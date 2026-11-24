@@ -8,7 +8,6 @@ const {
   materializeFavoritesData
 } = require(path.join(__dirname, '..', '..', 'common', 'favorite-locator.js'));
 
-const stat = promisify(fs.stat);
 const readFile = promisify(fs.readFile);
 const writeFile = promisify(fs.writeFile);
 const rename = promisify(fs.rename);
@@ -67,13 +66,16 @@ function scheduleWatcherRestart(delayMs = 1000) {
   }
 }
 
-async function loadFavoritesInternal() {
+async function readFavoritesFile() {
+  return JSON.parse(await readFile(FAVORITES_FILE_PATH, 'utf8'));
+}
+
+// Called only inside the save queue. Re-read in case a queued save already created the file.
+async function loadOrInitializeFavorites() {
   try {
-    await stat(FAVORITES_FILE_PATH);
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') {
-      throw err;
-    }
+    return await readFavoritesFile();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
     const defaultData = {
       folders: [],
       albums: [],
@@ -85,8 +87,15 @@ async function loadFavoritesInternal() {
     await writeFavoritesAtomic(defaultData);
     return defaultData;
   }
-  const data = await readFile(FAVORITES_FILE_PATH, 'utf8');
-  return JSON.parse(data);
+}
+
+async function loadFavoritesInternal() {
+  try {
+    return await readFavoritesFile();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    return enqueueSave(loadOrInitializeFavorites);
+  }
 }
 
 async function listSourceRoots() {
@@ -165,7 +174,7 @@ function registerIpcHandlers(options = {}) {
   ipcMain.handle(CHANNELS.SAVE_FAVORITES, async (event, favoritesData, expectedVersion) => {
     return enqueueSave(async () => {
       try {
-        const currentData = await loadFavoritesInternal();
+        const currentData = await loadOrInitializeFavorites();
         if (expectedVersion !== undefined && currentData.version !== expectedVersion) {
           return {
             success: false,

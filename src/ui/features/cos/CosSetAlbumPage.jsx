@@ -59,7 +59,6 @@ export default function CosSetAlbumPage({
   const [setIds, setSetIds] = useState([]);
   const [position, setPosition] = useState(-1);
   const [menu, setMenu] = useState(null);
-  const [tick, setTick] = useState(0);
 
   const [sort, setSort] = useCosSort(`set:${setId}`, 'name');
   const [density, setDensity] = useCosDensity();
@@ -67,13 +66,11 @@ export default function CosSetAlbumPage({
   const minItemWidth = minWidthForDensity(density, windowWidth);
   const [fit, setFit] = useCosFit(setId);
   const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto } = useCosFavorites();
-  const forceNextRef = useRef(false);
+  const manualRefreshRef = useRef(null);
   const generationRef = useRef(0);
   const loadingMoreRef = useRef(false);
 
-  const fetchPage = useCallback((offset, limit = PAGE_SIZE) => {
-    const force = forceNextRef.current;
-    forceNextRef.current = false;
+  const fetchPage = useCallback((offset, limit = PAGE_SIZE, force = false) => {
     return getSetImages(setId, {
       offset,
       limit,
@@ -84,49 +81,64 @@ export default function CosSetAlbumPage({
     });
   }, [setId, sort.field, sort.direction, searchQuery]);
 
-  useEffect(() => {
-    let alive = true;
-    const currentGen = ++generationRef.current;
+  const reloadImages = useCallback(async (limit, force = false) => {
+    const generation = ++generationRef.current;
+    if (force) manualRefreshRef.current = generation;
     loadingMoreRef.current = false;
     setLoading(true);
+    setError('');
+    try {
+      let page = await fetchPage(0, limit, force);
+      const loaded = [...(page?.images || [])];
+      // The service caps a single response; retain the prefix already loaded by the viewer.
+      while (page?.hasMore && loaded.length < limit && generationRef.current === generation) {
+        page = await fetchPage(loaded.length, limit - loaded.length);
+        if (!page?.images?.length) break;
+        loaded.push(...page.images);
+      }
+      if (generationRef.current !== generation) return;
+      if (page?.success === false) {
+        throw new Error(page.error || '套图目录当前不可用');
+      }
+      setImages(loaded);
+      setTotal(page?.totalCount || 0);
+      setHasMore(Boolean(page?.hasMore));
+      const record = await getSet(setId).catch(() => null);
+      if (generationRef.current === generation) setSet(record);
+    } catch (reason) {
+      if (generationRef.current === generation) setError(reason?.message || '读取失败');
+    } finally {
+      if (manualRefreshRef.current === generation) manualRefreshRef.current = null;
+      if (generationRef.current === generation) setLoading(false);
+    }
+  }, [fetchPage, setId]);
+
+  const initialLimit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0);
+  useEffect(() => {
     setImages([]);
     setTotal(0);
     setHasMore(false);
     setViewerIndex(null);
-    setError('');
-    Promise.all([
-      getSet(setId).catch(() => null),
-      fetchPage(0, Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0)).catch((reason) => {
-        if (alive && generationRef.current === currentGen) setError(reason?.message || '读取失败');
-        return null;
-      })
-    ]).then(([record, page]) => {
-      if (!alive || generationRef.current !== currentGen) return;
-      setSet(record);
-      if (page && page.success === false) {
-        setError(page.error || '套图目录当前不可用');
-        setImages([]);
-        setTotal(0);
-        setHasMore(false);
-      } else if (page) {
-        setImages(page.images || []);
-        setTotal(page.totalCount || 0);
-        setHasMore(Boolean(page.hasMore));
-      }
-      setLoading(false);
-    });
+    reloadImages(Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0));
     return () => {
-      alive = false;
-      if (generationRef.current === currentGen) generationRef.current += 1;
+      generationRef.current += 1;
+      manualRefreshRef.current = null;
     };
-  }, [setId, fetchPage, tick, scrollMemory]);
+  }, [reloadImages, scrollMemory]);
 
-  const reload = useCallback((force = false) => {
-    forceNextRef.current = force;
-    setTick((value) => value + 1);
-  }, []);
-  const onAutoRefresh = useCallback(() => reload(true), [reload]);
+  const refreshLimit = Math.max(initialLimit, images.length);
+  const onAutoRefresh = useCallback(() => {
+    if (manualRefreshRef.current === null) reloadImages(refreshLimit);
+  }, [reloadImages, refreshLimit]);
   useCosAutoRefresh(onAutoRefresh);
+  useEffect(() => {
+    const onManualRefresh = () => {
+      if (manualRefreshRef.current === null) reloadImages(refreshLimit, true);
+    };
+    // The shared hook also listens for this event; handle it here as a manual refresh only.
+    window.addEventListener('pav:refresh', onManualRefresh, true);
+    return () => window.removeEventListener('pav:refresh', onManualRefresh, true);
+  }, [reloadImages, refreshLimit]);
 
   useEffect(() => {
     let alive = true;
@@ -210,7 +222,7 @@ export default function CosSetAlbumPage({
   const multi = useImageMultiSelection({
     items: selectableImages,
     scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
-    enabled: viewerIndex === null
+    enabled: viewerIndex === null || images.length === 0
   });
   const viewerImages = useMemo(() => images.map((image) => ({
     path: image.path,
@@ -405,7 +417,7 @@ export default function CosSetAlbumPage({
         items={menuItems}
         onClose={() => setMenu(null)}
       />
-      {viewerIndex !== null && viewerImages[viewerIndex] ? (
+      {viewerIndex !== null ? (
         <ImageViewer
           images={viewerImages}
           initialIndex={viewerIndex}
@@ -417,6 +429,9 @@ export default function CosSetAlbumPage({
           albumName={title}
           onClose={() => setViewerIndex(null)}
           onDeleted={(image) => {
+            generationRef.current += 1;
+            loadingMoreRef.current = false;
+            setLoading(false);
             setImages((prev) => prev.filter((item) => item.path !== image.path));
             setTotal((value) => Math.max(0, value - 1));
           }}

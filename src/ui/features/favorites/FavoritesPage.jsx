@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import StatusBar from '../../shell/StatusBar';
@@ -6,7 +6,8 @@ import Thumb from '../../components/Thumb';
 import GridCard from '../../components/GridCard';
 import ImageViewer from '../../components/ImageViewer';
 import { HeartIcon, GridIcon, ListIcon, FolderIcon } from '../../icons';
-import { loadFavorites, saveFavorites, subscribeFavorites } from '../../data/favorites';
+import { loadFavorites, subscribeFavorites } from '../../data/favorites';
+import { invoke, CHANNELS } from '../../data/ipc';
 import './favorites.css';
 
 import { statusHint } from '../../data/shortcuts';
@@ -59,16 +60,21 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
   const [error, setError] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
 
-  const load = () => {
-    loadFavorites()
-      .then((value) => setData(value))
-      .catch((reason) => setError(reason?.message || '读取收藏失败'));
-  };
+  const applyFavorites = useCallback((next) => {
+    setData((current) => (next && (next.version ?? 0) >= (current?.version ?? 0) ? next : current));
+  }, []);
 
   useEffect(() => {
-    load();
-    return subscribeFavorites((next) => setData(next));
-  }, []);
+    let alive = true;
+    loadFavorites()
+      .then((value) => { if (alive) applyFavorites(value); })
+      .catch((reason) => { if (alive) setError(reason?.message || '读取收藏失败'); });
+    const unsubscribe = subscribeFavorites(applyFavorites);
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [applyFavorites]);
 
   const compare = (left, right) => {
     const sign = sortDir === 'asc' ? 1 : -1;
@@ -95,15 +101,31 @@ export default function FavoritesPage({ onOpenFolder, onOpenImage }) {
   // 收藏记录可能落在 folders 或 albums（kind 只影响分组），取消时按 id/路径在三组里都删。
   const removeItem = async (item) => {
     if (!data) return;
-    const matches = (entry) => entry.id === item.id || entry.path === item.path;
-    const next = {
-      ...data,
-      folders: (data.folders || []).filter((entry) => !matches(entry)),
-      albums: (data.albums || []).filter((entry) => !matches(entry)),
-      images: (data.images || []).filter((entry) => !matches(entry))
-    };
-    const saved = await saveFavorites(next, data.version).catch(() => false);
-    if (saved) load();
+    const matches = (entry) => (item.id && entry.id === item.id) || entry.path === item.path;
+    setError('');
+    let snapshot = data;
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const next = {
+          ...snapshot,
+          folders: (snapshot.folders || []).filter((entry) => !matches(entry)),
+          albums: (snapshot.albums || []).filter((entry) => !matches(entry)),
+          images: (snapshot.images || []).filter((entry) => !matches(entry))
+        };
+        if (['folders', 'albums', 'images'].every((key) => next[key].length === (snapshot[key]?.length || 0))) return;
+        const result = await invoke(CHANNELS.SAVE_FAVORITES, next, snapshot.version);
+        if (result?.success) {
+          applyFavorites(await loadFavorites());
+          return;
+        }
+        if (!result?.conflict) throw new Error(result?.error || '取消收藏失败');
+        snapshot = await loadFavorites();
+        applyFavorites(snapshot);
+      }
+      setError('收藏已更新，请重试取消收藏');
+    } catch (reason) {
+      setError(reason?.message || '取消收藏失败');
+    }
   };
 
   const countText = data
