@@ -24,6 +24,7 @@ import { applyTheme } from './data/settings';
 import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
 import { createSessionSerializer, loadBrowsing } from './data/tabBrowsing';
+import { isPortableRelativePath } from '../common/path-codec';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -40,20 +41,23 @@ function createTab(location) {
 
 const TAB_SESSION_KEY = 'pav.tabs.v1';
 
-/** 仅主浏览窗口持久化标签会话；次窗口带 session=ephemeral，不覆盖主窗口会话。 */
-function isPrimaryBrowseWindow() {
-  try {
-    const hash = String(window.location?.hash || '');
-    const search = String(window.location?.search || '');
-    return !/[?&]session=ephemeral(?:&|$)/.test(`${search}&${hash}`);
-  } catch (_error) {
-    return true;
-  }
+/** 次窗口从 URL 打开指定目录，不恢复或覆盖主窗口的标签。 */
+export function getBrowseWindowStartup({ hash, search }) {
+  const queryStart = hash.indexOf('?');
+  const route = queryStart === -1 ? hash : hash.slice(0, queryStart);
+  const params = new URLSearchParams(queryStart === -1 ? '' : hash.slice(queryStart + 1));
+  const ephemeral = params.get('session') === 'ephemeral'
+    || new URLSearchParams(search).get('session') === 'ephemeral';
+  const sourceId = params.get('sourceId');
+  const relativePath = params.get('relativePath');
+  const initialLocation = ephemeral && route === '#/browse' && sourceId && isPortableRelativePath(relativePath)
+    ? { kind: 'folder', sourceId, relativePath }
+    : { kind: 'roots' };
+  return { ephemeral, initialLocation };
 }
 
 /** 重启后恢复上次的标签：数量、顺序、当前标签、各自的历史位置。 */
 function loadTabSession() {
-  if (!isPrimaryBrowseWindow()) return null;
   try {
     const raw = window.localStorage.getItem(TAB_SESSION_KEY);
     if (!raw) return null;
@@ -104,14 +108,14 @@ function titleFor(location, sources) {
   return '文件夹';
 }
 
-export default function App() {
+export default function App({ startup = getBrowseWindowStartup(window.location) }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarManuallyToggled, setSidebarManuallyToggled] = useState(false);
   const [sources, setSources] = useState([]);
   const [sourceError, setSourceError] = useState('');
   const [viewMode, setViewMode] = useState('grid');
-  const [bootSession] = useState(loadTabSession);
-  const [tabs, setTabs] = useState(() => bootSession?.tabs ?? [createTab({ kind: 'roots' })]);
+  const [bootSession] = useState(() => startup.ephemeral ? null : loadTabSession());
+  const [tabs, setTabs] = useState(() => bootSession?.tabs ?? [createTab(startup.initialLocation)]);
   const [activeTabId, setActiveTabId] = useState(() => bootSession?.activeTabId ?? tabs[0].id);
   const [menu, setMenu] = useState(null);
   const [pageQueries, setPageQueries] = useState(() => bootSession?.pageQueries || {});
@@ -220,7 +224,7 @@ export default function App() {
 
   // Save from current refs, including hook mutations that do not cause an App render.
   saveSession.current = () => {
-    if (!isPrimaryBrowseWindow()) return;
+    if (startup.ephemeral) return;
     try {
       const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
       window.localStorage.setItem(TAB_SESSION_KEY,

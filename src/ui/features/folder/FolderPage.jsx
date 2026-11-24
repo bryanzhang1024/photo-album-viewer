@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SettingsIcon, SortAscIcon, SortDescIcon } from '../../icons';
@@ -79,6 +79,9 @@ export default function FolderPage({
     window.localStorage.getItem(fitStorageKey(source.sourceId, relativePath)) === '1'
   ));
   const [favorites, setFavorites] = useState(null);
+  const applyFavorites = useCallback((next) => {
+    setFavorites((current) => (next?.version ?? 0) < (current?.version ?? 0) ? current : next);
+  }, []);
   const [menu, setMenu] = useState(null);
 
   // 排序：文件夹层与照片层各用自己可用的字段；文件夹始终置顶；缺失值排最后。
@@ -261,17 +264,17 @@ export default function FolderPage({
     let alive = true;
     loadFavorites()
       .then((data) => {
-        if (alive) setFavorites(data);
+        if (alive) applyFavorites(data);
       })
       .catch(() => {});
     const off = subscribeFavorites((next) => {
-      if (alive) setFavorites(next);
+      if (alive) applyFavorites(next);
     });
     return () => {
       alive = false;
       off();
     };
-  }, []);
+  }, [applyFavorites]);
 
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
   const trashSelection = async () => {
@@ -322,7 +325,7 @@ export default function FolderPage({
   const toggleFavorite = async () => {
     try {
       await toggleFolderFavorite(folderEntry);
-      setFavorites(await loadFavorites());
+      applyFavorites(await loadFavorites());
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -345,7 +348,7 @@ export default function FolderPage({
           previewImagePath: item.coverSamples?.[0] || ''
         });
       }
-      setFavorites(await loadFavorites());
+      applyFavorites(await loadFavorites());
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -472,12 +475,10 @@ export default function FolderPage({
         if (selectedKey) openByKey(selectedKey);
         return;
       }
-      // R：随机打开当前文件夹里的一张图（网格/列表都可用）
-      if (event.key.toLowerCase() === 'r') {
-        if (images.length > 0) {
-          event.preventDefault();
-          setViewerIndex(Math.floor(Math.random() * images.length));
-        }
+      // R：随机打开当前筛选结果里的一张图（网格/列表都可用）
+      if (event.key.toLowerCase() === 'r' && viewerImages.length > 0) {
+        event.preventDefault();
+        setViewerIndex(Math.floor(Math.random() * viewerImages.length));
         return;
       }
       if (viewMode !== 'list') return;
@@ -514,7 +515,7 @@ export default function FolderPage({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, images,
+    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, viewerImages,
     isAlbum, siblings, siblingIndex,
     onOpenFolder, source.rootPath, toggleItemFavorite, multi.clear, multi.selectedKeys, trashSelection, menu
   ]);

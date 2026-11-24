@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
+const { isPortableRelativePath, splitPortableRelativePath } = require('../../common/path-codec');
 
-const PORTABLE_SEPARATOR = '/';
+const CACHE_TTL_MS = 60_000;
 
 const IMAGE_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp',
@@ -16,7 +17,7 @@ const IMAGE_EXTENSIONS = new Set([
  *   - 最多访问 maxDirs 个目录（默认 16）
  *   - 最多下钻 maxDepth 层（默认 3）
  *   - 凑够 maxSamples 张（默认 4）立即停
- * 目录按名称自然序访问，保证同一目录每次结果一致；结果进 LRU 缓存。
+ * 目录按名称自然序访问，保证同一目录每次结果一致；结果短期缓存。
  */
 function createFolderCoverService({
   fsApi = fs.promises,
@@ -28,6 +29,7 @@ function createFolderCoverService({
   const cache = new Map();
 
   function remember(key, value) {
+    cache.delete(key);
     if (cache.size >= cacheLimit) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
@@ -43,7 +45,7 @@ function createFolderCoverService({
     try {
       const entries = await fsApi.readdir(dir, { withFileTypes: true });
       return entries
-        .filter((entry) => !entry.name.startsWith('.'))
+        .filter((entry) => !entry.name.startsWith('.') && isPortableRelativePath(entry.name))
         .sort((left, right) => left.name.localeCompare(right.name, 'zh-Hans-CN', { numeric: true }));
     } catch (_error) {
       return [];
@@ -57,16 +59,19 @@ function createFolderCoverService({
    *          samples 是相对来源根的 portable 路径，可直接喂给缩略图管线。
    */
   async function findCover(absoluteRoot, relativePath = '') {
-    const normalizedRelative = String(relativePath || '').replace(/\\/g, PORTABLE_SEPARATOR);
-    const key = `${absoluteRoot}\u0000${normalizedRelative}`;
-    if (cache.has(key)) return cache.get(key);
+    const segments = splitPortableRelativePath(relativePath);
+    const key = `${absoluteRoot}\u0000${relativePath}`;
+    const cached = cache.get(key);
+    if (cached?.expiresAt > Date.now()) return cached.result;
+    const entry = {};
+    remember(key, entry);
 
     const samples = [];
     let dirsVisited = 0;
     let truncated = false;
     const queue = [{
-      absolute: path.join(absoluteRoot, ...normalizedRelative.split(PORTABLE_SEPARATOR).filter(Boolean)),
-      relative: normalizedRelative,
+      absolute: path.join(absoluteRoot, ...segments),
+      relative: relativePath,
       depth: 0
     }];
 
@@ -81,7 +86,7 @@ function createFolderCoverService({
       const childDirs = [];
       for (const entry of entries) {
         const childRelative = current.relative
-          ? `${current.relative}${PORTABLE_SEPARATOR}${entry.name}`
+          ? `${current.relative}/${entry.name}`
           : entry.name;
         if (entry.isDirectory()) {
           childDirs.push({
@@ -104,12 +109,20 @@ function createFolderCoverService({
     }
 
     const result = { samples: samples.slice(0, maxSamples), dirsVisited, truncated };
-    remember(key, result);
+    entry.result = result;
+    entry.expiresAt = Date.now() + CACHE_TTL_MS;
     return result;
   }
 
-  function clearCache() {
-    cache.clear();
+  function clearCache(absoluteRoot) {
+    if (absoluteRoot === undefined) {
+      cache.clear();
+      return;
+    }
+    const prefix = `${absoluteRoot}\u0000`;
+    for (const key of cache.keys()) {
+      if (key.startsWith(prefix)) cache.delete(key);
+    }
   }
 
   return { findCover, clearCache };

@@ -1,5 +1,9 @@
 import { invoke, CHANNELS } from './ipc';
 
+const COVER_CACHE_TTL_MS = 60_000;
+const folderCoverCache = new Map();
+const coverRootPrefix = (rootPath) => `${rootPath || ''}\u0000`;
+
 /** 读取一层目录快照（v1 契约）。返回 snapshot，字段见 directory-contract-v1。 */
 export async function getDirectoryLevel(source, relativePath = '', options = null) {
   const payload = {
@@ -8,12 +12,6 @@ export async function getDirectoryLevel(source, relativePath = '', options = nul
     ref: { sourceId: source.sourceId, relativePath }
   };
   const forceRefresh = Boolean(options?.forceRefresh);
-  if (forceRefresh) {
-    const prefix = `${source?.sourceId || source?.rootPath}:`;
-    for (const key of folderCoverCache.keys()) {
-      if (key.startsWith(prefix)) folderCoverCache.delete(key);
-    }
-  }
   const response = forceRefresh
     ? await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, payload, { forceRefresh: true })
     : await invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, payload);
@@ -23,6 +21,12 @@ export async function getDirectoryLevel(source, relativePath = '', options = nul
   const snapshot = response.data;
   if (!snapshot || !Array.isArray(snapshot.directMedia) || !Array.isArray(snapshot.children)) {
     throw new Error('目录扫描返回无效数据');
+  }
+  if (forceRefresh) {
+    const prefix = coverRootPrefix(source.rootPath);
+    for (const key of folderCoverCache.keys()) {
+      if (key.startsWith(prefix)) folderCoverCache.delete(key);
+    }
   }
   return snapshot;
 }
@@ -38,7 +42,8 @@ export function toFolderItems(snapshot) {
     imageCount: child.facts?.directMediaCount ?? 0,
     childCount: child.facts?.childDirectoryCount ?? 0,
     mtimeMs: Number.isFinite(child.mtimeMs) ? child.mtimeMs : 0,
-    coverSamples: child.approximate?.coverSamples || []
+    coverSamples: child.approximate?.coverSamples || [],
+    coverRevision: snapshot.revision
   }));
   const images = snapshot.directMedia.map((media) => ({
     kind: 'image',
@@ -51,13 +56,6 @@ export function toFolderItems(snapshot) {
   return [...folders, ...images];
 }
 
-const folderCoverCache = new Map();
-const folderCoverInflight = new Map();
-
-/**
- * 按需取文件夹封面（容器文件夹自己没图时，向下找几张）。
- * 结果按来源+路径缓存；失败也缓存空数组，避免反复请求。
- */
 /** 监听当前文件夹；ref 传 null 表示停止监听。 */
 export async function watchDirectory(ref) {
   const response = await invoke(CHANNELS.WATCH_DIRECTORY_V1, {
@@ -67,28 +65,24 @@ export async function watchDirectory(ref) {
   return Boolean(response?.ok);
 }
 
+/** 按根目录和相对路径短期缓存封面；失败也暂存为空，避免反复请求。 */
 export async function loadFolderCover(source, relativePath) {
-  const key = `${source?.sourceId || source?.rootPath}:${relativePath}`;
-  if (folderCoverCache.has(key)) return folderCoverCache.get(key);
-  if (folderCoverInflight.has(key)) return folderCoverInflight.get(key);
+  const rootPath = source?.rootPath || '';
+  const key = `${coverRootPrefix(rootPath)}${relativePath}`;
+  const cached = folderCoverCache.get(key);
+  if (cached?.expiresAt > Date.now()) return cached.samples;
+  if (cached?.pending) return cached.pending;
 
-  const promise = invoke(CHANNELS.GET_FOLDER_COVER_V1, {
-    rootPath: source?.rootPath || '',
-    relativePath
-  })
+  const entry = {};
+  entry.pending = invoke(CHANNELS.GET_FOLDER_COVER_V1, { rootPath, relativePath })
+    .catch(() => null)
     .then((response) => {
-      const samples = Array.isArray(response?.samples) ? response.samples : [];
-      folderCoverCache.set(key, samples);
-      return samples;
-    })
-    .catch(() => {
-      folderCoverCache.set(key, []);
-      return [];
-    })
-    .finally(() => {
-      folderCoverInflight.delete(key);
+      entry.samples = Array.isArray(response?.samples) ? response.samples : [];
+      entry.expiresAt = Date.now() + COVER_CACHE_TTL_MS;
+      entry.pending = null;
+      return entry.samples;
     });
 
-  folderCoverInflight.set(key, promise);
-  return promise;
+  folderCoverCache.set(key, entry);
+  return entry.pending;
 }
