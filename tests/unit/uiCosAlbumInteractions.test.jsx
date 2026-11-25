@@ -40,6 +40,7 @@ const cover = (name) => screen.getByText(name).closest('.grid-card').querySelect
 const selectPhotos = (...names) => names.forEach((name) => {
   const label = screen.getByText(name);
   fireEvent(label, new MouseEvent('pointerdown', { bubbles: true, button: 0, metaKey: true }));
+  fireEvent(label, new MouseEvent('pointerup', { bubbles: true, button: 0, metaKey: true }));
   fireEvent.click(label, { metaKey: true });
 });
 
@@ -48,17 +49,18 @@ afterEach(() => {
   delete window.electronAPI;
 });
 
-test('Cos 原图拖拽发送选中的所有路径，拖未选照片则只发送当前路径', async () => {
+test('Cos 原图拖拽发送选中的所有路径，未选照片不可拖出', async () => {
   const photos = makeImages(3);
   const api = setup(photos);
   await screen.findByText('1.jpg');
   selectPhotos('1.jpg', '2.jpg');
   expect(cover('2.jpg')).toHaveAttribute('draggable', 'true');
+  fireEvent(cover('2.jpg'), new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
   fireEvent.dragStart(cover('2.jpg'));
+  expect(cover('3.jpg')).not.toHaveAttribute('draggable');
   fireEvent.dragStart(cover('3.jpg'));
   expect(api.send.mock.calls).toEqual([
-    ['drag-images', [photos[0].path, photos[1].path]],
-    ['drag-images', [photos[2].path]]
+    ['drag-images', [photos[0].path, photos[1].path]]
   ]);
 });
 

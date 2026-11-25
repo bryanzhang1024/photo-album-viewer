@@ -64,6 +64,12 @@ export default function useImageMultiSelection({ items, scopeKey, fallbackKey, e
     setMessage('');
   }, [selectableKeys]);
 
+  const captureBoxSelection = () => ({ keys: selectedKeys, anchor: anchor.current });
+  const restoreBoxSelection = snapshot => {
+    setSelectedKeys(new Set([...snapshot.keys].filter(key => selectableKeys.has(key))));
+    anchor.current = selectableKeys.has(snapshot.anchor) ? snapshot.anchor : null;
+  };
+
   useEffect(() => {
     if (!enabled) return undefined;
     const onCopy = event => {
@@ -91,5 +97,8 @@ export default function useImageMultiSelection({ items, scopeKey, fallbackKey, e
     };
   }, [enabled, copyPaths]);
 
-  return { selectedKeys, selectableKeys, selectedPaths, actionItems, message, handleClick, setBoxSelection, clear };
+  return {
+    scopeKey, selectedKeys, selectableKeys, selectedPaths, actionItems, message,
+    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear
+  };
 }

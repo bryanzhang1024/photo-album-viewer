@@ -312,10 +312,10 @@ export default function FolderPage({
 
   useEffect(() => { setBatchMessage(''); }, [gridScope]);
 
-  const dragImage = (event, item) => {
+  const dragImages = event => {
     event.preventDefault();
     if (event.target.closest?.('button') || batchInProgress.current) return;
-    startImageDrag(multi.selectedKeys.has(item.key) ? multi.selectedPaths : [itemAbsolutePath(item)]);
+    startImageDrag(multi.selectedPaths);
   };
 
   const folderEntry = {
@@ -717,7 +717,7 @@ export default function FolderPage({
                 coverMode={settings.folderCoverMode}
                 favorited={isItemFavorited(item)}
                 onClick={handleGridClick}
-                onDragStart={item.kind === 'image' ? dragImage : undefined}
+                onDragStart={item.kind === 'image' && multi.selectedKeys.has(item.key) ? dragImages : undefined}
                 onToggleFavorite={toggleItemFavorite}
                 onContextMenu={(event, target) => setMenu({
                   point: { x: event.clientX, y: event.clientY },

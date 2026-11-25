@@ -79,31 +79,167 @@ test('多选 hook 不单独抢方向键或新增 Esc 层级，由原导航监听
   expect(event.defaultPrevented).toBe(false);
 });
 
-test('真实网格框选从空白开始，选中相交卡片，松开不误打开；空白点击取消', () => {
-  const rect = { left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500 };
+
+const pointer = (target, type, x, y, options = {}) => fireEvent(target, new MouseEvent(type, {
+  bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...options
+}));
+
+function renderGrid() {
+  const gridItems = [{ key: 'folder' }, ...items];
   jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
   jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
-  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect);
+  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 10, top: 20 });
   const onOpen = jest.fn();
+  const onFavorite = jest.fn();
+  const onDrag = jest.fn();
   function Grid() {
     const selection = useImageMultiSelection({ items, scopeKey: 'one' });
-    return <VirtualGrid items={items} selection={selection} renderItem={(item, width, coverHeight) => <GridCard key={item.key} dataKey={item.key} selected={selection.selectedKeys.has(item.key)} name={item.key} width={width} coverHeight={coverHeight} onClick={onOpen} cover={<span>{item.key}</span>} />} />;
+    return (
+      <>
+        <input aria-label="搜索" />
+        <VirtualGrid items={gridItems} selection={selection} renderItem={(item, width, coverHeight) => (
+          <GridCard
+            key={item.key}
+            dataKey={item.key}
+            selected={selection.selectedKeys.has(item.key)}
+            name={item.key}
+            width={width}
+            coverHeight={coverHeight}
+            onClick={event => {
+              if (!selection.handleClick(item.key, event)) onOpen(item.key);
+            }}
+            onDragStart={selection.selectedKeys.has(item.key) ? onDrag : undefined}
+            onToggleFavorite={onFavorite}
+          />
+        )} />
+      </>
+    );
   }
   const { container } = render(<Grid />);
+  const card = key => container.querySelector(`[data-key="${key}"]`);
   const grid = screen.getByLabelText('文件网格');
-  // jsdom 没有 PointerEvent，沿用原生 MouseEvent 以保留坐标。
-  const pointer = (type, x, y) => fireEvent(grid, new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
-  pointer('pointerdown', 5, 5);
-  pointer('pointermove', 490, 150);
-  expect(container.querySelectorAll('.grid-card.selected')).toHaveLength(2);
-  expect(container.querySelector('.grid-selection-box')).toBeTruthy();
-  pointer('pointerup', 490, 150);
-  fireEvent.click(grid);
+  return {
+    grid, card, onOpen, onFavorite, onDrag,
+    box: () => container.querySelector('.grid-selection-box'),
+    selected: () => Array.from(container.querySelectorAll('.grid-card.selected'), node => node.dataset.key)
+  };
+}
+
+afterEach(() => jest.restoreAllMocks());
+
+test.each([
+  ['未选照片封面', 'a', '.grid-card-cover', 100],
+  ['已选照片文字', 'a', '.grid-card-name', 350],
+  ['已选照片底部留白', 'a', null, 375],
+  ['子文件夹封面', 'folder', '.grid-card-cover', 100],
+  ['网格空白', null, null, 25]
+])('%s 可起框，光标移出后仍更新；松手不打开或清空选区', (area, key, selector, startY) => {
+  const { grid, card, box, selected, onOpen } = renderGrid();
+  if (key === 'a' && startY !== 100) fireEvent.click(card('a'), { metaKey: true });
+  const origin = key ? (selector ? card(key).querySelector(selector) : card(key)) : grid;
+  screen.getByRole('textbox', { name: '搜索' }).focus();
+  const focus = jest.spyOn(grid, 'focus');
+  pointer(origin, 'pointerdown', key === 'a' ? 280 : 40, startY);
+  expect(grid).toHaveFocus();
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  pointer(window, 'pointermove', 600, 435);
+  expect(box()).toBeInTheDocument();
+  expect(selected()).toContain('a');
+  expect(selected()).not.toContain('folder');
+
+  pointer(window, 'pointerup', 600, 435);
+  expect(box()).not.toBeInTheDocument();
+  fireEvent.click(origin);
   expect(onOpen).not.toHaveBeenCalled();
-  expect(container.querySelectorAll('.grid-card.selected')).toHaveLength(2);
-  pointer('pointerdown', 5, 5);
-  pointer('pointerup', 5, 5);
-  fireEvent.click(grid);
-  expect(container.querySelectorAll('.grid-card.selected')).toHaveLength(0);
-  jest.restoreAllMocks();
+  expect(selected()).toContain('a');
+
+  pointer(grid, 'pointerdown', 15, 25);
+  pointer(grid, 'pointerup', 15, 25);
+  fireEvent.click(grid, { detail: 1 });
+  expect(selected()).toEqual([]);
+});
+
+test.each(['.grid-card-cover', '.grid-card-name'])('未选照片 %s 移动 4px 后松手仍可单击打开', selector => {
+  const { card, onOpen, box } = renderGrid();
+  const origin = card('a').querySelector(selector);
+  pointer(origin, 'pointerdown', 280, 100);
+  pointer(origin, 'pointermove', 284, 100);
+  expect(box()).not.toBeInTheDocument();
+  pointer(origin, 'pointerup', 284, 100);
+  fireEvent.click(origin, { detail: 1 });
+  expect(onOpen).toHaveBeenCalledWith('a');
+});
+
+test('心形、右键和 Ctrl+左键均不起框，心形也不会拖出已选原图', () => {
+  const { card, box, selected, onFavorite, onDrag } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  const cover = card('a').querySelector('.grid-card-cover');
+  const heart = card('a').querySelector('button');
+  pointer(heart, 'pointerdown', 280, 100);
+  pointer(window, 'pointermove', 480, 150);
+  // Chromium 的 dragstart 可以以 draggable 父节点为目标，而不是按下的按钮。
+  fireEvent.dragStart(cover);
+  expect(onDrag).not.toHaveBeenCalled();
+  pointer(heart, 'pointerup', 480, 150);
+  fireEvent.click(heart);
+  expect(onFavorite).toHaveBeenCalledTimes(1);
+
+  for (const options of [{ ctrlKey: true }, { button: 2 }]) {
+    pointer(card('b'), 'pointerdown', 40, 420, options);
+    pointer(window, 'pointermove', 480, 450);
+    pointer(window, 'pointerup', 480, 450, options);
+    expect(box()).not.toBeInTheDocument();
+    expect(selected()).toEqual(['a']);
+  }
+});
+
+test('滚动以内容坐标延伸选框，命中新增行而且不挪动起点', () => {
+  const { grid, card, box, selected } = renderGrid();
+  pointer(card('a').querySelector('.grid-card-cover'), 'pointerdown', 280, 100);
+  pointer(grid, 'pointermove', 480, 150);
+  expect(selected()).toEqual(['a']);
+  expect(box()).toHaveStyle({ top: '80px', height: '50px' });
+
+  grid.scrollTop = 350;
+  fireEvent.scroll(grid);
+  expect(selected()).toEqual(['a', 'c']);
+  expect(box()).toHaveStyle({ top: '80px', height: '400px' });
+  pointer(grid, 'pointermove', 480, 200);
+  expect(box()).toHaveStyle({ top: '80px', height: '450px' });
+  pointer(grid, 'pointerup', 480, 200);
+  expect(box()).not.toBeInTheDocument();
+});
+
+test('Esc 仅在框选中拦截并恢复原选区和 Shift 锚点', () => {
+  const { grid, card, box, selected, onOpen } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  fireEvent.click(card('c'), { metaKey: true });
+  const appEsc = jest.fn();
+  window.addEventListener('keydown', appEsc);
+  try {
+    const escape = () => fireEvent.keyDown(grid, { key: 'Escape' });
+    expect(escape()).toBe(true);
+    expect(appEsc).toHaveBeenCalledTimes(1);
+
+    const origin = card('b').querySelector('.grid-card-cover');
+    pointer(origin, 'pointerdown', 40, 420);
+    pointer(window, 'pointermove', 150, 450);
+    expect(selected()).toEqual(['b']);
+    expect(escape()).toBe(false);
+    expect(appEsc).toHaveBeenCalledTimes(1);
+    expect(selected()).toEqual(['a', 'c']);
+    expect(box()).not.toBeInTheDocument();
+
+    pointer(window, 'pointermove', 480, 460);
+    expect(selected()).toEqual(['a', 'c']);
+    pointer(window, 'pointerup', 480, 460);
+    fireEvent.click(origin, { detail: 1 });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(card('d'), { shiftKey: true });
+    expect(selected()).toEqual(['c', 'd']);
+    expect(escape()).toBe(true);
+    expect(appEsc).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener('keydown', appEsc);
+  }
 });

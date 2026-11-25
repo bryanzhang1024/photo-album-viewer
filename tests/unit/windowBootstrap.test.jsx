@@ -19,7 +19,7 @@ jest.mock('electron', () => ({
 jest.mock('electron-is-dev', () => false);
 jest.mock('http', () => ({ get: jest.fn() }));
 
-const { buildWindowUrl } = require('../../src/main/services/WindowService');
+const { buildWindowUrl, createWindow } = require('../../src/main/services/WindowService');
 
 function LocationProbe() {
   const location = useLocation();
@@ -70,4 +70,26 @@ describe('window HashRouter bootstrap', () => {
     expect(search).toContain('sourceId=');
     expect(new URLSearchParams(search).get('sourceId')).toBe(target.sourceId);
   });
+});
+
+test.each([
+  ['darwin', null, true],
+  ['darwin', '#/settings', undefined],
+  ['linux', null, undefined]
+])('%s %s: only macOS browse windows accept the first mouse press', (platform, hashUrl, expected) => {
+  const { app, BrowserWindow } = require('electron');
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const { EventEmitter } = require('events');
+  const win = Object.assign(new EventEmitter(), { loadURL: jest.fn(), webContents: new EventEmitter() });
+  app.quit = jest.fn();
+  BrowserWindow.mockReturnValueOnce(win);
+  Object.defineProperty(process, 'platform', { value: platform });
+  try {
+    createWindow(null, { hashUrl });
+    expect(BrowserWindow).toHaveBeenLastCalledWith(expect.any(Object));
+    expect(BrowserWindow.mock.lastCall[0].acceptFirstMouse).toBe(expected);
+  } finally {
+    win.emit('closed');
+    Object.defineProperty(process, 'platform', originalPlatform);
+  }
 });

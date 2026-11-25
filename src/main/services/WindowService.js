@@ -88,7 +88,8 @@ function createWindow(launchTarget = null, options = {}) {
     minHeight,
     ...(process.platform === 'darwin' ? {
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION
+      trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION,
+      ...(hashUrl !== '#/settings' ? { acceptFirstMouse: true } : {})
     } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
