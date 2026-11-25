@@ -10,6 +10,7 @@ function mock() {
   const listeners = new Map();
   window.electronAPI = {
     platform: 'darwin',
+    send: jest.fn(),
     getThumbnailUrl: () => null,
     on: jest.fn((channel, fn) => { listeners.set(channel, fn); return () => listeners.delete(channel); }),
     invoke: jest.fn(async (channel, ...args) => {
@@ -68,4 +69,18 @@ test('原生菜单复制命令在网格有选择时进入批量复制；输入�
   expect(fallback).toHaveBeenCalledWith('copy');
   input.remove();
   delete document.execCommand;
+});
+
+test.each(['folder', 'cos'])('%s：方向键高亮的单张照片不可拖出', async kind => {
+  mock();
+  const { container } = render(kind === 'folder'
+    ? <FolderPage source={source} relativePath="" viewMode="grid" onOpenFolder={jest.fn()} />
+    : <CosSetAlbumPage setId="s1" setName="套图" />);
+  await screen.findByText('1.png');
+  fireEvent.keyDown(window, { key: 'ArrowDown' });
+  const highlighted = container.querySelector('.grid-card.selected .grid-card-cover');
+  expect(highlighted).toBeInTheDocument();
+  expect(highlighted).not.toHaveAttribute('draggable');
+  fireEvent.dragStart(highlighted);
+  expect(window.electronAPI.send).not.toHaveBeenCalled();
 });

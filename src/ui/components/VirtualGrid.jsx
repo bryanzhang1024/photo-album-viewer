@@ -4,6 +4,7 @@ import './card.css';
 
 const PAD_X = 22;
 const PAD_TOP = 16;
+const BOX_DRAG_THRESHOLD = 4;
 // 离底部还有这么多像素就请求下一页，避免滚到底才开始等
 const LOAD_MORE_AHEAD = 600;
 
@@ -34,6 +35,7 @@ export default function VirtualGrid({
   const scrollFrame = useRef(null);
   const loadRequested = useRef(false);
   const drag = useRef(null);
+  const blockNativeDrag = useRef(false);
   const suppressClick = useRef(false);
   const [selectionBox, setSelectionBox] = useState(null);
 
@@ -122,33 +124,17 @@ export default function VirtualGrid({
     onRestore: setScrollTop
   });
 
-  const endDrag = () => {
-    const hadMoved = Boolean(drag.current?.moved);
-    drag.current = null;
-    setSelectionBox(null);
-    if (hadMoved) {
-      setTimeout(() => { suppressClick.current = false; }, 0);
-    } else {
-      suppressClick.current = false;
-    }
-  };
-  useEffect(() => {
-    window.addEventListener('blur', endDrag);
-    return () => window.removeEventListener('blur', endDrag);
-  }, []);
-
-  const moveSelectionBox = event => {
+  const updateSelectionBox = () => {
     const active = drag.current;
-    if (!active || !selection) return;
+    if (!active?.moved || active.cancelled || !selection) return;
     const el = ref.current;
     const bounds = el.getBoundingClientRect();
-    const x = Math.max(0, Math.min(el.clientWidth, event.clientX - bounds.left));
-    const y = Math.max(0, Math.min(el.clientHeight, event.clientY - bounds.top));
-    if (!active.moved && Math.hypot(x - active.x, y - active.y) < 4) return;
-    active.moved = true;
-    suppressClick.current = true;
-    const box = { left: Math.min(active.x, x), top: Math.min(active.y, y) + el.scrollTop,
-      width: Math.abs(x - active.x), height: Math.abs(y - active.y) };
+    const x = Math.max(0, Math.min(el.clientWidth, active.clientX - bounds.left));
+    const y = Math.max(0, Math.min(el.clientHeight, active.clientY - bounds.top)) + el.scrollTop;
+    const box = {
+      left: Math.min(active.startX, x), top: Math.min(active.startY, y),
+      width: Math.abs(x - active.startX), height: Math.abs(y - active.startY)
+    };
     setSelectionBox(box);
     const keys = [];
     const startRow = rowAtOffset(box.top);
@@ -167,6 +153,77 @@ export default function VirtualGrid({
     }
     selection.setBoxSelection(keys);
   };
+
+  const gestureActions = useRef(null);
+  useLayoutEffect(() => {
+    gestureActions.current = { updateSelectionBox, restoreBoxSelection: selection?.restoreBoxSelection };
+  });
+  const selectionScope = selection?.scopeKey;
+  const canSelect = Boolean(selection);
+  useLayoutEffect(() => {
+    if (!canSelect) return undefined;
+    setSelectionBox(null);
+    const move = event => {
+      const active = drag.current;
+      if (!active || active.cancelled || active.pointerId !== event.pointerId) return;
+      active.clientX = event.clientX;
+      active.clientY = event.clientY;
+      if (!active.moved && Math.hypot(event.clientX - active.downX, event.clientY - active.downY) <= BOX_DRAG_THRESHOLD) return;
+      active.moved = true;
+      gestureActions.current.updateSelectionBox();
+    };
+    const finish = (suppress = false) => {
+      if (drag.current) {
+        suppressClick.current = suppress && drag.current.moved;
+        drag.current = null;
+        setSelectionBox(null);
+      }
+      blockNativeDrag.current = false;
+    };
+    const release = event => {
+      if (event.isPrimary === false) return;
+      if (!drag.current || drag.current.pointerId === event.pointerId) finish(event.type === 'pointerup');
+    };
+    const resetClick = () => { suppressClick.current = false; };
+    const onKeyDown = event => {
+      resetClick();
+      const active = drag.current;
+      if (event.key !== 'Escape' || !active?.moved || active.cancelled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      active.cancelled = true;
+      gestureActions.current.restoreBoxSelection(active.previousSelection);
+      setSelectionBox(null);
+    };
+    const guardClick = event => {
+      if (!suppressClick.current) return;
+      resetClick();
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const blur = () => finish();
+    // Capturing the pointer on the grid would retarget ordinary card clicks.
+    // Window listeners keep tracking outside the grid without changing the click target.
+    window.addEventListener('pointerdown', resetClick, true);
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('click', guardClick, true);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('pointerdown', resetClick, true);
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('click', guardClick, true);
+      window.removeEventListener('blur', blur);
+      drag.current = null;
+      blockNativeDrag.current = false;
+      resetClick();
+    };
+  }, [canSelect, selectionScope]);
 
   const firstRow = Math.max(0, rowAtOffset(scrollTop) - 2);
   const lastRow = Math.min(rows, rowAtOffset(scrollTop + size.h) + 3);
@@ -220,30 +277,36 @@ export default function VirtualGrid({
       tabIndex={0}
       aria-label="文件网格"
       onPointerDown={event => {
-        if (!selection || event.button !== 0) return;
-        suppressClick.current = false;
+        if (!selection || event.isPrimary === false) return;
+        const target = event.target;
+        blockNativeDrag.current = event.button !== 0 || event.ctrlKey || Boolean(target.closest?.('button'));
+        if (blockNativeDrag.current) return;
         const el = event.currentTarget;
-        if (!event.target.closest?.('button')) el.focus({ preventScroll: true });
-        if (event.target.closest?.('.grid-card')) return;
+        el.focus({ preventScroll: true });
+        const cover = target.closest?.('.grid-card-cover');
+        if (cover && selection.selectedKeys.has(cover.closest('.grid-card')?.dataset.key)) return;
         event.preventDefault();
         const bounds = el.getBoundingClientRect();
-        drag.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top, moved: false };
-        el.setPointerCapture?.(event.pointerId);
+        drag.current = {
+          pointerId: event.pointerId,
+          downX: event.clientX, downY: event.clientY,
+          startX: event.clientX - bounds.left, startY: event.clientY - bounds.top + el.scrollTop,
+          previousSelection: selection.captureBoxSelection(),
+          moved: false,
+          cancelled: false
+        };
       }}
-      onPointerMove={moveSelectionBox}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onClickCapture={event => {
-        if (!selection) return;
-        if (suppressClick.current) {
+      onDragStartCapture={event => {
+        if (blockNativeDrag.current || drag.current) {
           event.preventDefault();
           event.stopPropagation();
-          return;
         }
-        if (!event.target.closest?.('.grid-card')) selection.clear();
+      }}
+      onClickCapture={event => {
+        if (!event.target.closest?.('.grid-card')) selection?.clear();
       }}
       onScroll={(event) => {
-        if (drag.current) endDrag();
+        updateSelectionBox();
         if (scrollFrame.current === null) {
           scrollFrame.current = requestAnimationFrame(() => {
             scrollFrame.current = null;

@@ -495,11 +495,11 @@ export default function CosSetAlbumPage({
                     point: { x: event.clientX, y: event.clientY },
                     card
                   })}
-                  onDragStart={(event) => {
+                  onDragStart={multi.selectedKeys.has(card.key) ? event => {
                     event.preventDefault();
                     if (event.target.closest?.('button') || batchInProgress.current) return;
-                    startImageDrag(multi.selectedKeys.has(card.key) ? multi.selectedPaths : [image.path]);
-                  }}
+                    startImageDrag(multi.selectedPaths);
+                  } : undefined}
                 />
               );
             }}
