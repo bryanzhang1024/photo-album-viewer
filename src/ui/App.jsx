@@ -645,10 +645,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   // 菜单命令：通过 ref 持有最新处理器，避免 App 每次重渲染反复解绑/重绑 IPC 监听
   const menuCommandHandlerRef = useRef(null);
   menuCommandHandlerRef.current = (payload) => {
-    const viewerCommands = new Set(['copy', 'zoom-in', 'zoom-out', 'zoom-reset']);
+    const viewerCommands = new Set(['copy', 'copy-path', 'zoom-in', 'zoom-out', 'zoom-reset']);
     const command = payload?.command;
+    const hasViewer = Boolean(document.querySelector('[role="dialog"]'));
     // 查看器打开时，导航/标签/视图类菜单命令不应作用到背后窗口
-    if (document.querySelector('[role="dialog"]') && !viewerCommands.has(command)) return;
+    if (hasViewer && !viewerCommands.has(command)) return;
     switch (command) {
       case 'new-tab':
         openNewTab();
@@ -697,10 +698,17 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       case 'copy':
         if (document.activeElement?.isContentEditable || document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
           document.execCommand?.('copy');
-        } else if (document.querySelector('[role="dialog"]')) {
+        } else if (hasViewer) {
           window.dispatchEvent(new CustomEvent('pav:copy-image'));
         } else if (window.dispatchEvent(new CustomEvent('pav:copy-selection', { cancelable: true })) && typeof document.execCommand === 'function') {
           document.execCommand('copy');
+        }
+        break;
+      case 'copy-path':
+        if (hasViewer) {
+          window.dispatchEvent(new CustomEvent('pav:copy-image-path'));
+        } else {
+          window.dispatchEvent(new CustomEvent('pav:copy-selection-path', { cancelable: true }));
         }
         break;
       default:

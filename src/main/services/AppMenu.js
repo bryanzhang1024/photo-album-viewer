@@ -50,6 +50,7 @@ function buildAppMenu({ send }) {
         { role: 'cut', label: '剪切' },
         // 自定义复制：查看器里复制当前图片文件，其它地方走系统复制
         command('复制', 'CmdOrCtrl+C', 'copy'),
+        command('复制路径', 'Alt+CmdOrCtrl+C', 'copy-path'),
         { role: 'paste', label: '粘贴' },
         { role: 'selectAll', label: '全选' }
       ]

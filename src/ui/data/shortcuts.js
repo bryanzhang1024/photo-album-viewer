@@ -23,6 +23,7 @@ export const SHORTCUTS = {
   moveSelection: { keys: '↑ ↓', label: '移动选中' },
   jumpEnds: { keys: 'Home / End', label: '首尾' },
   openSelected: { keys: 'Enter', label: '打开' },
+  copyPath: { keys: '⌥⌘C', label: '复制路径' },
   favorite: { keys: 'C', label: '收藏' },
   reveal: { keys: 'O', label: '在 Finder 显示' },
   trash: { keys: 'Delete', label: '移到废纸篓' },
@@ -40,12 +41,12 @@ export const SHORTCUTS = {
   viewerFavorite: { keys: 'C', label: '收藏' },
   viewerReveal: { keys: 'O', label: '在 Finder 显示' },
   viewerTrash: { keys: 'Delete', label: '移到废纸篓' },
-  viewerCopy: { keys: '⌘C / ⇧⌘C', label: '复制文件 / 像素' }
+  viewerCopy: { keys: '⌘C / ⌥⌘C', label: '复制文件 / 路径' }
 };
 
 /** 每个页面状态栏显示哪些键（只列本页真的能用的）。 */
 const SCOPE_KEYS = {
-  folder: ['back', 'forward', 'up', 'search', 'gridView', 'listView', 'reload', 'settings', 'closeTab'],
+  folder: ['back', 'forward', 'up', 'search', 'gridView', 'listView', 'copyPath', 'reload', 'settings', 'closeTab'],
   roots: ['back', 'forward', 'newTab', 'settings', 'closeTab'],
   favorites: ['back', 'forward', 'gridView', 'listView', 'settings', 'closeTab'],
   cos: ['back', 'forward', 'settings', 'closeTab'],
@@ -66,7 +67,7 @@ export const HELP_GROUPS = [
   },
   {
     title: '文件夹列表',
-    ids: ['moveSelection', 'jumpEnds', 'openSelected', 'favorite', 'reveal', 'trash', 'openFolder']
+    ids: ['moveSelection', 'jumpEnds', 'openSelected', 'copyPath', 'favorite', 'reveal', 'trash', 'openFolder']
   },
   {
     title: '大图查看器',

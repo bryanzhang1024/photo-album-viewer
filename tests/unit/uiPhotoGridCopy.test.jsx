@@ -6,7 +6,7 @@ import App from '../../src/ui/App';
 
 const source = { sourceId: 'src_a', label: '照片', rootPath: '/photos' };
 const names = ['1.png', '2.png', '3.png'];
-function mock() {
+function mock({ folders = [] } = {}) {
   const listeners = new Map();
   window.electronAPI = {
     platform: 'darwin',
@@ -17,7 +17,12 @@ function mock() {
       if (channel === 'load-source-roots-v1') return { ok: true, data: { sources: [source] } };
       if (channel === 'get-directory-level-v1') return { ok: true, data: {
         locator: { sourceId: 'src_a', relativePath: '', absolutePath: '/photos' },
-        facts: { childDirectoryCount: 0, directMediaCount: 3 }, children: [], approximate: { coverSamples: [] },
+        facts: { childDirectoryCount: folders.length, directMediaCount: 3 },
+        children: folders.map(name => ({
+          name, status: 'ok', ref: { sourceId: 'src_a', relativePath: name },
+          facts: { directMediaCount: 0, childDirectoryCount: 0 }, approximate: { coverSamples: [] }
+        })),
+        approximate: { coverSamples: [] },
         directMedia: names.map((name, i) => ({ relativePath: name, name, size: 100, mtimeMs: i }))
       } };
       if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
@@ -25,7 +30,7 @@ function mock() {
       if (channel === 'cos-get-set') return { id: 's1', displayName: '套图' };
       if (channel === 'cos-list-set-ids') return { ids: ['s1'] };
       if (channel === 'cos-get-set-images') return { images: names.map(name => ({ name, path: `/photos/${name}`, size: 100 })), totalCount: 3, hasMore: false };
-      if (channel === 'copy-images-to-clipboard') return { success: true, count: args[0].length };
+      if (['copy-images-to-clipboard', 'copy-paths-to-clipboard'].includes(channel)) return { success: true, count: args[0].length };
       return { ok: true, data: {} };
     })
   };
@@ -83,4 +88,71 @@ test.each(['folder', 'cos'])('%s：方向键高亮的单张照片不可拖出', 
   expect(highlighted).not.toHaveAttribute('draggable');
   fireEvent.dragStart(highlighted);
   expect(window.electronAPI.send).not.toHaveBeenCalled();
+});
+
+test.each(['folder', 'cos'])('%s：右键已选图片复制整组选中路径，未选图片只复制自己', async kind => {
+  mock();
+  render(kind === 'folder'
+    ? <FolderPage source={source} relativePath="" viewMode="grid" onOpenFolder={jest.fn()} />
+    : <CosSetAlbumPage setId="s1" setName="套图" />);
+  await screen.findByText('1.png');
+  const card = name => screen.getByText(name).closest('.grid-card');
+  for (const name of ['3.png', '1.png']) fireEvent.click(card(name), { metaKey: true });
+  expect(screen.getByText('已选 2 张 · ⌘C 复制原图 · ⌥⌘C 复制路径')).toBeInTheDocument();
+
+  fireEvent.contextMenu(card('3.png'));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '复制 2 条路径' }));
+  expect(await screen.findByText('已复制 2 条路径')).toBeInTheDocument();
+  expect(window.electronAPI.invoke).toHaveBeenLastCalledWith('copy-paths-to-clipboard', ['/photos/1.png', '/photos/3.png']);
+
+  fireEvent.contextMenu(card('2.png'));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '复制路径' }));
+  expect(await screen.findByText('已复制 1 条路径')).toBeInTheDocument();
+  expect(window.electronAPI.invoke).toHaveBeenLastCalledWith('copy-paths-to-clipboard', ['/photos/2.png']);
+});
+
+test('文件夹网格支持右键和键盘高亮复制文件夹路径', async () => {
+  mock({ folders: ['album'] });
+  render(<FolderPage source={source} relativePath="" viewMode="grid" onOpenFolder={jest.fn()} />);
+  const folder = await screen.findByText('album');
+  fireEvent.contextMenu(folder.closest('.grid-card'));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '复制路径' }));
+  expect(await screen.findByText('已复制 1 条路径')).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: 'ArrowDown' });
+  act(() => window.dispatchEvent(new CustomEvent('pav:copy-selection-path', { cancelable: true })));
+  expect(await screen.findByText('已复制 1 条路径')).toBeInTheDocument();
+  expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'copy-paths-to-clipboard'))
+    .toEqual(Array(2).fill(['copy-paths-to-clipboard', ['/photos/album']]));
+});
+
+test('列表高亮项经原生快捷键复制，打开查看器后同一命令只复制当前图片', async () => {
+  const listeners = mock({ folders: ['album'] });
+  window.localStorage.setItem('pav.tabs.v1', JSON.stringify({
+    tabs: [{ history: [{ kind: 'folder', sourceId: 'src_a', relativePath: '' }], historyIndex: 0 }],
+    activeIndex: 0
+  }));
+  render(<App />);
+  await screen.findByText('album');
+  act(() => listeners.get('menu-command')({ command: 'view-list' }));
+  const copy = async () => {
+    fireEvent.keyDown(document.activeElement, { key: 'ç', code: 'KeyC', metaKey: true, altKey: true });
+    await act(async () => listeners.get('menu-command')({ command: 'copy-path' }));
+  };
+  fireEvent.click(screen.getByText('album'));
+  await copy();
+  expect(await screen.findByText('已复制 1 条路径')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText('2.png'));
+  await copy();
+  await act(async () => fireEvent.keyDown(window, { key: 'Enter' }));
+  expect(screen.getByRole('dialog', { name: '大图查看器' })).toBeInTheDocument();
+  await copy();
+  expect(await screen.findByText('已复制路径')).toHaveClass('viewer-toast');
+  expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'copy-paths-to-clipboard'))
+    .toEqual([
+      ['copy-paths-to-clipboard', ['/photos/album']],
+      ['copy-paths-to-clipboard', ['/photos/2.png']],
+      ['copy-paths-to-clipboard', ['/photos/2.png']]
+    ]);
 });

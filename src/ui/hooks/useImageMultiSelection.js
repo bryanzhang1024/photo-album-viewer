@@ -5,7 +5,9 @@ const isEditable = target => Boolean(target?.isContentEditable
   || target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]'));
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
-export default function useImageMultiSelection({ items, scopeKey, fallbackKey, enabled = true }) {
+export default function useImageMultiSelection({
+  items, scopeKey, fallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true
+}) {
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [message, setMessage] = useState('');
   const anchor = useRef(null);
@@ -17,7 +19,7 @@ export default function useImageMultiSelection({ items, scopeKey, fallbackKey, e
   const fallbackItem = useMemo(() => !selectedKeys.size && fallbackKey
     ? items.find(item => item.key === fallbackKey) : null, [items, selectedKeys.size, fallbackKey]);
   const actionItems = fallbackItem ? [fallbackItem] : selectedItems;
-  const copyPaths = useMemo(() => fallbackItem ? [fallbackItem.path] : selectedPaths, [fallbackItem, selectedPaths]);
+  const imagePaths = useMemo(() => fallbackItem ? [fallbackItem.path] : selectedPaths, [fallbackItem, selectedPaths]);
 
   const clear = useCallback(() => {
     setSelectedKeys(previous => previous.size ? new Set() : previous);
@@ -70,35 +72,52 @@ export default function useImageMultiSelection({ items, scopeKey, fallbackKey, e
     anchor.current = selectableKeys.has(snapshot.anchor) ? snapshot.anchor : null;
   };
 
+  const copyToClipboard = useCallback(async (paths, asText) => {
+    if (!paths.length) return;
+    const generation = ++copyGeneration.current;
+    setMessage(asText ? '正在复制路径…' : '正在复制…');
+    try {
+      const channel = asText ? CHANNELS.COPY_PATHS_TO_CLIPBOARD : CHANNELS.COPY_IMAGES_TO_CLIPBOARD;
+      const result = await invoke(channel, paths);
+      if (!result?.success) throw new Error(result?.error || '未能写入系统剪贴板');
+      if (generation === copyGeneration.current) {
+        setMessage(asText ? `已复制 ${result.count} 条路径` : `已复制 ${result.count} 张原图`);
+      }
+    } catch (error) {
+      if (generation === copyGeneration.current) setMessage(`复制失败：${error?.message || '请重试'}`);
+    }
+  }, []);
+  const copyPathsToClipboard = useCallback(paths => copyToClipboard(paths, true), [copyToClipboard]);
+
   useEffect(() => {
     if (!enabled) return undefined;
+    const canCopy = event => !isEditable(document.activeElement) && !isEditable(event.target)
+      && !document.querySelector('[role="dialog"]');
     const onCopy = event => {
-      if (!copyPaths.length || isEditable(document.activeElement) || isEditable(event.target)
-        || document.querySelector('[role="dialog"]')) return;
+      if (!copyFilesEnabled || !imagePaths.length || !canCopy(event)) return;
       event.preventDefault();
-      const generation = ++copyGeneration.current;
-      setMessage('正在复制…');
-      invoke(CHANNELS.COPY_IMAGES_TO_CLIPBOARD, copyPaths)
-        .then(result => {
-          if (!result?.success) throw new Error(result?.error || '未能写入系统剪贴板');
-          if (generation === copyGeneration.current) setMessage(`已复制 ${result.count} 张原图`);
-        })
-        .catch(error => {
-          if (generation === copyGeneration.current) setMessage(`复制失败：${error?.message || '请重试'}`);
-        });
+      void copyToClipboard(imagePaths, false);
+    };
+    const onCopyPath = event => {
+      const paths = imagePaths.length ? imagePaths : (fallbackPath ? [fallbackPath] : []);
+      if (!paths.length || !canCopy(event)) return;
+      event.preventDefault();
+      void copyPathsToClipboard(paths);
     };
     // 原生菜单命令与系统默认 copy 事件使用同一条处理路径，避免键盘/菜单各写一次。
     window.addEventListener('pav:copy-selection', onCopy);
     window.addEventListener('copy', onCopy);
+    window.addEventListener('pav:copy-selection-path', onCopyPath);
     return () => {
       window.removeEventListener('pav:copy-selection', onCopy);
       window.removeEventListener('copy', onCopy);
+      window.removeEventListener('pav:copy-selection-path', onCopyPath);
       copyGeneration.current++;
     };
-  }, [enabled, copyPaths]);
+  }, [enabled, copyFilesEnabled, imagePaths, fallbackPath, copyToClipboard, copyPathsToClipboard]);
 
   return {
     scopeKey, selectedKeys, selectableKeys, selectedPaths, actionItems, message,
-    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear
+    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear, copyPathsToClipboard
   };
 }

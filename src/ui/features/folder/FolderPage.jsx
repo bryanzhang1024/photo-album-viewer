@@ -176,11 +176,14 @@ export default function FolderPage({
     .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
   [filtered, source.rootPath]);
   const gridScope = JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction, viewMode]);
+  const selectedFolder = selectedKey && filtered.find(item => item.kind === 'folder' && item.key === selectedKey);
   const multi = useImageMultiSelection({
     items: selectableImages,
     scopeKey: gridScope,
     fallbackKey: selectedKey,
-    enabled: viewMode === 'grid' && viewerIndex === null
+    fallbackPath: selectedFolder && albumImageAbsolutePath(source.rootPath, selectedFolder.relativePath),
+    enabled: viewerIndex === null,
+    copyFilesEnabled: viewMode === 'grid'
   });
 
   const segments = relativePath.split('/').filter(Boolean);
@@ -612,6 +615,8 @@ export default function FolderPage({
   const buildMenuItems = (item) => {
     if (!item) return [];
     const absolutePath = itemAbsolutePath(item);
+    const paths = multi.selectedPaths.length >= 2 && multi.selectedKeys.has(item.key)
+      ? multi.selectedPaths : [absolutePath];
     const favoritedNow = isItemFavorited(item);
     const items = [
       { key: 'open', label: '打开', onSelect: () => handleOpen(item) }
@@ -639,6 +644,11 @@ export default function FolderPage({
       );
     }
     items.push(
+      {
+        key: 'copy-path',
+        label: paths.length > 1 ? `复制 ${paths.length} 条路径` : '复制路径',
+        onSelect: () => multi.copyPathsToClipboard(paths)
+      },
       {
         key: 'favorite',
         label: favoritedNow ? '取消收藏' : '添加到收藏',
@@ -744,7 +754,10 @@ export default function FolderPage({
               setSortState(next);
               setFolderSort(source.sourceId, relativePath, next);
             }}
-            onSelect={(item) => setSelectedKey(item.key)}
+            onSelect={(item) => {
+              multi.clear();
+              setSelectedKey(item.key);
+            }}
             onOpen={handleOpen}
             onOpenFile={(file) => {
               openExternal(albumImageAbsolutePath(albumPath, file.name))
@@ -753,7 +766,7 @@ export default function FolderPage({
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图 · ⌥⌘C 复制路径` : countText)}</span>} right={STATUS_HINTS} />
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

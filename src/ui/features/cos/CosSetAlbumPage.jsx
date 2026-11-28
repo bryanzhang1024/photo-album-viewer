@@ -414,6 +414,8 @@ export default function CosSetAlbumPage({
     const card = menu?.card;
     if (!card) return [];
     const image = card.payload.image;
+    const paths = multi.selectedPaths.length >= 2 && multi.selectedKeys.has(card.key)
+      ? multi.selectedPaths : [image.path];
     const imageEntry = {
       path: image.path,
       name: image.name,
@@ -422,6 +424,11 @@ export default function CosSetAlbumPage({
     };
     return [
       { key: 'open', label: '打开', onSelect: () => openPhoto(card) },
+      {
+        key: 'copy-path',
+        label: paths.length > 1 ? `复制 ${paths.length} 条路径` : '复制路径',
+        onSelect: () => multi.copyPathsToClipboard(paths)
+      },
       {
         key: 'favorite',
         label: isPhotoFavorited(image.path) ? '取消收藏' : '添加到收藏',
@@ -506,7 +513,7 @@ export default function CosSetAlbumPage({
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图 · ⌥⌘C 复制路径` : countText)}</span>} right={STATUS_HINTS} />
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

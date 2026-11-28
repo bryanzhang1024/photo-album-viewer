@@ -243,3 +243,35 @@ test('Esc 仅在框选中拦截并恢复原选区和 Shift 锚点', () => {
     window.removeEventListener('keydown', appEsc);
   }
 });
+
+test('复制路径使用所选顺序，显示进度，新的原图复制覆盖旧反馈', async () => {
+  const { result } = renderHook(() => useImageMultiSelection({ items, scopeKey: 'one' }));
+  let finish;
+  window.electronAPI.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  act(() => result.current.setBoxSelection(['c', 'a']));
+  const event = new CustomEvent('pav:copy-selection-path', { cancelable: true });
+  act(() => window.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith('copy-paths-to-clipboard', ['/photos/a.png', '/photos/c.png']);
+  expect(result.current.message).toBe('正在复制路径…');
+  requestCopy();
+  await waitFor(() => expect(result.current.message).toBe('已复制 2 张原图'));
+  await act(async () => finish({ success: false, error: '旧请求' }));
+  expect(result.current.message).toBe('已复制 2 张原图');
+});
+
+test('复制路径不接管输入框或弹层；右键入口显示复制失败', async () => {
+  const { result } = renderHook(() => useImageMultiSelection({ items, scopeKey: 'one' }));
+  act(() => result.current.setBoxSelection(['a']));
+  const request = () => window.dispatchEvent(new CustomEvent('pav:copy-selection-path', { cancelable: true }));
+  const { rerender, unmount } = render(<input aria-label="text" />);
+  screen.getByLabelText('text').focus();
+  act(() => expect(request()).toBe(true));
+  rerender(<div role="dialog" />);
+  act(() => expect(request()).toBe(true));
+  expect(window.electronAPI.invoke).not.toHaveBeenCalled();
+  unmount();
+  window.electronAPI.invoke.mockResolvedValueOnce({ success: false, error: '路径不存在' });
+  await act(async () => result.current.copyPathsToClipboard(['/photos/album']));
+  expect(result.current.message).toBe('复制失败：路径不存在');
+});

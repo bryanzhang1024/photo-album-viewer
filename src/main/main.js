@@ -1239,8 +1239,35 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
   }
 });
 
-// 一次写入原始文件列表，逐项授权和核验完成前不触碰系统剪贴板。
 let clipboardWriteRequest = 0;
+ipcMain.handle(CHANNELS.COPY_PATHS_TO_CLIPBOARD, async (event, inputPaths) => {
+  const request = ++clipboardWriteRequest;
+  try {
+    if (!Array.isArray(inputPaths) || !inputPaths.length) throw new Error('请先选择图片或文件夹');
+    const seen = new Set();
+    for (const input of inputPaths) {
+      const targetPath = normalizeAbsolutePath(input);
+      if (!targetPath) throw new Error('必须提供绝对路径');
+      if (seen.has(targetPath)) continue;
+      if (!(await assertApprovedPath(targetPath))) throw new Error('访问路径不在已授权照片目录范围内');
+      const stat = await fs.promises.stat(targetPath);
+      if (!stat.isDirectory() && !(stat.isFile() && LOCAL_IMAGE_EXTENSIONS.has(path.extname(targetPath).toLowerCase()))) {
+        throw new Error('只支持图片文件和文件夹');
+      }
+      seen.add(targetPath);
+    }
+    const paths = [...seen];
+    const { clipboard } = require('electron');
+    if (request !== clipboardWriteRequest) throw new Error('复制已被较新的操作替代');
+    clipboard.writeText(paths.join('\n'));
+    return { success: true, count: paths.length, paths };
+  } catch (error) {
+    console.error('复制路径失败:', error);
+    return { success: false, error: error.code === 'ENOENT' ? '路径不存在' : error.message };
+  }
+});
+
+// 一次写入原始文件列表，逐项授权和核验完成前不触碰系统剪贴板。
 ipcMain.handle(CHANNELS.COPY_IMAGES_TO_CLIPBOARD, async (event, inputPaths) => {
   const request = ++clipboardWriteRequest;
   try {
