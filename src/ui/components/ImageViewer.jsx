@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeftIcon, ChevronRightIcon, InfoIcon, RotateIcon, FullscreenIcon, FitIcon,
-  DualPageIcon, TrashIcon, HeartIcon, CopyIcon, RevealIcon
+  DualPageIcon, TrashIcon, HeartIcon, CopyIcon, CopyPathIcon, RevealIcon
 } from '../icons';
 import { localImageUrl } from '../data/album';
 import { loadFavorites, subscribeFavorites, isImageFavorited, toggleImageFavorite } from '../data/favorites';
@@ -53,7 +53,8 @@ export default function ImageViewer({
   const [brokenLeft, setBrokenLeft] = useState(false);
   const [brokenRight, setBrokenRight] = useState(false);
   const [barVisible, setBarVisible] = useState(false);
-  const [wrapNotice, setWrapNotice] = useState('');
+  const [notice, setNotice] = useState('');
+  const copyGeneration = useRef(0);
   const wheelRef = useRef({ delta: 0, lastFlip: 0 });
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [favorites, setFavorites] = useState(null);
@@ -142,15 +143,15 @@ export default function ImageViewer({
       return;
     }
     if (target >= total) {
-      setWrapNotice('已到末尾，已回到第一张');
+      setNotice('已到末尾，已回到第一张');
       selectImage(0);
     } else if (target < 0) {
       if (hasMore) {
-        setWrapNotice('已到开头，尚未加载全部图片');
+        setNotice('已到开头，尚未加载全部图片');
         if (safeIndex > 0) selectImage(0);
         return;
       }
-      setWrapNotice('已到开头，已回到最后一张');
+      setNotice('已到开头，已回到最后一张');
       selectImage(total - 1 - ((total - 1) % step));
     } else {
       selectImage(target);
@@ -158,10 +159,10 @@ export default function ImageViewer({
   }, [dual, images.length, safeIndex, current?.path, hasMore, onLoadMore, selectImage]);
 
   useEffect(() => {
-    if (!wrapNotice) return undefined;
-    const timer = setTimeout(() => setWrapNotice(''), 3000);
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(''), 3000);
     return () => clearTimeout(timer);
-  }, [wrapNotice]);
+  }, [notice]);
 
   // 底部工具栏默认隐藏：只有鼠标进入窗口底部区域（或悬停在工具栏本身）才出现。
   const syncBarFromPointer = (event) => {
@@ -279,11 +280,15 @@ export default function ImageViewer({
 
   const copyCurrent = useCallback(async (mode) => {
     if (!current) return;
+    const generation = ++copyGeneration.current;
     try {
-      const result = await invoke(CHANNELS.COPY_IMAGE_TO_CLIPBOARD, current.path, mode);
+      const result = mode === 'path'
+        ? await invoke(CHANNELS.COPY_PATHS_TO_CLIPBOARD, [current.path])
+        : await invoke(CHANNELS.COPY_IMAGE_TO_CLIPBOARD, current.path, 'file');
       if (!result?.success) throw new Error(result?.error || '复制失败');
+      if (generation === copyGeneration.current) setNotice(mode === 'path' ? '已复制路径' : '已复制原图');
     } catch (error) {
-      window.alert(error?.message || '复制失败');
+      if (generation === copyGeneration.current) setNotice(`复制失败：${error?.message || '请重试'}`);
     }
   }, [current]);
 
@@ -311,11 +316,14 @@ export default function ImageViewer({
       }
     };
     const onCopyCommand = () => copyCurrent('file');
+    const onCopyPathCommand = () => copyCurrent('path');
     window.addEventListener('pav:viewer-zoom', onZoomCommand);
     window.addEventListener('pav:copy-image', onCopyCommand);
+    window.addEventListener('pav:copy-image-path', onCopyPathCommand);
     return () => {
       window.removeEventListener('pav:viewer-zoom', onZoomCommand);
       window.removeEventListener('pav:copy-image', onCopyCommand);
+      window.removeEventListener('pav:copy-image-path', onCopyPathCommand);
     };
   }, [copyCurrent, zoomIn, zoomOut]);
 
@@ -371,9 +379,10 @@ export default function ImageViewer({
       const actions = keyActionsRef.current;
       const key = event.key;
       const lower = String(key).toLowerCase();
-      if ((event.metaKey || event.ctrlKey) && lower === 'c') {
+      // ⌥⌘C 只由原生菜单处理，避免键盘事件再写一次（macOS 也可能报告 ç）。
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && lower === 'c') {
         event.preventDefault();
-        actions.copyCurrent(event.shiftKey ? 'image' : 'file');
+        actions.copyCurrent('file');
         return;
       }
       if (key === 'Escape' || key === 'Backspace') {
@@ -534,6 +543,7 @@ export default function ImageViewer({
             <dt>修改时间</dt><dd>{formatDate(current.lastModified || current.mtimeMs)}</dd>
             <dt>序号</dt><dd>{safeIndex + 1} / {displayTotal}</dd>
             <dt>位置</dt><dd className="path">{currentAlbumPath}</dd>
+            <dt>完整路径</dt><dd className="path">{current.path}</dd>
           </dl>
         </aside>
       ) : null}
@@ -551,12 +561,12 @@ export default function ImageViewer({
         <button className="icon-button" type="button" aria-label="全屏" title="进入 / 退出全屏（F）" onClick={toggleFullscreen}><FullscreenIcon /></button>
         <span className="viewer-sep" />
         <button className="icon-button" type="button" aria-label="复制文件" title="复制原始文件，可粘贴到 Finder（⌘C）" onClick={() => copyCurrent('file')}><CopyIcon /></button>
-        <button className="icon-button" type="button" aria-label="复制像素" title="复制图片像素，可粘贴到聊天或文档（⌘⇧C）" onClick={() => copyCurrent('image')}><CopyIcon /></button>
+        <button className="icon-button" type="button" aria-label="复制路径" title="复制完整路径（⌥⌘C）" onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
         <button className="icon-button" type="button" aria-label="在 Finder 中显示" title="在访达中显示这张图" onClick={revealCurrent}><RevealIcon /></button>
         <span className="viewer-spacer" />
         <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="把这张图移到废纸篓（会二次确认）" onClick={deleteCurrent}><TrashIcon /></button>
       </div>
-      {wrapNotice ? <div className="viewer-toast" role="status">{wrapNotice}</div> : null}
+      {notice ? <div className="viewer-toast" role="status">{notice}</div> : null}
     </div>
   );
 }

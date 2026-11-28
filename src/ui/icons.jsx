@@ -211,6 +211,13 @@ export const CopyIcon = () => (
   </svg>
 );
 
+export const CopyPathIcon = () => (
+  <svg {...base} width={15} height={15}>
+    <rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.6" />
+    <path d="M3.6 10.4V3.9c0-.7.5-1.3 1.2-1.3h6.5M7.5 8.2h4M7.5 10.8h2.8" />
+  </svg>
+);
+
 export const RevealIcon = () => (
   <svg {...base} width={15} height={15}>
     <path d="M2.2 4.4h4l1.4 1.6h5.2v7.2H2.2z" />

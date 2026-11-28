@@ -49,6 +49,7 @@ describe('应用菜单', () => {
     const copy = items.find((item) => item.accelerator === 'CmdOrCtrl+C');
     expect(copy.role).toBeUndefined();
     expect(copy.label).toBe('复制');
+    expect(items[items.indexOf(copy) + 1]).toMatchObject({ label: '复制路径', accelerator: 'Alt+CmdOrCtrl+C' });
   });
 
   test('点击菜单项会发出对应命令', () => {
@@ -57,7 +58,9 @@ describe('应用菜单', () => {
     const items = flatten(menu.template);
     items.find((item) => item.accelerator === 'CmdOrCtrl+W').click();
     items.find((item) => item.accelerator === 'CmdOrCtrl+1').click();
+    items.find((item) => item.accelerator === 'Alt+CmdOrCtrl+C').click();
     expect(send).toHaveBeenNthCalledWith(1, 'close-tab');
     expect(send).toHaveBeenNthCalledWith(2, 'view-grid');
+    expect(send).toHaveBeenNthCalledWith(3, 'copy-path');
   });
 });

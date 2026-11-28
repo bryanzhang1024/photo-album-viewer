@@ -65,7 +65,7 @@ describe('查看器 · Esc 分层与输入', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  test('⌘C 复制文件、⌘⇧C 复制像素、在 Finder 中显示都调用对应通道', async () => {
+  test('⌘C 复制文件、菜单快捷键和按钮复制路径，旧像素快捷键不再写入', async () => {
     const calls = [];
     window.electronAPI = {
       platform: 'darwin',
@@ -82,8 +82,24 @@ describe('查看器 · Esc 分层与输入', () => {
     await userEvent.keyboard('{Meta>}c{/Meta}');
     expect(calls.some(([channel, , mode]) => channel === 'copy-image-to-clipboard' && mode === 'file')).toBe(true);
 
+    expect(await screen.findByText('已复制原图')).toHaveClass('viewer-toast');
     await userEvent.keyboard('{Meta>}{Shift>}c{/Shift}{/Meta}');
-    expect(calls.some(([channel, , mode]) => channel === 'copy-image-to-clipboard' && mode === 'image')).toBe(true);
+    expect(screen.queryByRole('button', { name: '复制像素' })).not.toBeInTheDocument();
+    expect(calls.filter(([channel]) => channel === 'copy-image-to-clipboard')).toHaveLength(1);
+
+    fireEvent.keyDown(window, { key: 'ç', code: 'KeyC', metaKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC', metaKey: true, altKey: true });
+    await act(async () => window.dispatchEvent(new CustomEvent('pav:copy-image-path')));
+    expect(calls.filter(([channel]) => channel === 'copy-image-to-clipboard')).toHaveLength(1);
+    expect(calls.filter(([channel]) => channel === 'copy-paths-to-clipboard')).toEqual([
+      ['copy-paths-to-clipboard', ['/A/a/1.jpg']]
+    ]);
+    expect(await screen.findByText('已复制路径')).toHaveClass('viewer-toast');
+
+    fireEvent.click(screen.getByRole('button', { name: '复制路径' }));
+    await waitFor(() => expect(calls.filter(([channel]) => channel === 'copy-paths-to-clipboard')).toHaveLength(2));
+    await userEvent.keyboard('i');
+    expect(screen.getByText('/A/a/1.jpg')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: '在 Finder 中显示' }));
     expect(calls.some(([channel]) => channel === 'show-in-folder')).toBe(true);
@@ -196,7 +212,7 @@ describe('查看器 · Esc 分层与输入', () => {
   test('底部按钮都有说明性 tooltip', async () => {
     renderViewer();
     expect(screen.getByRole('button', { name: '复制文件' }).getAttribute('title')).toContain('⌘C');
-    expect(screen.getByRole('button', { name: '复制像素' }).getAttribute('title')).toContain('⌘⇧C');
+    expect(screen.getByRole('button', { name: '复制路径' })).toHaveAttribute('title', '复制完整路径（⌥⌘C）');
     expect(screen.getByRole('button', { name: '旋转' })).toHaveAttribute('title', '旋转 90°（E / Q）');
     expect(screen.getByRole('button', { name: '移到废纸篓' }).getAttribute('title')).toContain('废纸篓');
   });
