@@ -23,28 +23,11 @@ const UI_DIR = path.join(ROOT, 'src/ui');
 const MAIN_ONLY_CHANNELS = new Set([
   'COS_INDEX_PROGRESS',
   'COS_LIBRARY_UPDATED',
-  'FAVORITES_UPDATED',
-  'SCAN_NAVIGATION_PROGRESS'
+  'FAVORITES_UPDATED'
 ]);
 
 // 允许暂不接线的设置键（空表示全都要有消费者）
 const ALLOWED_UNUSED_SETTINGS = new Set([]);
-
-// 旧版遗留、新界面不用的 IPC 通道：保留是为了兼容旧窗口/外部调用，
-// 不是「本该接线却没接线」。每条都要写理由。
-const ALLOWED_LEGACY_CHANNELS = new Map([
-  ['SCAN_NAVIGATION_LEVEL', '旧版整级扫描，新界面走 GET_DIRECTORY_LEVEL_V1'],
-  ['VALIDATE_NAVIGATION_TARGET_V1', '旧版窗口启动时校验目标，新界面在打开前已校验'],
-  ['GET_IMAGE_THUMBNAIL', '旧版按绝对路径取图，新界面用自定义协议加载缩略图'],
-  ['GET_BATCH_THUMBNAILS', '旧版批量取图，新界面用自定义协议'],
-  ['GET_ALBUM_IMAGE_COUNT', '旧版相册计数，新界面快照自带计数'],
-  ['UPDATE_PERFORMANCE_SETTINGS', '旧版性能设置入口，新界面设置页未接'],
-  ['CREATE_NEW_WINDOW', '旧版单窗口打开，新界面用 CREATE_NEW_INSTANCE'],
-  ['GET_WINDOWS_INFO', '旧版多窗口面板，新界面无界面入口'],
-  ['SCAN_DIRECTORY_TREE', '旧版递归扫描，新界面只用单层快照'],
-  ['COS_GET_SET_ALBUM_PATH', '旧版 PictureView 入口，新界面用 CosSetAlbumPage'],
-  ['COS_OPEN_IN_PICTUREVIEW', '旧版外部看图程序，新界面无此入口']
-]);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -82,7 +65,6 @@ const channelNames = [...channelsText.matchAll(/^\s{4}([A-Z0-9_]+):/gm)].map((m)
 const uiFiles = readAll(walk(UI_DIR));
 for (const name of channelNames) {
   if (MAIN_ONLY_CHANNELS.has(name)) continue;
-  if (ALLOWED_LEGACY_CHANNELS.has(name)) continue;
   const usedInUi = uiFiles.some((entry) => new RegExp(`CHANNELS\\.${name}\\b`).test(entry.text)
     || new RegExp(`['"]${name.toLowerCase().replace(/_/g, '-')}['"]`).test(entry.text));
   if (!usedInUi) {

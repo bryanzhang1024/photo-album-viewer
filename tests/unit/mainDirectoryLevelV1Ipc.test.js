@@ -37,9 +37,7 @@ describe('GET_DIRECTORY_LEVEL_V1 IPC', () => {
     });
     const resolveDirectoryLocatorV1 = jest.fn(() => locator);
     const scanDirectorySnapshot = jest.fn().mockResolvedValue(snapshot);
-    const scanNavigationLevel = jest.fn();
     const { electron } = setupMainProcess({
-      fileSystemService: { scanNavigationLevel },
       directorySnapshotService: { resolveDirectoryLocatorV1, scanDirectorySnapshot },
       sourceRootService: {
         getSourceRoot: jest.fn().mockResolvedValue({
@@ -68,7 +66,6 @@ describe('GET_DIRECTORY_LEVEL_V1 IPC', () => {
       concurrencyLimit: expect.any(Number),
       useCache: true
     });
-    expect(scanNavigationLevel).not.toHaveBeenCalled();
     expect(event.sender.send).not.toHaveBeenCalled();
   });
 
@@ -356,57 +353,5 @@ describe('GET_DIRECTORY_LEVEL_V1 IPC', () => {
     expectValidV1Envelope(result);
     expect(result.error).not.toHaveProperty('stack');
     expect(JSON.stringify(result)).not.toContain('sensitive filesystem detail');
-  });
-
-  test('keeps legacy SCAN_NAVIGATION_LEVEL isolated from V1', async () => {
-    const legacyResponse = {
-      success: true,
-      nodes: [],
-      directImages: [],
-      metadata: { totalNodes: 0 }
-    };
-    const scanNavigationLevel = jest.fn().mockResolvedValue(legacyResponse);
-    const scanDirectorySnapshot = jest.fn();
-    const { electron } = setupMainProcess({
-      fileSystemService: { scanNavigationLevel },
-      directorySnapshotService: { scanDirectorySnapshot }
-    });
-    const handler = electron.ipcMain._handlers.get(CHANNELS.SCAN_NAVIGATION_LEVEL);
-    const event = { sender: { isDestroyed: jest.fn(() => false), send: jest.fn() } };
-    const result = await handler(event, '/legacy');
-    expect(result).toBe(legacyResponse);
-    expect(scanNavigationLevel).toHaveBeenCalledWith('/legacy', expect.objectContaining({
-      concurrencyLimit: expect.any(Number),
-      onProgress: expect.any(Function)
-    }));
-    expect(event.sender.send).toHaveBeenCalledWith(
-      CHANNELS.SCAN_NAVIGATION_PROGRESS,
-      expect.objectContaining({ done: true, targetPath: '/legacy' })
-    );
-    expect(scanDirectorySnapshot).not.toHaveBeenCalled();
-  });
-
-  test('returns only the virtual Volumes node for the macOS filesystem root', async () => {
-    const scanNavigationLevel = jest.fn();
-    const { electron } = setupMainProcess({
-      fileSystemService: { scanNavigationLevel }
-    });
-    const handler = electron.ipcMain._handlers.get(CHANNELS.SCAN_NAVIGATION_LEVEL);
-    const event = { sender: { isDestroyed: jest.fn(() => false), send: jest.fn() } };
-
-    const result = await handler(event, '/');
-
-    expect(result).toMatchObject({
-      success: true,
-      currentPath: '/',
-      nodes: [{ name: 'Volumes', path: '/Volumes' }],
-      metadata: { totalNodes: 1 }
-    });
-    expect(result.nodes).toHaveLength(1);
-    expect(scanNavigationLevel).not.toHaveBeenCalled();
-    expect(event.sender.send).toHaveBeenCalledWith(
-      CHANNELS.SCAN_NAVIGATION_PROGRESS,
-      expect.objectContaining({ done: true, targetPath: '/', total: 1 })
-    );
   });
 });

@@ -39,7 +39,6 @@ describe('文件夹页 · 面包屑', () => {
   beforeEach(() => {
     window.localStorage.clear();
     installMock();
-    // react-virtuoso 依赖 ResizeObserver，jsdom 没有
     if (!window.ResizeObserver) {
       window.ResizeObserver = class {
         observe() {}

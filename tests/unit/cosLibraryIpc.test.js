@@ -86,8 +86,7 @@ describe('CosLibraryIpc', () => {
       shell: { showItemInFolder: jest.fn() },
       thumbnailService,
       registerApprovedRoot: jest.fn(),
-      getMainWindow: jest.fn(),
-      openPictureView: jest.fn()
+      getMainWindow: jest.fn()
     });
 
     const characters = await ipcMain.handlers.get(CHANNELS.COS_LIST_CHARACTERS)(null, { query: '初音' });
@@ -123,8 +122,7 @@ describe('CosLibraryIpc', () => {
       shell: { showItemInFolder: jest.fn() },
       thumbnailService: { generateThumbnail: jest.fn() },
       registerApprovedRoot,
-      getMainWindow: jest.fn(),
-      openPictureView: jest.fn()
+      getMainWindow: jest.fn()
     });
 
     await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)({ sender })).resolves.toEqual({ state: 'ready' });
@@ -137,14 +135,11 @@ describe('CosLibraryIpc', () => {
     expect(sender.send).toHaveBeenCalledWith(CHANNELS.COS_INDEX_PROGRESS, { processed: 1, total: 2 });
   });
 
-  test('opens the first set image in PictureView and keeps Finder as a separate action', async () => {
+  test('reveals the set album in Finder', async () => {
     const ipcMain = createIpcMain();
-    const openPictureView = jest.fn().mockResolvedValue();
     const shell = { showItemInFolder: jest.fn() };
     const service = {
       initialize: jest.fn().mockResolvedValue(),
-      listSetMedia: jest.fn(() => ({ items: [{ id: 'media:first' }] })),
-      resolveMediaPath: jest.fn(() => '/library/set/01.jpg'),
       resolveSetAlbumPath: jest.fn(() => '/library/set')
     };
 
@@ -155,13 +150,8 @@ describe('CosLibraryIpc', () => {
       shell,
       thumbnailService: { generateThumbnail: jest.fn() },
       registerApprovedRoot: jest.fn(),
-      getMainWindow: jest.fn(),
-      openPictureView
+      getMainWindow: jest.fn()
     });
-
-    await expect(ipcMain.handlers.get(CHANNELS.COS_OPEN_IN_PICTUREVIEW)(null, 'set-one'))
-      .resolves.toEqual({ success: true });
-    expect(openPictureView).toHaveBeenCalledWith('/library/set/01.jpg');
 
     await expect(ipcMain.handlers.get(CHANNELS.COS_SHOW_SET_IN_FOLDER)(null, 'set-one'))
       .resolves.toEqual({ success: true });

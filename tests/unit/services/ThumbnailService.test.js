@@ -518,8 +518,7 @@ describe('ThumbnailService', () => {
       const control = controlProcessing(service);
       service.thumbnailService.setMaxWorkers(1);
 
-      // 等价于 GET_BATCH_THUMBNAILS 的聚合方式：一次请求多个路径，
-      // Promise.all 之后才把整批返回给渲染进程
+      // 用 Promise.all 模拟必须等到所有路径都完成的批量聚合。
       const first = service.thumbnailService.generateThumbnail('/photos/first.jpg', 600, 900, 0);
       const second = service.thumbnailService.generateThumbnail('/photos/second.jpg', 600, 900, 0);
       const third = service.thumbnailService.generateThumbnail('/photos/third.jpg', 600, 900, 0);
@@ -538,7 +537,7 @@ describe('ThumbnailService', () => {
       control.pending.shift().resolve('url-second');
       await flush();
 
-      // 前两张已各自完成：ImageCard 自己那条 get-image-thumbnail 请求走的是
+      // 前两张已各自完成：图块自己的单张请求走的是
       // 同一个 per-path promise，此时就能拿到 URL，不必等第三张。
       await expect(first).resolves.toBe('url-first');
       await expect(second).resolves.toBe('url-second');

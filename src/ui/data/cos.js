@@ -76,9 +76,3 @@ export function describeSet(set, context = {}) {
   if (Number.isFinite(set.imageCount)) secondaryParts.push(`${set.imageCount} 张`);
   return { name, meta: secondaryParts.join(' · ') };
 }
-
-/** 实体卡（角色 / 署名）：名称 + 套数。 */
-export function describeEntity(entity, kind) {
-  if (kind === 'cosers') return { name: entity.name, meta: `${entity.setCount} 套` };
-  return { name: entity.name, meta: `${entity.setCount} 套` };
-}

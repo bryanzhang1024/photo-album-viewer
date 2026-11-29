@@ -4,13 +4,13 @@ import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
 
-const SOURCE = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
+const SOURCE = { sourceId: 'src_11111111-1111-4111-8111-111111111111', label: 'A-库', rootPath: '/A' };
 const SNAPSHOT = {
-  locator: { sourceId: 'src_a', relativePath: '', absolutePath: '/A' },
+  locator: { sourceId: SOURCE.sourceId, relativePath: '', absolutePath: '/A' },
   facts: { childDirectoryCount: 1, directMediaCount: 0 },
   children: [{
     name: '套图',
-    ref: { sourceId: 'src_a', relativePath: '套图' },
+    ref: { sourceId: SOURCE.sourceId, relativePath: '套图' },
     status: 'ok',
     facts: { directMediaCount: 0, childDirectoryCount: 0 },
     mtimeMs: 1,
@@ -64,6 +64,34 @@ describe('菜单命令 → 渲染层行为', () => {
 
     send('close-tab');
     await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(1));
+  });
+
+  test('目录页通过统一开窗通道发送当前目录目标', async () => {
+    render(<App />);
+    const sidebar = within(screen.getByLabelText('侧栏'));
+    await userEvent.click((await sidebar.findByText('A-库')).closest('button'));
+
+    await act(async () => send('new-window'));
+
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('create-new-instance', {
+      contractVersion: 1,
+      target: {
+        sourceId: SOURCE.sourceId,
+        relativePath: '',
+        viewMode: 'browse',
+        initialMediaRelativePath: null
+      }
+    });
+  });
+
+  test('收藏页通过统一开窗通道请求空白窗口', async () => {
+    render(<App />);
+    await userEvent.click(within(screen.getByLabelText('侧栏')).getByRole('button', { name: '我的收藏' }));
+    expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
+
+    act(() => send('new-window'));
+
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('create-new-instance');
   });
 
   test('单标签 ⌘W 回到文件夹首页，⇧⌘W 仍关闭窗口', async () => {

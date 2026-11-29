@@ -294,8 +294,14 @@ const STEPS = [
           rootPath: '/', relativePath: 'tmp'
         });
         const listTmp = await window.electronAPI.invoke('list-directory-files-v1', '/tmp');
-        const scanTmp = await window.electronAPI.invoke('scan-navigation-level', '/tmp');
-        const scanRoot = await window.electronAPI.invoke('scan-navigation-level', '/');
+        const sourceId = 'src_00000000-0000-4000-8000-000000000001';
+        const scanUnregistered = (rootPath) => window.electronAPI.invoke('get-directory-level-v1', {
+          contractVersion: 1,
+          runtimeSource: { sourceId, rootPath },
+          ref: { sourceId, relativePath: '' }
+        });
+        const scanTmp = await scanUnregistered('/tmp');
+        const scanRoot = await scanUnregistered('/');
         const dropRoot = await window.electronAPI.invoke('resolve-dropped-folders', ['/']);
         const saveRoot = await window.electronAPI.invoke('save-source-root-v1', {
           contractVersion: 1, sourceId: null, rootPath: '/', label: null
@@ -311,14 +317,13 @@ const STEPS = [
           ok: coverTmp?.success === false
             && coverRoot?.success === false
             && listTmp?.success === false
-            && scanTmp?.success === false
-            && scanRoot?.success === false
+            && scanTmp?.ok === false && scanTmp?.error?.code === 'SOURCE_NOT_FOUND'
+            && scanRoot?.ok === false && scanRoot?.error?.code === 'SOURCE_NOT_FOUND'
             && dropRootDenied
             && saveRootDenied
             && saveLinkDenied,
           coverTmp, coverRoot, listTmp,
-          scanTmp: scanTmp?.success === false ? 'denied' : scanTmp,
-          scanRoot: scanRoot?.success === false ? 'denied' : scanRoot,
+          scanTmp, scanRoot,
           dropRootDenied,
           saveRootDenied,
           saveLinkDenied

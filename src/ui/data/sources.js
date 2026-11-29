@@ -68,7 +68,7 @@ export async function reorderSourceRoots(sourceIds) {
 export async function openInNewWindow({ sourceId, relativePath = '' }) {
   const response = await invoke(CHANNELS.CREATE_NEW_INSTANCE, {
     contractVersion: 1,
-    target: { sourceId, relativePath, initialMediaRelativePath: null }
+    target: { sourceId, relativePath, viewMode: 'browse', initialMediaRelativePath: null }
   });
   if (response && response.success === false) {
     throw new Error(response.error || '创建新窗口失败');

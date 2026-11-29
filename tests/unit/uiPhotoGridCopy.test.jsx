@@ -11,7 +11,6 @@ function mock({ folders = [] } = {}) {
   window.electronAPI = {
     platform: 'darwin',
     send: jest.fn(),
-    getThumbnailUrl: () => null,
     on: jest.fn((channel, fn) => { listeners.set(channel, fn); return () => listeners.delete(channel); }),
     invoke: jest.fn(async (channel, ...args) => {
       if (channel === 'load-source-roots-v1') return { ok: true, data: { sources: [source] } };

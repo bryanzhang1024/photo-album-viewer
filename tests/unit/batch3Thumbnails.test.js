@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import Thumb from '../../src/ui/components/Thumb';
 import CosThumb from '../../src/ui/components/CosThumb';
 import { CHANNELS } from '../../src/ui/data/ipc';
-import { clearRendererThumbnailCaches, loadThumbnailByPath } from '../../src/ui/data/thumbnails';
+import { clearRendererThumbnailCaches, invalidateThumbnailKey, loadThumbnail, loadThumbnailByPath } from '../../src/ui/data/thumbnails';
 import { resolveBrowserImage } from '../../src/main/services/ImagePreviewService';
 
 jest.mock('electron', () => ({
@@ -79,16 +79,114 @@ describe('thumbnail consumers', () => {
     pending.resolve(null);
   });
 
-  test('an old-generation IPC response cannot repopulate the cache', async () => {
+  test('relative and absolute loads share pending requests and results by normalized path and mtime', async () => {
+    const root = 'C:/photos';
+    const nativePath = 'C:\\photos\\cover.jpg';
+    const pending = deferred();
+    api.invoke.mockReturnValueOnce(pending.promise).mockResolvedValue('thumbnail-protocol://next.webp');
+
+    const relative = loadThumbnail(root, 'cover.jpg', 0, 100);
+    const absolute = loadThumbnailByPath(nativePath, 300, 0, 100);
+    pending.resolve(thumbnailUrl);
+    expect(await Promise.all([relative, absolute])).toEqual([thumbnailUrl, thumbnailUrl]);
+    await expect(loadThumbnailByPath(nativePath, 600, 0, 100)).resolves.toBe(thumbnailUrl);
+    await expect(loadThumbnail(root, 'cover.jpg', 0, 200)).resolves.toBe('thumbnail-protocol://next.webp');
+    expect(api.invoke.mock.calls).toEqual([
+      [CHANNELS.GET_THUMBNAIL, 'C:/photos/cover.jpg', 0, 100],
+      [CHANNELS.GET_THUMBNAIL, 'C:/photos/cover.jpg', 0, 200]
+    ]);
+  });
+
+  test('a Thumb image error evicts the shared same-path result and retries once', async () => {
+    const nextUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockResolvedValue(nextUrl);
+    await loadThumbnail('/photos', 'cover.jpg', 0, 100);
+    const { container } = render(<Thumb absolutePath={imagePath} mtimeMs={100} />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl));
+    fireEvent.error(container.querySelector('img'));
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', nextUrl));
+    await expect(loadThumbnail('/photos', 'cover.jpg', 0, 100)).resolves.toBe(nextUrl);
+    fireEvent.error(container.querySelector('img'));
+    expect(container.querySelector('img')).toBeNull();
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('an old cover error does not discard an in-flight thumbnail for a newer mtime', async () => {
+    const newer = deferred();
+    const newerUrl = 'thumbnail-protocol://updated.webp';
+    const retriedUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockReturnValueOnce(newer.promise).mockResolvedValueOnce(retriedUrl);
+
+    const { container } = render(<>
+      <Thumb rootPath="/photos" relativePath="cover.jpg" mtimeMs={100} className="old-cover" />
+      <Thumb absolutePath={imagePath} mtimeMs={200} className="new-cover" />
+    </>);
+    await waitFor(() => expect(container.querySelector('img.old-cover')).toHaveAttribute('src', thumbnailUrl));
+    expect(api.invoke).toHaveBeenCalledWith(CHANNELS.GET_THUMBNAIL, imagePath, 0, 200);
+    fireEvent.error(container.querySelector('img.old-cover'));
+    await act(async () => newer.resolve(newerUrl));
+
+    expect(container.querySelector('img.old-cover')).toHaveAttribute('src', retriedUrl);
+    expect(container.querySelector('img.new-cover')).toHaveAttribute('src', newerUrl);
+  });
+
+  test('two same-version cards that report errors in succession share the in-flight retry', async () => {
+    const retry = deferred();
+    const retriedUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockReturnValueOnce(retry.promise).mockResolvedValue(retriedUrl);
+
+    const { container } = render(<>
+      <Thumb absolutePath={imagePath} mtimeMs={100} className="first-cover" />
+      <Thumb absolutePath={imagePath} mtimeMs={100} className="second-cover" />
+    </>);
+    await waitFor(() => expect(container.querySelector('img.second-cover')).toHaveAttribute('src', thumbnailUrl));
+    fireEvent.error(container.querySelector('img.first-cover'));
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+    fireEvent.error(container.querySelector('img.second-cover'));
+    await act(async () => retry.resolve(retriedUrl));
+
+    expect(container.querySelector('img.first-cover')).toHaveAttribute('src', retriedUrl);
+    expect(container.querySelector('img.second-cover')).toHaveAttribute('src', retriedUrl);
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('a late image error does not evict a different cached URL for the same version', async () => {
+    const retriedUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockResolvedValueOnce(retriedUrl);
+    await loadThumbnail('C:/photos', 'cover.jpg', 0, 100);
+    invalidateThumbnailKey('C:/photos', 'cover.jpg', '', 100, thumbnailUrl);
+    const nativePath = 'C:\\photos\\cover.jpg';
+    await expect(loadThumbnailByPath(nativePath, 600, 0, 100)).resolves.toBe(retriedUrl);
+
+    invalidateThumbnailKey('C:/photos', 'cover.jpg', '', 100, thumbnailUrl);
+    await expect(loadThumbnailByPath(nativePath, 600, 0, 100)).resolves.toBe(retriedUrl);
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('an old-generation IPC response cannot repopulate a shared cache', async () => {
     const old = deferred();
     api.invoke.mockReturnValueOnce(old.promise).mockResolvedValue(thumbnailUrl);
     const pending = loadThumbnailByPath(imagePath);
     invalidate(null, { reason: 'cleared' });
+    expect(await loadThumbnail('/photos', 'cover.jpg')).toBe(thumbnailUrl);
     old.resolve('thumbnail-protocol://stale.webp');
 
     expect(await pending).toBe('');
     expect(await loadThumbnailByPath(imagePath)).toBe(thumbnailUrl);
     expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('a remount after cancellation requests a new thumbnail instead of joining the cancelled IPC', async () => {
+    const cancelled = deferred();
+    api.invoke.mockReturnValueOnce(cancelled.promise).mockResolvedValue(thumbnailUrl);
+    const old = render(<Thumb absolutePath={imagePath} />);
+    old.unmount();
+    await waitFor(() => expect(api.invoke).toHaveBeenCalledWith(CHANNELS.CANCEL_THUMBNAILS, [imagePath]));
+
+    const { container } = render(<Thumb rootPath="/photos" relativePath="cover.jpg" />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl));
+    await act(async () => cancelled.resolve(null));
+    expect(api.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.GET_THUMBNAIL)).toHaveLength(2);
   });
 
   test('same-turn remounts are not cancelled, and different paths unmount in one IPC', async () => {

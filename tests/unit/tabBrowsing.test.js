@@ -1,4 +1,4 @@
-import { createSessionSerializer, loadBrowsing, saveBrowsing } from '../../src/ui/data/tabBrowsing';
+import { createSessionSerializer, loadBrowsing } from '../../src/ui/data/tabBrowsing';
 const location = { kind: 'folder', sourceId: 'a', relativePath: '' };
 const page = JSON.stringify(['old', location]);
 const key = JSON.stringify([page, 'query']);
@@ -6,14 +6,18 @@ const grid = { anchor: 'image:a', top: 45, index: 1, offset: 5, count: 120 };
 
 test('存档仅含数据，重建标签身份，保留排序来源与分范围位置', () => {
   const value = { tabId: 'old', grid, cosSort: { field: 'imageCount', direction: 'desc' }, cosSource: 's', likedOnly: true, variants: { scope: { grid, onChange: () => {} } }, onChange: () => {}, lastReturnToken: 'temporary' };
-  const saved = saveBrowsing('old', { [page]: 'query' }, new Map([[key, value]]));
-  expect(JSON.stringify(saved)).not.toContain('temporary');
+  const tabs = ['old', 'other'].map(id => ({ id, history: [location], historyIndex: 0 }));
+  const serialize = createSessionSerializer();
+  const saved = JSON.parse(serialize(tabs, 0, { [page]: 'query' }, new Map([[key, value]]), new Set()));
+  const browsing = saved.tabs[0].browsing;
+  const clean = { grid, cosSort: value.cosSort, cosSource: 's', likedOnly: true, variants: { scope: { grid } } };
+  expect(browsing).toEqual({ version: 1, queries: [[location, 'query']], memories: [[location, 'query', clean]] });
+  expect(saved.tabs[1].browsing).toEqual({ version: 1, queries: [], memories: [] });
   const queries = {}, memories = new Map();
-  loadBrowsing(JSON.parse(JSON.stringify(saved)), 'new', queries, memories);
+  loadBrowsing(browsing, 'new', queries, memories);
   const nextPage = JSON.stringify(['new', location]);
   expect(queries[nextPage]).toBe('query');
-  expect(memories.get(JSON.stringify([nextPage, 'query']))).toEqual({ tabId: 'new', grid, cosSort: value.cosSort, cosSource: 's', likedOnly: true, variants: { scope: { grid } } });
-  expect(saveBrowsing('other', { [page]: 'query' }, new Map([[key, value]]))).toEqual({ version: 1, queries: [], memories: [] });
+  expect(memories.get(JSON.stringify([nextPage, 'query']))).toEqual({ tabId: 'new', ...clean });
 });
 
 test.each([undefined, { version: 2 }, { version: 1, queries: [null, {}, [location, 42]], memories: [null, [location, 5, {}]] }])('旧或损坏扩展不影响导航，跳过无效数据 %j', saved => {
@@ -42,7 +46,14 @@ test('会话保存一次分配所有标签的记录，结果保持旧存档格�
   const serialize = createSessionSerializer();
   const saved = JSON.parse(serialize(tabs, 1, queries, memories, new Set()));
   expect(iterator).toHaveBeenCalledTimes(1);
-  expect(saved).toEqual({ tabs: tabs.map(tab => ({ history: tab.history, historyIndex: 0, browsing: saveBrowsing(tab.id, queries, memories) })), activeIndex: 1 });
+  expect(saved).toEqual({
+    tabs: ['query', ''].map(query => ({
+      history: [location],
+      historyIndex: 0,
+      browsing: { version: 1, queries: [[location, query]], memories: [[location, query, { grid }]] }
+    })),
+    activeIndex: 1
+  });
 });
 
 test('只切换当前标签时复用存档，滚动变动只重建对应标签，关闭后不残留', () => {

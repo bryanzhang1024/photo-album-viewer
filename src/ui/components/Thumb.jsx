@@ -10,7 +10,7 @@ import {
   getThumbnailCacheGeneration
 } from '../data/thumbnails';
 
-/** 异步缩略图：先占位，拿到 URL 后替换；加载失败自动清缓存重试一次。 */
+/** 异步缩略图：先占位，拿到 URL 后替换；加载失败淘汰该结果并重试一次。 */
 export default function Thumb({ rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, className = '' }) {
   const modifiedAt = Number.isFinite(mtimeMs) ? mtimeMs
     : Number.isFinite(lastModified) ? lastModified
@@ -70,7 +70,7 @@ export default function Thumb({ rootPath, relativePath, absolutePath = '', mtime
           return;
         }
         retriedRef.current = true;
-        invalidateThumbnailKey(rootPath, relativePath, absolutePath);
+        invalidateThumbnailKey(rootPath, relativePath, absolutePath, modifiedAt, src);
         setRetryCount((n) => n + 1);
       }}
     />

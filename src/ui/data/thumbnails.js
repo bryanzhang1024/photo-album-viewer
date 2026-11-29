@@ -3,26 +3,23 @@ import { invoke, CHANNELS } from './ipc';
 
 const MAX_CACHE_ENTRIES = 4000;
 const cache = new Map();
-const absoluteCache = new Map();
+const pending = new Map();
 const invalidationListeners = new Set();
 const subscribersByPath = new Map();
 const inFlightByPath = new Map();
 const cancelCandidates = new Map();
 let cacheGeneration = 0;
 
-function setBounded(map, key, value) {
-  if (map.has(key)) map.delete(key);
-  map.set(key, value);
-  if (map.size > MAX_CACHE_ENTRIES) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
+function rememberThumbnail(key, url) {
+  cache.delete(key);
+  cache.set(key, url);
+  if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
 }
 
 export function clearRendererThumbnailCaches() {
   cacheGeneration++;
   cache.clear();
-  absoluteCache.clear();
+  pending.clear();
   for (const listener of invalidationListeners) {
     try { listener(); } catch {}
   }
@@ -41,7 +38,11 @@ export function getThumbnailCacheGeneration() {
 function flushThumbnailCancellations() {
   const paths = [];
   for (const [key, absolutePath] of cancelCandidates) {
-    if (!subscribersByPath.has(key) && inFlightByPath.has(key)) paths.push(absolutePath);
+    if (!subscribersByPath.has(key) && inFlightByPath.has(key)) {
+      // A later mount must not join a request we have asked the main process to cancel.
+      deletePathEntries(pending, key);
+      paths.push(absolutePath);
+    }
   }
   cancelCandidates.clear();
   if (paths.length) invoke(CHANNELS.CANCEL_THUMBNAILS, paths).catch(() => {});
@@ -49,10 +50,16 @@ function flushThumbnailCancellations() {
 
 function thumbnailPathKey(absolutePath) {
   // Folder paths are portable; the Cos index may return native Windows separators.
-  if (getRootPathFlavor(absolutePath) === 'win32') {
-    try { return normalizeAbsolutePath(absolutePath).absolutePath; } catch {}
+  // On POSIX a backslash can be part of a filename, not a separator.
+  if (getRootPathFlavor(absolutePath) === 'posix' && absolutePath.includes('\\')) return absolutePath;
+  try { return normalizeAbsolutePath(absolutePath).absolutePath; } catch { return absolutePath; }
+}
+
+function deletePathEntries(entries, pathKey) {
+  const prefix = `${pathKey}\u0000`;
+  for (const key of entries.keys()) {
+    if (key.startsWith(prefix)) entries.delete(key);
   }
-  return absolutePath;
 }
 
 export function retainThumbnailPath(absolutePath) {
@@ -95,20 +102,42 @@ function ensureInvalidationListener() {
   });
 }
 
-export function invalidateThumbnailKey(rootPath, relativePath, absolutePath = '') {
-  const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
-  if (!path) return;
-  for (const key of cache.keys()) {
-    if (key === path || key.startsWith(`${path}\u0000`)) cache.delete(key);
-  }
-  for (const key of absoluteCache.keys()) {
-    if (key.startsWith(`${path}\u0000`)) absoluteCache.delete(key);
-  }
+function thumbnailCacheKey(absolutePath, mtimeMs) {
+  const version = Number.isFinite(mtimeMs) ? mtimeMs : '';
+  return `${thumbnailPathKey(absolutePath)}\u0000${version}`;
 }
 
-function requestThumbnailUrl(absolutePath, priority, mtimeMs) {
+export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mtimeMs, failedUrl) {
+  const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
+  if (!path || !failedUrl) return;
+  const key = thumbnailCacheKey(path, mtimeMs);
+  // Another card may already be retrying or have cached a replacement URL.
+  if (cache.get(key) === failedUrl) cache.delete(key);
+}
+
+function loadPathThumbnail(absolutePath, priority, mtimeMs) {
+  ensureInvalidationListener();
+  const key = thumbnailCacheKey(absolutePath, mtimeMs);
+  const hit = cache.get(key);
+  if (hit) {
+    rememberThumbnail(key, hit);
+    return hit;
+  }
+  if (pending.has(key)) return pending.get(key);
+
   const args = Number.isFinite(mtimeMs) ? [priority, mtimeMs] : [priority];
-  return requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, ...args));
+  const request = requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, ...args))
+    .then((url) => {
+      // A global cache reset or cancellation can detach this request.
+      if (pending.get(key) !== request) return null;
+      if (url) rememberThumbnail(key, url);
+      return url || null;
+    })
+    .finally(() => {
+      if (pending.get(key) === request) pending.delete(key);
+    });
+  pending.set(key, request);
+  return request;
 }
 
 /**
@@ -116,36 +145,16 @@ function requestThumbnailUrl(absolutePath, priority, mtimeMs) {
  * 结果按绝对路径和文件版本有界缓存，同一张图不会重复请求。
  */
 export async function loadThumbnail(rootPath, relativePath, priority = 0, mtimeMs) {
-  ensureInvalidationListener();
   if (!rootPath || !relativePath) return null;
-  const absolutePath = resolvePortableRelativePath(rootPath, relativePath);
-  const key = Number.isFinite(mtimeMs) ? `${absolutePath}\u0000${mtimeMs}` : absolutePath;
-  if (cache.has(key)) {
-    const hit = cache.get(key);
-    setBounded(cache, key, hit);
-    return hit;
-  }
-  const generation = cacheGeneration;
-  const url = await requestThumbnailUrl(absolutePath, priority, mtimeMs);
-  if (generation !== cacheGeneration) return null;
-  if (url) setBounded(cache, key, url);
-  return url || null;
+  return loadPathThumbnail(resolvePortableRelativePath(rootPath, relativePath), priority, mtimeMs);
 }
 
-/** 已知绝对路径时取缩略图（主进程生成，已授权根之外的路径会被拒绝）。 */
-export async function loadThumbnailByPath(absolutePath, resolution = 600, priority = 0, mtimeMs) {
-  ensureInvalidationListener();
+/** 已知绝对路径时取缩略图。分辨率由主进程设置，保留旧调用的参数位置。 */
+export async function loadThumbnailByPath(absolutePath, _resolution = 600, priority = 0, mtimeMs) {
   if (!absolutePath) return '';
-  const key = `${absolutePath}\u0000${resolution}\u0000${Number.isFinite(mtimeMs) ? mtimeMs : ''}`;
-  if (absoluteCache.has(key)) {
-    const hit = absoluteCache.get(key);
-    setBounded(absoluteCache, key, hit);
-    return hit;
+  try {
+    return (await loadPathThumbnail(absolutePath, priority, mtimeMs)) || '';
+  } catch {
+    return '';
   }
-  const generation = cacheGeneration;
-  const url = await requestThumbnailUrl(absolutePath, priority, mtimeMs)
-    .catch(() => null);
-  if (generation !== cacheGeneration) return '';
-  if (url) setBounded(absoluteCache, key, url);
-  return url || '';
 }
