@@ -3,11 +3,7 @@ const { app, ipcMain, dialog, shell, session, Menu, BrowserWindow } = require('e
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const isDev = require('electron-is-dev');
 const { promisify } = require('util');
-const http = require('http');
-const sharp = require('sharp');
-const crypto = require('crypto');
 const { createWindow, getMainWindow, windows } = require('./services/WindowService');
 const FileSystemService = require('./services/FileSystemService');
 const DirectorySnapshotService = require('./services/DirectorySnapshotService');
@@ -54,9 +50,6 @@ FavoritesService.registerIpcHandlers({ sourceRootService });
 
 const readdir = promisify(fs.readdir);
 const stat = promisify(fs.stat);
-const mkdir = promisify(fs.mkdir);
-const readFile = promisify(fs.readFile);
-const writeFile = promisify(fs.writeFile);
 
 // 性能设置默认值 - 基于 CPU 核心数优化
 const DEFAULT_PERFORMANCE_SETTINGS = {
@@ -148,19 +141,6 @@ function normalizeAbsolutePath(inputPath) {
     return null;
   }
   return path.resolve(path.normalize(inputPath));
-}
-
-function isPathWithinRoot(targetPath, rootPath) {
-  const normalizedTargetPath = normalizeAbsolutePath(targetPath);
-  const normalizedRootPath = normalizeAbsolutePath(rootPath);
-  if (!normalizedTargetPath || !normalizedRootPath) {
-    return false;
-  }
-  const prefix = normalizedRootPath.endsWith(path.sep) ? normalizedRootPath : `${normalizedRootPath}${path.sep}`;
-  return (
-    normalizedTargetPath === normalizedRootPath
-    || normalizedTargetPath.startsWith(prefix)
-  );
 }
 
 const testApprovedRoots = process.env.PAV_TEST_APPROVED_ROOTS
@@ -1529,70 +1509,6 @@ ipcMain.handle(CHANNELS.CREATE_NEW_INSTANCE, async (event, payload) => {
       console.log('新窗口创建成功，窗口ID:', newWindow.id);
       return { success: true, message: '已创建新窗口', windowId: newWindow.id };
     }
-    
-    // 如果需要真正的独立进程，使用下面的代码
-    /*
-    const { spawn } = require('child_process');
-    
-    // 获取应用路径和参数
-    const appPath = process.execPath;
-    const isDevMode = process.env.NODE_ENV === 'development' || isDev;
-    
-    console.log('当前环境:', isDevMode ? '开发' : '生产');
-    console.log('应用路径:', appPath);
-    console.log('平台:', process.platform);
-    
-    let command, args;
-    
-    // 正确处理路径中的空格和特殊字符
-    const safePath = launchTarget;
-    
-    // 开发模式下的特殊处理
-    if (isDevMode) {
-      // 开发模式下使用Electron CLI
-      if (process.platform === 'darwin' || process.platform === 'linux') {
-        command = 'npx';
-        args = ['electron', '.', '--folder', safePath];
-      } else if (process.platform === 'win32') {
-        command = 'npx.cmd';
-        args = ['electron', '.', '--folder', safePath];
-      }
-    } else {
-      // 生产模式
-      if (process.platform === 'darwin') {
-        // macOS - 使用open命令启动新实例
-        command = 'open';
-        args = ['-n', '-a', appPath, '--args', '--folder', safePath];
-      } else if (process.platform === 'win32') {
-        // Windows - 使用cmd启动新实例
-        command = 'cmd';
-        args = ['/c', 'start', '', appPath, '--folder', safePath];
-      } else {
-        // Linux - 直接启动可执行文件
-        command = appPath;
-        args = ['--folder', safePath];
-      }
-    }
-    
-    console.log(`执行命令: ${command} ${args.join(' ')}`);
-    
-    // 使用spawn以获得更好的跨平台兼容性和路径处理
-    const child = spawn(command, args, {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      shell: process.platform === 'win32' // Windows需要shell来处理路径
-    });
-    
-    child.on('error', (err) => {
-      console.error('进程启动错误:', err);
-    });
-    
-    child.unref();
-    
-    console.log('新实例启动成功');
-    */
-    
   } catch (error) {
     console.error('创建新实例失败:', error);
     return { success: false, error: error.message };

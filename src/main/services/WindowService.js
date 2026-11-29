@@ -169,7 +169,6 @@ function createWindow(launchTarget = null, options = {}) {
             <h1>开发服务器连接失败</h1>
             <p>请检查webpack开发服务器是否正常运行</p>
             <p>错误: ${err.message}</p>
-            <button onclick="location.href='http://localhost:3000/test.html'" style="padding: 10px 20px; margin: 10px;">测试页面</button>
             <button onclick="location.reload()" style="padding: 10px 20px; margin: 10px;">重试</button>
           </body></html>`);
       } else {
