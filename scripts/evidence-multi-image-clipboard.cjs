@@ -27,7 +27,17 @@ ready().then(async () => {
   for (let i = 0; i < files.length; i++) {
     await sharp({ create: { width: 40, height: 60, channels: 3, background: colors[i] } }).png().toFile(files[i]);
   }
-  const win = new BrowserWindow({ show: true, width: 500, height: 300, webPreferences: { preload: path.join(root, 'src/main/preload.js'), contextIsolation: true, nodeIntegration: false } });
+  const win = new BrowserWindow({
+    show: true,
+    width: 500,
+    height: 300,
+    webPreferences: {
+      preload: path.join(root, 'src/main/preload.js'),
+      sandbox: false, // Mirror WindowService: preload requires the shared channel module.
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<body><div id="receiver" contenteditable="true">Paste receiver</div><script>
     window.pasted = null;
     document.addEventListener('paste', async e => {

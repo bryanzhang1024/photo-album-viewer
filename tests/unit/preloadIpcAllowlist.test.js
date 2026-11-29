@@ -1,124 +1,209 @@
 /** @jest-environment node */
 
 const CHANNELS = require('../../src/common/ipc-channels');
+const { setupMainProcess } = require('../helpers/mainProcessHarness');
+const { sourceFiles, visitSource, resolveSource } = require('../helpers/repoSource');
 
-function loadPreload({ useFallback = false } = {}) {
-  jest.resetModules();
-  const exposed = {};
-  const electron = {
-    contextBridge: {
-      exposeInMainWorld: jest.fn((name, api) => { exposed[name] = api; })
-    },
-    ipcRenderer: {
-      invoke: jest.fn().mockResolvedValue('ok'),
-      send: jest.fn(),
-      on: jest.fn(),
-      once: jest.fn(),
-      removeListener: jest.fn()
-    },
-    webUtils: { getPathForFile: jest.fn(() => '') }
-  };
-  jest.doMock('electron', () => electron);
-  if (useFallback) {
-    jest.doMock('../../src/common/ipc-channels', () => {
-      throw new Error('unavailable');
-    });
-  }
-  require('../../src/main/preload');
-  return { api: exposed.electronAPI, electron };
+const IPC_MODULE = 'src/ui/data/ipc.js';
+const METHODS = ['invoke', 'send', 'on', 'once', 'removeListener'];
+
+function memberName(node) {
+  if (!['MemberExpression', 'OptionalMemberExpression'].includes(node?.type)) return undefined;
+  return node.computed
+    ? (node.property.type === 'StringLiteral' ? node.property.value : undefined)
+    : node.property.name;
 }
 
-describe('preload IPC allowlist', () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-    jest.dontMock('electron');
-    jest.dontMock('../../src/common/ipc-channels');
-    jest.resetModules();
+function isElectronApi(reference) {
+  const node = reference.node;
+  if (memberName(node) === 'electronAPI' && ['window', 'globalThis'].includes(node.object.name)) return true;
+  if (node?.type === 'ConditionalExpression') {
+    return ['consequent', 'alternate'].some((branch) => isElectronApi(reference.get(branch)));
+  }
+  if (node?.type === 'Identifier') {
+    const binding = reference.scope.getBinding(node.name);
+    return binding?.constant && binding.path.isVariableDeclarator()
+      && binding.path.node.start < node.start
+      && isElectronApi(binding.path.get('init'));
+  }
+  return false;
+}
+
+function channelValues(reference) {
+  const node = reference.node;
+  if (node?.type === 'StringLiteral') return [node.value];
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return [node.quasis[0].value.cooked];
+  }
+  if (node?.object?.name === 'CHANNELS') return [CHANNELS[memberName(node)]];
+  if (node?.type === 'ConditionalExpression') {
+    return ['consequent', 'alternate'].flatMap((branch) => channelValues(reference.get(branch)));
+  }
+  const binding = node?.type === 'Identifier' && reference.scope.getBinding(node.name);
+  if (binding?.constant && binding.path.isVariableDeclarator() && binding.path.node.start < node.start) {
+    return channelValues(binding.path.get('init'));
+  }
+  return [undefined];
+}
+
+function rendererIpcCalls() {
+  const files = new Set(sourceFiles('src/ui'));
+  const calls = [];
+  for (const file of files) {
+    visitSource(file, {
+      'CallExpression|OptionalCallExpression'(call) {
+        const callee = call.get('callee');
+        const binding = callee.isIdentifier() ? call.scope.getBinding(callee.node.name) : undefined;
+        const method = binding?.path.isImportSpecifier()
+          && binding.path.node.imported.name === 'invoke'
+          && resolveSource(files, file, binding.path.parent.source.value) === IPC_MODULE
+          ? 'invoke'
+          : memberName(callee.node);
+        if (!METHODS.includes(method)) return;
+        if (callee.isMemberExpression() || callee.isOptionalMemberExpression()) {
+          if (!isElectronApi(callee.get('object'))) return;
+          // The sole generic forwarder is checked at each imported call site instead.
+          if (file === IPC_MODULE && method === 'invoke' && call.node.arguments[0]?.name === 'channel') return;
+        }
+
+        for (const channel of channelValues(call.get('arguments')[0] ?? {})) {
+          calls.push({ method, channel, location: `${file}:${call.node.loc.start.line}` });
+        }
+      }
+    });
+  }
+  return calls;
+}
+
+function loadPreload() {
+  jest.resetModules();
+  let api;
+  const ipcRenderer = Object.fromEntries(METHODS.map((method) => [method, jest.fn()]));
+  const exposeInMainWorld = jest.fn((name, bridge) => {
+    if (name === 'electronAPI') api = bridge;
   });
+  jest.doMock('electron', () => ({ ipcRenderer, contextBridge: { exposeInMainWorld } }));
+  require('../../src/main/preload');
+  return { api, ipcRenderer };
+}
 
-  test.each([false, true])('allows GET_DIRECTORY_LEVEL_V1 (fallback=%s)', async (useFallback) => {
-    const { api, electron } = loadPreload({ useFallback });
-    const request = { contractVersion: 1 };
-    await expect(api.invoke(CHANNELS.GET_DIRECTORY_LEVEL_V1, request)).resolves.toBe('ok');
-    expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(
-      'get-directory-level-v1',
-      request
-    );
-  });
+afterEach(() => {
+  jest.dontMock('electron');
+  jest.dontMock('../../src/common/ipc-channels');
+  jest.resetModules();
+});
 
-  test('exposes the runtime platform as read-only bootstrap data', () => {
-    const { api } = loadPreload();
-    expect(api.platform).toBe(process.platform);
-  });
+test('preload requires the shared channel module instead of starting with another table', () => {
+  jest.doMock('../../src/common/ipc-channels', () => { throw new Error('shared channels unavailable'); });
 
-  test.each([
-    ['COPY_IMAGES_TO_CLIPBOARD', 'copy-images-to-clipboard'],
-    ['COPY_PATHS_TO_CLIPBOARD', 'copy-paths-to-clipboard'],
-    ['LOAD_SOURCE_ROOTS_V1', 'load-source-roots-v1'],
-    ['SAVE_SOURCE_ROOT_V1', 'save-source-root-v1'],
-    ['VALIDATE_NAVIGATION_TARGET_V1', 'validate-navigation-target-v1']
-  ])('keeps %s synchronized across common, fallback, and invoke allowlists', async (
-    channelKey,
-    channelName
-  ) => {
-    expect(CHANNELS[channelKey]).toBe(channelName);
+  expect(loadPreload).toThrow('shared channels unavailable');
+});
 
-    for (const useFallback of [false, true]) {
-      const { api, electron } = loadPreload({ useFallback });
-      const request = { contractVersion: 1 };
+test('every renderer IPC call reaches the matching preload allowlist', () => {
+  const { api, ipcRenderer } = loadPreload();
+  const rejected = [];
+  const calls = rendererIpcCalls();
+  expect(calls.map(({ method }) => method)).toEqual(expect.arrayContaining(['invoke', 'send', 'on']));
+  for (const { method, channel, location } of calls) {
+    ipcRenderer[method].mockClear();
+    try {
+      api[method](channel, () => {});
+    } catch (error) {
+      rejected.push(`${location}: ${error.message}`);
+      continue;
+    }
+    if (typeof channel !== 'string' || ipcRenderer[method].mock.calls[0]?.[0] !== channel) {
+      rejected.push(`${location}: unresolved or unforwarded ${method} channel ${channel}`);
+    }
+  }
+  expect(rejected).toEqual([]);
+});
 
-      await expect(api.invoke(channelName, request)).resolves.toBe('ok');
-      expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(channelName, request);
+test('all three preload allowlists opt in to individual shared channel constants', () => {
+  const expected = ['INVOKE_CHANNELS', 'SEND_CHANNELS', 'LISTEN_CHANNELS'];
+  const checked = [];
+  visitSource('src/main/preload.js', {
+    VariableDeclarator({ node }) {
+      if (!expected.includes(node.id.name)) return;
+      const init = node.init;
+      expect(init).toMatchObject({ type: 'NewExpression', callee: { name: 'Set' } });
+      expect(init.arguments).toEqual([expect.objectContaining({ type: 'ArrayExpression' })]);
+      for (const channel of init.arguments[0].elements) {
+        expect(channel).toMatchObject({ type: 'MemberExpression', object: { name: 'CHANNELS' } });
+        expect(Object.hasOwn(CHANNELS, memberName(channel))).toBe(true);
+      }
+      checked.push(node.id.name);
     }
   });
+  expect(checked.sort()).toEqual(expected.sort());
+});
 
-  test('continues blocking unknown invoke channels', () => {
-    const { api } = loadPreload();
-    expect(() => api.invoke('unknown-channel')).toThrow('Blocked IPC invoke channel');
-  });
-
-  test.each([false, true])(
-    'allows the CANCEL_THUMBNAILS thumbnail cancellation channel (fallback=%s)',
-    async (useFallback) => {
-      const { api, electron } = loadPreload({ useFallback });
-      const paths = ['/photos/one.jpg', '/photos/two.jpg'];
-
-      await expect(api.invoke(CHANNELS.CANCEL_THUMBNAILS, paths)).resolves.toBe('ok');
-      expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith('cancel-thumbnails', paths);
+test('preload only forwards invoke and send channels with a registered main handler', () => {
+  const { electron } = setupMainProcess({ useRealFavoritesIpc: true });
+  const mainRegistrations = {
+    invoke: electron.ipcMain.handle.mock.calls,
+    send: electron.ipcMain.on.mock.calls
+  };
+  const { api, ipcRenderer } = loadPreload();
+  const missing = [];
+  for (const [method, registrations] of Object.entries(mainRegistrations)) {
+    for (const channel of Object.values(CHANNELS)) {
+      try {
+        api[method](channel);
+      } catch (error) {
+        if (!/^Blocked IPC (invoke|send|listen) channel:/.test(error.message)) throw error;
+      }
     }
-  );
-
-  test.each([
-    'COS_GET_STATUS',
-    'COS_SELECT_ROOT',
-    'COS_REMOVE_ROOT',
-    'COS_REFRESH',
-    'COS_LIST_CHARACTERS',
-    'COS_LIST_LOOKS',
-    'COS_LIST_COSERS',
-    'COS_LIST_SETS',
-    'COS_LIST_SET_IDS',
-    'COS_LIST_RANDOM_SET_IDS',
-    'COS_GET_SET',
-    'COS_GET_SET_ALBUM_PATH',
-    'COS_GET_MEDIA_THUMBNAIL',
-    'COS_SHOW_SET_IN_FOLDER',
-    'COS_OPEN_IN_PICTUREVIEW'
-  ])('allows the %s Cos library channel in common and fallback mode', async (channelKey) => {
-    for (const useFallback of [false, true]) {
-      const { api } = loadPreload({ useFallback });
-      await expect(api.invoke(CHANNELS[channelKey], {})).resolves.toBe('ok');
+    for (const [channel] of ipcRenderer[method].mock.calls) {
+      if (!registrations.some(([name, handler]) => name === channel && typeof handler === 'function')) {
+        missing.push(`${method}: ${channel}`);
+      }
     }
-  });
+  }
+  expect(missing).toEqual([]);
+});
 
-  test('allows Cos index progress listeners in common and fallback mode', () => {
-    for (const useFallback of [false, true]) {
-      const { api, electron } = loadPreload({ useFallback });
-      const listener = jest.fn();
-      expect(() => api.on(CHANNELS.COS_INDEX_PROGRESS, listener)).not.toThrow();
-      expect(electron.ipcRenderer.on).toHaveBeenCalledWith('cos-index-progress', expect.any(Function));
-      expect(() => api.on(CHANNELS.COS_LIBRARY_UPDATED, listener)).not.toThrow();
-      expect(electron.ipcRenderer.on).toHaveBeenCalledWith('cos-library-updated', expect.any(Function));
-    }
-  });
+test.each(METHODS)('preload %s rejects channels outside the shared contract', (method) => {
+  const { api, ipcRenderer } = loadPreload();
+  expect(() => api[method]('unknown-channel', () => {})).toThrow(/Blocked IPC/);
+  expect(() => api[method](undefined, () => {})).toThrow(/Blocked IPC/);
+  expect(ipcRenderer[method]).not.toHaveBeenCalled();
+});
+
+test.each(['on', 'once'])('preload %s hands listeners the complete payload but not Electron event', (method) => {
+  const { api, ipcRenderer } = loadPreload();
+  const listener = jest.fn();
+  const off = api[method](CHANNELS.MENU_COMMAND, listener);
+  const [channel, wrapped] = ipcRenderer[method].mock.calls[0];
+  const payload = { command: 'view-list' };
+
+  wrapped({ sender: { id: 1 } }, payload, 'extra');
+  expect(listener).toHaveBeenCalledWith(payload, 'extra');
+  if (method === 'on') {
+    off();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, wrapped);
+  }
+});
+
+test('preload exposes the runtime platform as bootstrap data', () => {
+  const { api } = loadPreload();
+  expect(api.platform).toBe(process.platform);
+});
+
+test.each([
+  ['GET_DIRECTORY_LEVEL_V1', 'get-directory-level-v1'],
+  ['COPY_IMAGES_TO_CLIPBOARD', 'copy-images-to-clipboard'],
+  ['COPY_PATHS_TO_CLIPBOARD', 'copy-paths-to-clipboard'],
+  ['LOAD_SOURCE_ROOTS_V1', 'load-source-roots-v1'],
+  ['SAVE_SOURCE_ROOT_V1', 'save-source-root-v1'],
+  ['VALIDATE_NAVIGATION_TARGET_V1', 'validate-navigation-target-v1'],
+  ['CANCEL_THUMBNAILS', 'cancel-thumbnails'],
+  ['COS_GET_SET_ALBUM_PATH', 'cos-get-set-album-path'],
+  ['COS_OPEN_IN_PICTUREVIEW', 'cos-open-in-pictureview']
+])('keeps the %s invoke channel wire-compatible', (key, channel) => {
+  const { api, ipcRenderer } = loadPreload();
+  const payload = { contractVersion: 1 };
+  expect(CHANNELS[key]).toBe(channel);
+  api.invoke(channel, payload);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(channel, payload);
 });

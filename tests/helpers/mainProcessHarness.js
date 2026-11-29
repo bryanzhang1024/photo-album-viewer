@@ -9,7 +9,8 @@ const setupMainProcess = ({
   fileSystemService = {},
   directorySnapshotService = {},
   sourceRootService = {},
-  configureElectron
+  configureElectron,
+  useRealFavoritesIpc = false
 } = {}) => {
   jest.resetModules();
 
@@ -114,7 +115,9 @@ const setupMainProcess = ({
     }
   }));
   jest.doMock('../../src/main/services/FavoritesService', () => ({
-    registerIpcHandlers: jest.fn(),
+    registerIpcHandlers: useRealFavoritesIpc
+      ? jest.requireActual('../../src/main/services/FavoritesService').registerIpcHandlers
+      : jest.fn(),
     startFavoritesWatcher: jest.fn(() => Promise.resolve()),
     stopFavoritesWatcher: jest.fn(),
     removeTrashedImages: jest.fn(() => Promise.resolve())

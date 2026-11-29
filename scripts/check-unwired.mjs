@@ -39,7 +39,6 @@ const ALLOWED_LEGACY_CHANNELS = new Map([
   ['GET_BATCH_THUMBNAILS', '旧版批量取图，新界面用自定义协议'],
   ['GET_ALBUM_IMAGE_COUNT', '旧版相册计数，新界面快照自带计数'],
   ['UPDATE_PERFORMANCE_SETTINGS', '旧版性能设置入口，新界面设置页未接'],
-  ['CREATE_NEW_WINDOW', '旧版单窗口打开，新界面用 CREATE_NEW_INSTANCE'],
   ['GET_WINDOWS_INFO', '旧版多窗口面板，新界面无界面入口'],
   ['SCAN_DIRECTORY_TREE', '旧版递归扫描，新界面只用单层快照'],
   ['COS_GET_SET_ALBUM_PATH', '旧版 PictureView 入口，新界面用 CosSetAlbumPage'],
