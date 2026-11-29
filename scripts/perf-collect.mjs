@@ -10,18 +10,23 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { collectPerformanceReport, renderPerformanceReport } = require('./perf-report.cjs');
+const {
+  collectPerformanceReport, renderPerformanceReport, comparePerformanceReports, renderComparisonMarkdown
+} = require('./perf-report.cjs');
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-const defaultApp = '/Applications/Photo Album Viewer.app/Contents/MacOS/Photo Album Viewer';
+const defaultApp = '/Applications/Photo Album Viewer.app';
+const builtApp = path.join(repoRoot, 'dist/mac-arm64/Photo Album Viewer.app');
+const baselineFile = '.3things/acceptance/evidence/perf-baseline.json';
+const baselinePath = path.join(repoRoot, baselineFile);
 const albumCount = 900;
 const wideCount = 180;
 const cosCount = 360;
 
 function parseArgs(argv) {
   const opts = {
-    app: process.env.PAV_APP || defaultApp,
+    app: process.env.PAV_APP,
     outputDir: process.env.PAV_PERF_OUTPUT_DIR || '',
     outputFile: '',
     tempDir: process.env.PAV_PERF_TEMP || '',
@@ -38,7 +43,9 @@ function parseArgs(argv) {
     else if (arg === '--app-commit' && argv[i + 1]) opts.appCommit = argv[++i];
     else if (arg === '--source') opts.source = true;
     else if (arg === '--keep-temp') opts.keepTemp = true;
+    else if (arg === '--baseline' || arg === '--check') opts.mode = arg.slice(2);
   }
+  opts.app ||= opts.mode === 'check' && !opts.source && fs.existsSync(builtApp) ? builtApp : defaultApp;
   return opts;
 }
 
@@ -731,6 +738,21 @@ async function runCollection(opts, targetApp, tempRoot) {
 }
 
 async function main(opts) {
+  let baseline;
+  if (opts.mode === 'check') {
+    if (!fs.existsSync(baselinePath)) {
+      console.error(`缺少性能基线：${baselineFile}。请先运行 npm run perf:baseline。`);
+      process.exitCode = 2;
+      return;
+    }
+    baseline = collectPerformanceReport({ reportPath: baselinePath });
+    if (!baseline.ready || typeof baseline.datasetSignature !== 'string' || !baseline.datasetSignature.trim()) {
+      console.error(`性能基线无效：${baselineFile}。请重新运行 npm run perf:baseline。`);
+      process.exitCode = 2;
+      return;
+    }
+  }
+
   let runDir;
   try {
     const target = await inspectTarget(opts);
@@ -739,6 +761,19 @@ async function main(opts) {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     runDir = fs.mkdtempSync(path.join(parent, `pav-perf-${timestamp}-`));
     const { collected, report } = await runCollection(opts, target, runDir);
+    if (opts.mode === 'baseline') {
+      writeJson(baselinePath, report);
+      console.log(`已记录性能基线：${baselineFile}（${report.version}）`);
+      return;
+    }
+    if (opts.mode === 'check') {
+      const candidatePath = path.join(runDir, 'evidence/performance-report.json');
+      writeJson(candidatePath, report);
+      const comparison = comparePerformanceReports(baseline, collectPerformanceReport({ reportPath: candidatePath }));
+      console.log(renderComparisonMarkdown(comparison));
+      process.exitCode = comparison.ok ? 0 : 2;
+      return;
+    }
     const outputDir = opts.outputDir || path.join(runDir, 'evidence');
     writeJson(path.join(outputDir, 'collected-metrics.json'), collected);
     writeJson(path.join(outputDir, 'performance-report.json'), report);
@@ -746,6 +781,7 @@ async function main(opts) {
     if (opts.outputFile) writeJson(opts.outputFile, report);
     console.log(JSON.stringify({ ready: report.ready, version: report.version, outputDir, runDir, outputFile: opts.outputFile }));
   } catch (error) {
+    if (opts.mode) throw error;
     const failed = { status: 'failed', ready: false, error: error.message };
     if (opts.outputFile) writeJson(opts.outputFile, failed);
     if (opts.outputDir) {
@@ -759,7 +795,9 @@ async function main(opts) {
     }
     throw error;
   } finally {
-    if (runDir && !opts.keepTemp && !opts.tempDir) {
+    if (runDir && opts.mode) {
+      fs.rmSync(runDir, { recursive: true, force: true });
+    } else if (runDir && !opts.keepTemp && !opts.tempDir) {
       for (const entry of fs.readdirSync(runDir)) {
         if (entry !== 'evidence') fs.rmSync(path.join(runDir, entry), { recursive: true, force: true });
       }

@@ -14,59 +14,16 @@ describe('performance report', () => {
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-perf-report-'));
-    fs.mkdirSync(path.join(dir, 'session-performance'), { recursive: true });
-    fs.mkdirSync(path.join(dir, 'tab-scroll'), { recursive: true });
   });
 
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  test('normalizes tab switching and distinguishes verification-only scroll evidence', () => {
-    fs.writeFileSync(path.join(dir, 'session-performance', 'installed-warm.json'), JSON.stringify({
-      results: [{ kind: 'folder', pagesPerTab: 1000, switches: 100, medianMs: 29, p95Ms: 62, longTasks: 0, writes: 18, writeMs: 20 }]
-    }));
-    fs.writeFileSync(path.join(dir, 'tab-scroll', 'installed-verification.json'), JSON.stringify({ ok: true, passed: 8, total: 8 }));
-
-    const report = collectPerformanceReport({ evidenceDir: dir, version: '4.13.0' });
-    expect(report.scenarios.find((item) => item.id === 'tabs')).toMatchObject({ status: 'verification-only' });
-    expect(report.scenarios.find((item) => item.id === 'scroll')).toMatchObject({ status: 'verification-only' });
+  test('reports missing measurements when no structured collection is available', () => {
+    fs.writeFileSync(path.join(dir, 'startup.json'), '{"samples":1,"correctness":true,"interactiveMs":120}');
+    const report = collectPerformanceReport({ evidenceDir: dir });
     expect(report.ready).toBe(false);
+    expect(report.scenarios.map(({ status }) => status)).toEqual(Array(report.scenarios.length).fill('missing'));
     expect(renderPerformanceReport(report)).toContain('数据尚未完整');
-  });
-
-  test('rejects empty objects, zero samples, and failed correctness instead of marking ready', () => {
-    fs.writeFileSync(path.join(dir, 'startup.json'), JSON.stringify({}));
-    fs.writeFileSync(path.join(dir, 'thumbnails.json'), JSON.stringify({ samples: 0, p95Ms: 40 }));
-    fs.writeFileSync(path.join(dir, 'session-performance', 'installed-warm.json'), JSON.stringify({
-      results: [{ kind: 'folder', pagesPerTab: 1000, switches: 100, medianMs: 29, p95Ms: 62 }]
-    }));
-    fs.writeFileSync(path.join(dir, 'session-performance', 'memory-installed.json'), JSON.stringify({}));
-    fs.writeFileSync(path.join(dir, 'tab-scroll', 'installed-verification.json'), JSON.stringify({
-      ok: false,
-      scrollMetrics: [{ dispatchToScrollMs: 12, moved: true }]
-    }));
-
-    const report = collectPerformanceReport({ evidenceDir: dir });
-    expect(report.ready).toBe(false);
-    expect(report.scenarios.find((item) => item.id === 'startup')).toMatchObject({ status: 'invalid' });
-    expect(report.scenarios.find((item) => item.id === 'thumbnails')).toMatchObject({ status: 'invalid' });
-    expect(report.scenarios.find((item) => item.id === 'scroll')).toMatchObject({ status: 'invalid' });
-    expect(report.scenarios.find((item) => item.id === 'long-run')).toMatchObject({ status: 'invalid' });
-  });
-
-  test('becomes ready only after all required scenarios have valid structured data', () => {
-    fs.writeFileSync(path.join(dir, 'startup.json'), JSON.stringify({ samples: 1, p95Ms: 120 }));
-    fs.writeFileSync(path.join(dir, 'thumbnails.json'), JSON.stringify({ samples: 1, p95Ms: 40 }));
-    fs.writeFileSync(path.join(dir, 'session-performance', 'installed-warm.json'), JSON.stringify({
-      results: [{ kind: 'folder', pagesPerTab: 1000, switches: 100, medianMs: 29, p95Ms: 62, longTasks: 0, writes: 18, writeMs: 20 }]
-    }));
-    fs.writeFileSync(path.join(dir, 'session-performance', 'memory-installed.json'), JSON.stringify({ retainedAfter: { usedSize: 1 } }));
-    fs.writeFileSync(path.join(dir, 'tab-scroll', 'installed-verification.json'), JSON.stringify({ ok: true, passed: 8, total: 8 }));
-
-    const report = collectPerformanceReport({ evidenceDir: dir });
-    expect(report.ready).toBe(false);
-    fs.writeFileSync(path.join(dir, 'scroll.json'), JSON.stringify({ p95Ms: 32 }));
-    // scroll.json is intentionally not a supported adapter.
-    expect(collectPerformanceReport({ evidenceDir: dir }).ready).toBe(false);
   });
 
   const measured = (metrics) => ({ samples: 4, correctness: true, ...metrics });
@@ -108,6 +65,17 @@ describe('performance report', () => {
     expect(renderComparisonMarkdown(comparison)).toContain('Photo Album Viewer 性能 A/B 对比报告');
   });
 
+  test('loads a single report and validates its measurements', () => {
+    const reportPath = path.join(dir, 'baseline.json');
+    const baseline = report();
+    fs.writeFileSync(reportPath, JSON.stringify(baseline));
+    expect(collectPerformanceReport({ reportPath })).toEqual(baseline);
+
+    delete baseline.scenarios.find(({ id }) => id === 'startup').evidence[0].interactiveMs;
+    fs.writeFileSync(reportPath, JSON.stringify(baseline));
+    expect(collectPerformanceReport({ reportPath }).ready).toBe(false);
+  });
+
   test('rejects empty reports claiming to be ready', () => {
     expect(comparePerformanceReports({ ready: true }, { ready: true }).ok).toBe(false);
   });
@@ -145,13 +113,41 @@ describe('performance report', () => {
     });
   });
 
+  test.each([
+    [0.5, 0.8, 'neutral'],
+    [0.8, 0.5, 'neutral'],
+    [0, 4, 'neutral'],
+    [20, 25, 'regressed'],
+    [25, 20, 'improved'],
+    [100, 112, 'neutral'],
+    [100, 115, 'neutral'],
+    [100, 116, 'regressed']
+  ])('compares %s ms -> %s ms as %s', (before, after, verdict) => {
+    const baseline = fixture();
+    const candidate = fixture();
+    baseline.scenarios.cos.searchMs = before;
+    candidate.scenarios.cos.searchMs = after;
+    const comparison = comparePerformanceReports(report(baseline), report(candidate));
+    expect(comparison.rows.find(({ id }) => id === 'cos.searchMs')).toMatchObject({ thresholdPct: 15, verdict });
+    expect(comparison.ok).toBe(verdict !== 'regressed');
+  });
+
+  test('allows callers to override the default relative threshold', () => {
+    const candidate = fixture();
+    candidate.scenarios.startup.interactiveMs = 448;
+    const comparison = comparePerformanceReports(report(), report(candidate), { regressionThresholdPct: 10 });
+    expect(comparison.rows.find(({ id }) => id === 'startup.interactiveMs')).toMatchObject({
+      thresholdPct: 10, verdict: 'regressed'
+    });
+  });
+
   test('treats zero to nonzero as a regression with an undefined relative change', () => {
     const raw = fixture();
-    raw.scenarios.scroll.droppedFramePct = 100;
+    raw.scenarios.scroll.droppedFramePct = 0.1;
     const comparison = comparePerformanceReports(report(), report(raw));
     expect(comparison).toMatchObject({ ok: false, measurementValid: true, noRegression: false });
     expect(comparison.rows.find(({ id }) => id === 'scroll.droppedFramePct')).toMatchObject({
-      delta: 100, deltaPct: null, verdict: 'regressed'
+      delta: 0.1, deltaPct: null, verdict: 'regressed'
     });
   });
 
@@ -168,7 +164,7 @@ describe('performance report', () => {
       raw.scenarios.startup.interactiveMs = ms;
       return report(raw);
     };
-    const candidate = sample(460);
+    const candidate = sample(468);
     const aa = [baseline, sample(480)];
     expect(comparePerformanceReports(baseline, candidate).ok).toBe(false);
     const comparison = comparePerformanceReports(baseline, candidate, { aa });
@@ -191,6 +187,20 @@ describe('performance report', () => {
     ], { encoding: 'utf8' });
     expect(run.status).toBe(0);
     expect(JSON.parse(run.stdout.trim().split('\n').at(-1))).toMatchObject({ ok: true, measurementValid: true });
+  });
+
+  test('perf:check reports a missing baseline before attempting to launch an app', () => {
+    const root = path.resolve(__dirname, '../..');
+    fs.mkdirSync(path.join(dir, 'scripts'));
+    for (const file of ['package.json', 'scripts/perf-collect.mjs', 'scripts/perf-report.cjs']) {
+      fs.copyFileSync(path.join(root, file), path.join(dir, file));
+    }
+    const run = spawnSync('npm', ['run', 'perf:check', '--', '--app', 'missing.app'], { cwd: dir, encoding: 'utf8' });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain('缺少性能基线');
+    expect(run.stderr).toContain('.3things/acceptance/evidence/perf-baseline.json');
+    expect(run.stderr).toContain('npm run perf:baseline');
+    expect(run.stderr).not.toContain('Cannot verify PAV_COS_METADATA_DIR');
   });
 
   test('blocks an unpatched bundle without launching it and replaces stale --out', () => {

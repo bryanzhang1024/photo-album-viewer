@@ -30,10 +30,6 @@ const PERFORMANCE_SCENARIOS = [
   { id: 'long-run', label: '收尾内存', required: false }
 ];
 
-const LEGACY_IDS = {
-  directory: 'folder-open', cos: 'cos-query', viewer: 'viewer-flip', tabs: 'tab-switch'
-};
-
 function readJson(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -44,12 +40,6 @@ function readJson(file) {
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
-}
-
-function percentile(values, ratio) {
-  const sorted = values.filter(isFiniteNumber).sort((a, b) => a - b);
-  if (!sorted.length) return null;
-  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1)];
 }
 
 function isMetric(value) {
@@ -73,122 +63,27 @@ function validateCollectedScenario(id, data) {
   return { status: 'measured', evidence: [data] };
 }
 
-function legacyTabSwitch(evidenceDir) {
-  const source = readJson(path.join(evidenceDir, 'session-performance', 'installed-warm.json'));
-  const results = source?.results || [];
-  const rows = results.filter((row) => row.kind === 'folder' || row.kind === 'cos');
-  if (!rows.length) return { status: 'missing', evidence: [] };
-  const validRows = rows.filter((row) => isFiniteNumber(row.switches) && row.switches > 0 && isFiniteNumber(row.p95Ms));
-  if (!validRows.length) return { status: 'invalid', reason: 'invalid-tab-switch-samples', evidence: rows };
-  return {
-    status: 'verification-only',
-    evidence: validRows.map((row) => ({
-      load: `${row.kind}-${row.pagesPerTab}`,
-      samples: row.switches,
-      p50Ms: row.medianMs,
-      p95Ms: row.p95Ms,
-      longTasks: row.longTasks,
-      writes: row.writes,
-      writeMs: row.writeMs
-    }))
-  };
-}
-
-function legacyScroll(evidenceDir) {
-  const source = readJson(path.join(evidenceDir, 'tab-scroll', 'installed-verification.json'));
-  if (!source) return { status: 'missing', evidence: [] };
-  if (Array.isArray(source.scrollMetrics) && source.scrollMetrics.length) {
-    const values = source.scrollMetrics.map((item) => item.dispatchToScrollMs).filter(isFiniteNumber);
-    if (!values.length || source.ok === false) {
-      return {
-        status: 'invalid',
-        reason: source.ok === false ? 'correctness-failed' : 'zero-samples',
-        evidence: [{ samples: values.length, correctness: source.ok }]
-      };
-    }
-    return {
-      status: 'verification-only',
-      evidence: [{
-        samples: values.length,
-        p50Ms: percentile(values, 0.5),
-        p95Ms: percentile(values, 0.95),
-        moved: source.scrollMetrics.filter((item) => item.moved).length,
-        passed: source.passed,
-        total: source.total,
-        correctness: source.ok
-      }]
-    };
-  }
-  return {
-    status: 'verification-only',
-    evidence: [{
-      passed: source.passed,
-      total: source.total,
-      correctness: source.ok,
-      note: '现有脚本覆盖滚动位置和重启恢复，尚未记录帧耗时与交互延迟'
-    }]
-  };
-}
-
-function legacyLongRun(evidenceDir) {
-  const memory = readJson(path.join(evidenceDir, 'session-performance', 'memory-installed.json'));
-  const warm = readJson(path.join(evidenceDir, 'session-performance', 'installed-warm.json'));
-  const highLoad = warm?.results?.filter((row) => row.pagesPerTab >= 1000) || [];
-  if (!memory && !highLoad.length) return { status: 'missing', evidence: [] };
-  if (memory) {
-    const hasMemoryNumber = isFiniteNumber(memory.retainedAfter?.usedSize)
-      || isFiniteNumber(memory.heapAfterBytes)
-      || isFiniteNumber(memory.rssBytes);
-    if (!hasMemoryNumber) {
-      return { status: 'invalid', reason: 'missing-memory-metrics', evidence: [{ memory }] };
-    }
-    return {
-      status: 'measured',
-      evidence: [{
-        memory,
-        highLoadSwitches: highLoad.map((row) => ({ kind: row.kind, p95Ms: row.p95Ms, heap: row.heap }))
-      }]
-    };
-  }
-  return {
-    status: 'partial',
-    evidence: [{
-      memory: null,
-      highLoadSwitches: highLoad.map((row) => ({ kind: row.kind, p95Ms: row.p95Ms, heap: row.heap }))
-    }]
-  };
-}
-
-function collectPerformanceReport({ evidenceDir, generatedAt = new Date().toISOString(), version = null }) {
-  const collected = readJson(path.join(evidenceDir, 'collected-metrics.json'));
-  const fromCollected = collected && collected.schemaVersion >= 2 && collected.scenarios && typeof collected.scenarios === 'object'
-    ? collected.scenarios
-    : null;
-
-  const legacy = {
-    startup: () => validateCollectedScenario('startup', readJson(path.join(evidenceDir, 'startup.json'))),
-    thumbnails: () => validateCollectedScenario('thumbnails', readJson(path.join(evidenceDir, 'thumbnails.json'))),
-    tabs: () => legacyTabSwitch(evidenceDir),
-    scroll: () => legacyScroll(evidenceDir),
-    'long-run': () => legacyLongRun(evidenceDir)
-  };
+function collectPerformanceReport({ evidenceDir, reportPath, generatedAt, version = null }) {
+  const collected = readJson(reportPath || path.join(evidenceDir, 'collected-metrics.json'));
+  const source = collected?.schemaVersion >= 2 ? collected.scenarios : null;
   const scenarios = PERFORMANCE_SCENARIOS.map((definition) => {
     const { id } = definition;
-    // Never backfill a missing measurement in this run from an earlier evidence file.
-    const result = fromCollected
-      ? validateCollectedScenario(id, fromCollected[id] ?? fromCollected[LEGACY_IDS[id]])
-      : legacy[id]?.() ?? { status: 'missing', evidence: [] };
-    return { ...definition, ...result };
+    let data = source?.[id];
+    if (Array.isArray(source)) {
+      const matches = source.filter((scenario) => scenario?.id === id);
+      data = matches.length === 1 && matches[0].status === 'measured' ? matches[0].evidence?.[0] : undefined;
+    }
+    return { ...definition, ...validateCollectedScenario(id, data) };
   });
 
   return {
     schemaVersion: 3,
-    generatedAt,
+    generatedAt: generatedAt ?? collected?.generatedAt ?? new Date().toISOString(),
     version: collected?.version || version || null,
     gitSha: collected?.gitSha || null,
     metadata: collected?.metadata || null,
     datasetSignature: collected?.datasetSignature || null,
-    ready: scenarios.every(({ required, status }) => !required || status === 'measured'),
+    ready: collected?.ready !== false && scenarios.every(({ required, status }) => !required || status === 'measured'),
     scenarios
   };
 }
@@ -213,7 +108,7 @@ function buildIdentity(report) {
   return appSha256 || appCommit || appLabel || sourceSha256;
 }
 
-function comparePerformanceReports(baseline, candidate, { aa, regressionThresholdPct = 10 } = {}) {
+function comparePerformanceReports(baseline, candidate, { aa, regressionThresholdPct = 15, minAbsDeltaMs = 5 } = {}) {
   const comparison = {
     baselineVersion: baseline?.version || null,
     candidateVersion: candidate?.version || null,
@@ -223,6 +118,7 @@ function comparePerformanceReports(baseline, candidate, { aa, regressionThreshol
     noRegression: false,
     significantImprovement: false,
     ok: false,
+    minAbsDeltaMs,
     regressions: 0,
     improvements: 0,
     rows: []
@@ -253,15 +149,16 @@ function comparePerformanceReports(baseline, candidate, { aa, regressionThreshol
     // Relative max/min spread for A/A. At zero use 100% for a mixed zero/nonzero
     // series; an A/B transition from zero is still an unbounded relative change.
     const noisePct = !values.length || min === max ? 0 : min === 0 ? 100 : (max - min) / min * 100;
-    const thresholdPct = Math.max(10, regressionThresholdPct, noisePct);
+    const thresholdPct = Math.max(regressionThresholdPct, noisePct);
     const delta = candidateValue - baselineValue;
     const deltaPct = baselineValue === 0 && delta !== 0 ? null
       : baselineValue === 0 ? 0 : delta / baselineValue * 100;
+    const meetsAbsoluteThreshold = id.endsWith('Pct') || Math.abs(delta) >= minAbsDeltaMs;
     let verdict = 'neutral';
-    if (deltaPct === null || deltaPct > thresholdPct) {
+    if (meetsAbsoluteThreshold && (deltaPct === null || deltaPct > thresholdPct)) {
       verdict = 'regressed';
       comparison.regressions += 1;
-    } else if (deltaPct < -thresholdPct) {
+    } else if (meetsAbsoluteThreshold && deltaPct < -thresholdPct) {
       verdict = 'improved';
       comparison.improvements += 1;
     }
@@ -285,6 +182,8 @@ function renderComparisonMarkdown(comparison) {
     `- 测量有效：${comparison.measurementValid ? '是' : '否'}${comparison.reason ? `（${comparison.reason}）` : ''}`,
     `- 无超阈值回归：${comparison.measurementValid ? (comparison.noRegression ? '是' : '否') : '不适用'} · 退化 ${comparison.regressions} 项`,
     `- 达到显著改善：${comparison.measurementValid ? (comparison.significantImprovement ? '是' : '否') : '不适用'} · 改善 ${comparison.improvements} 项`,
+    '',
+    `毫秒指标须同时超过相对阈值且绝对变化至少为 ${comparison.minAbsDeltaMs} ms；百分比指标不受此绝对门槛限制。`,
     '',
     '| 指标 | 基线 | 候选 | 差值 | 变化 | A/A 噪声 | 阈值 | 判定 |',
     '|---|---:|---:|---:|---:|---:|---:|---|'
@@ -314,7 +213,7 @@ function renderPerformanceReport(report) {
     const statusText = scenario.reason ? `${scenario.status} (${scenario.reason})` : scenario.status;
     lines.push(`| ${scenario.label} | ${scenario.required ? '是' : '否'} | ${statusText} | ${evidence} |`);
   }
-  lines.push('', '## 规则', '', '- measured 表示已有通过正确性门槛的结构化性能数据。', '- invalid 表示数据缺失关键指标、样本数为 0 或正确性检查失败。', '- verification-only 表示已有功能验证，但还没有用户可感知的性能指标。', '- missing 表示本轮没有采集到该场景数据。', '- 只有所有 required 场景为 measured 时，报告才可作为完整基线。');
+  lines.push('', '## 规则', '', '- measured 表示已有通过正确性门槛的结构化性能数据。', '- invalid 表示数据缺失关键指标、样本数为 0 或正确性检查失败。', '- missing 表示本轮没有采集到该场景数据。', '- 只有所有 required 场景为 measured 时，报告才可作为完整基线。');
   return `${lines.join('\n')}\n`;
 }
 

@@ -19,6 +19,8 @@
     "perf:report": "node scripts/perf-report.cjs",
     "perf:collect": "node scripts/perf-collect.mjs",
     "perf:compare": "node scripts/perf-report.cjs --compare",
+    "perf:baseline": "node scripts/perf-collect.mjs --baseline",
+    "perf:check": "node scripts/perf-collect.mjs --check",
     "probe:thumb": "cross-env PROBE_TIMEOUT=20000 electron scripts/probe-native-thumb.js",
     "test:e2e": "node scripts/click-smoke.mjs",
     "check:unwired": "node scripts/check-unwired.mjs",
