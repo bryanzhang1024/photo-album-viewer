@@ -6,6 +6,7 @@ const { sourceFiles, visitSource, resolveSource } = require('../helpers/repoSour
 
 const IPC_MODULE = 'src/ui/data/ipc.js';
 const METHODS = ['invoke', 'send', 'on', 'once', 'removeListener'];
+const ALLOWLISTS = ['INVOKE_CHANNELS', 'SEND_CHANNELS', 'LISTEN_CHANNELS'];
 
 function memberName(node) {
   if (!['MemberExpression', 'OptionalMemberExpression'].includes(node?.type)) return undefined;
@@ -75,6 +76,65 @@ function rendererIpcCalls() {
   return calls;
 }
 
+function isRendererTarget(reference) {
+  const node = reference.node;
+  if (['webContents', 'sender', 'senderFrame'].includes(memberName(node))) return true;
+  const binding = reference.isIdentifier() && reference.scope.getBinding(node.name);
+  return binding?.constant && binding.path.isVariableDeclarator()
+    && binding.path.node.start < node.start
+    && isRendererTarget(binding.path.get('init'));
+}
+
+function mainEventCalls() {
+  const events = [];
+  const cosBroadcasts = [];
+  let hasCosBroadcastOutlet = false;
+
+  for (const file of sourceFiles('src/main')) {
+    visitSource(file, {
+      'CallExpression|OptionalCallExpression'(call) {
+        const callee = call.get('callee');
+        const channel = call.get('arguments')[0] ?? {};
+        const location = `${file}:${call.node.loc.start.line}`;
+        const collect = (target) => {
+          for (const value of channelValues(channel)) target.push({ channel: value, location });
+        };
+        // Cos injects a broadcast callback; its callers supply the actual channel.
+        if (file === 'src/main/services/CosLibraryIpc.js' && callee.isIdentifier({ name: 'broadcast' })) {
+          collect(cosBroadcasts);
+          return;
+        }
+        if (!['send', 'postMessage'].includes(memberName(callee.node))
+          || !isRendererTarget(callee.get('object'))) return;
+
+        const forwarder = call.getFunctionParent();
+        const option = forwarder?.parentPath;
+        if (option?.isObjectProperty() && option.node.key.name === 'broadcast'
+          && option.parentPath.parentPath.isCallExpression()
+          && option.parentPath.parentPath.node.callee.name === 'registerCosLibraryIpcHandlers'
+          && forwarder.node.params[0]?.type === 'Identifier'
+          && channel.node?.type === 'Identifier'
+          && channel.scope.getBinding(channel.node.name)?.identifier === forwarder.node.params[0]) {
+          hasCosBroadcastOutlet = true;
+          return;
+        }
+        collect(events);
+      }
+    });
+  }
+  return hasCosBroadcastOutlet ? events.concat(cosBroadcasts) : events;
+}
+
+function preloadAllowlists() {
+  const allowlists = new Map();
+  visitSource('src/main/preload.js', {
+    VariableDeclarator({ node }) {
+      if (ALLOWLISTS.includes(node.id.name)) allowlists.set(node.id.name, node.init);
+    }
+  });
+  return allowlists;
+}
+
 function loadPreload() {
   jest.resetModules();
   let api;
@@ -88,6 +148,7 @@ function loadPreload() {
 }
 
 afterEach(() => {
+  delete global.window;
   jest.dontMock('electron');
   jest.dontMock('../../src/common/ipc-channels');
   jest.resetModules();
@@ -99,18 +160,30 @@ test('preload requires the shared channel module instead of starting with anothe
   expect(loadPreload).toThrow('shared channels unavailable');
 });
 
-test('every renderer IPC call reaches the matching preload allowlist', () => {
+test('every renderer IPC call reaches Electron through the matching preload allowlist', async () => {
   const { api, ipcRenderer } = loadPreload();
+  global.window = { electronAPI: api };
+  const { invoke } = require('../../src/ui/data/ipc');
+  const payload = { contractVersion: 1 };
+  const extra = 'second IPC argument';
   const rejected = [];
   const calls = rendererIpcCalls();
   expect(calls.map(({ method }) => method)).toEqual(expect.arrayContaining(['invoke', 'send', 'on']));
   for (const { method, channel, location } of calls) {
     ipcRenderer[method].mockClear();
     try {
-      api[method](channel, () => {});
+      if (method === 'invoke') {
+        await invoke(channel, payload, extra);
+      } else {
+        api[method](channel, () => {});
+      }
     } catch (error) {
       rejected.push(`${location}: ${error.message}`);
       continue;
+    }
+    if (method === 'invoke') {
+      expect({ location, calls: ipcRenderer.invoke.mock.calls })
+        .toEqual({ location, calls: [[channel, payload, extra]] });
     }
     if (typeof channel !== 'string' || ipcRenderer[method].mock.calls[0]?.[0] !== channel) {
       rejected.push(`${location}: unresolved or unforwarded ${method} channel ${channel}`);
@@ -120,22 +193,34 @@ test('every renderer IPC call reaches the matching preload allowlist', () => {
 });
 
 test('all three preload allowlists opt in to individual shared channel constants', () => {
-  const expected = ['INVOKE_CHANNELS', 'SEND_CHANNELS', 'LISTEN_CHANNELS'];
-  const checked = [];
-  visitSource('src/main/preload.js', {
-    VariableDeclarator({ node }) {
-      if (!expected.includes(node.id.name)) return;
-      const init = node.init;
-      expect(init).toMatchObject({ type: 'NewExpression', callee: { name: 'Set' } });
-      expect(init.arguments).toEqual([expect.objectContaining({ type: 'ArrayExpression' })]);
-      for (const channel of init.arguments[0].elements) {
-        expect(channel).toMatchObject({ type: 'MemberExpression', object: { name: 'CHANNELS' } });
-        expect(Object.hasOwn(CHANNELS, memberName(channel))).toBe(true);
-      }
-      checked.push(node.id.name);
+  const allowlists = preloadAllowlists();
+  expect([...allowlists.keys()].sort()).toEqual([...ALLOWLISTS].sort());
+  for (const init of allowlists.values()) {
+    expect(init).toMatchObject({ type: 'NewExpression', callee: { name: 'Set' } });
+    expect(init.arguments).toEqual([expect.objectContaining({ type: 'ArrayExpression' })]);
+    for (const channel of init.arguments[0].elements) {
+      expect(channel).toMatchObject({ type: 'MemberExpression', object: { name: 'CHANNELS' } });
+      expect(Object.hasOwn(CHANNELS, memberName(channel))).toBe(true);
     }
-  });
-  expect(checked.sort()).toEqual(expected.sort());
+  }
+});
+
+test('main event sends, renderer subscriptions and preload listen channels match', () => {
+  const sends = mainEventCalls();
+  const subscriptions = rendererIpcCalls().filter(({ method }) => ['on', 'once'].includes(method));
+  const listeners = preloadAllowlists().get('LISTEN_CHANNELS').arguments[0].elements
+    .map((node) => CHANNELS[memberName(node)]);
+  const unresolved = sends.concat(subscriptions)
+    .filter(({ channel }) => typeof channel !== 'string')
+    .map(({ location }) => location);
+  expect(unresolved).toEqual([]);
+  const emitted = new Set(sends.map(({ channel }) => channel));
+  const subscribed = new Set(subscriptions.map(({ channel }) => channel));
+  // Legacy scan progress still ships over IPC but the current UI does not subscribe.
+  expect(new Set([...emitted].filter((channel) => !subscribed.has(channel))))
+    .toEqual(new Set([CHANNELS.SCAN_NAVIGATION_PROGRESS]));
+  expect([...subscribed].filter((channel) => !emitted.has(channel))).toEqual([]);
+  expect(new Set(listeners)).toEqual(emitted);
 });
 
 test('preload only forwards invoke and send channels with a registered main handler', () => {
