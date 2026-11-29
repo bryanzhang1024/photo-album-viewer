@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { handleSelectionKey, ignoreSelectionKey } from '../../hooks/selectionKeys';
 
 /**
  * 网格键盘导航：与文件夹页一致——↑↓←→ 移动选中、Home/End 首尾、Enter 打开。
@@ -7,80 +8,39 @@ import { useEffect, useState } from 'react';
  */
 export default function useGridSelection({ items = [], onOpen, horizontalAction, onNavigate, enabled = true }) {
   const [selectedKey, setSelectedKey] = useState('');
+  const keys = useMemo(() => items.map((item) => item.key), [items]);
 
   // 数据刷新/翻页后，选中项还在就保留，不在了就清掉
   useEffect(() => {
     if (!selectedKey) return;
-    if (!items.some((item) => item.key === selectedKey)) setSelectedKey('');
-  }, [items, selectedKey]);
+    if (!keys.includes(selectedKey)) setSelectedKey('');
+  }, [keys, selectedKey]);
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const isEditableTarget = (target) => {
-      if (!target) return false;
-      const tag = target.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
-    };
-    const move = (step) => {
-      if (items.length === 0) return;
-      const current = items.findIndex((item) => item.key === selectedKey);
-      const next = current < 0
-        ? (step > 0 ? 0 : items.length - 1)
-        : Math.min(items.length - 1, Math.max(0, current + step));
-      setSelectedKey(items[next].key);
-    };
-    const jump = (toEnd) => {
-      if (items.length === 0) return;
-      setSelectedKey(items[toEnd ? items.length - 1 : 0].key);
-    };
     const onKey = (event) => {
-      if (document.querySelector('[role="dialog"]')) return;
-      if (isEditableTarget(event.target)) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) onNavigate?.();
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        if (horizontalAction?.(1)) return;
-        move(1);
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        if (horizontalAction?.(-1)) return;
-        move(-1);
-        return;
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        move(1);
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        move(-1);
-        return;
-      }
-      if (event.key === 'Home') {
-        event.preventDefault();
-        jump(false);
-        return;
-      }
-      if (event.key === 'End') {
-        event.preventDefault();
-        jump(true);
-        return;
-      }
-      if (event.key === 'Enter' && selectedKey) {
-        const item = items.find((entry) => entry.key === selectedKey);
-        if (item) {
+      if (document.querySelector('[role="dialog"]') || ignoreSelectionKey(event)) return;
+      handleSelectionKey(event, {
+        keys,
+        selectedKey,
+        onNavigate,
+        onSelect: (key) => setSelectedKey(key),
+        onOpen: (key) => {
+          const item = items.find((entry) => entry.key === key);
+          if (!item) return;
           event.preventDefault();
           onOpen?.(item);
+        },
+        horizontalAction: (step) => {
+          if (!horizontalAction?.(step)) return false;
+          event.preventDefault();
+          return true;
         }
-      }
+      });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, selectedKey, onOpen, horizontalAction, onNavigate, enabled]);
+  }, [items, keys, selectedKey, onOpen, horizontalAction, onNavigate, enabled]);
 
   // 键盘移动后把选中卡滚进可视区
   useEffect(() => {

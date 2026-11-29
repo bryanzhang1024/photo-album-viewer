@@ -25,30 +25,6 @@ function cleanMemory(value, includeVariants = true) {
   return clean;
 }
 
-function pageIdentity(key, tabId) {
-  try {
-    const [id, identity] = JSON.parse(key);
-    return id === tabId && identity && typeof identity.kind === 'string' ? identity : null;
-  } catch (_) { return null; }
-}
-
-export function saveBrowsing(tabId, queries, memories) {
-  const savedQueries = [];
-  for (const [key, query] of Object.entries(queries)) {
-    const identity = pageIdentity(key, tabId);
-    if (identity && typeof query === 'string') savedQueries.push([identity, query]);
-  }
-  const savedMemories = [];
-  for (const [key, memory] of memories) {
-    try {
-      const [pageKey, query] = JSON.parse(key);
-      const identity = pageIdentity(pageKey, tabId);
-      if (identity && typeof query === 'string') savedMemories.push([identity, query, cleanMemory(memory)]);
-    } catch (_) { /* A malformed key must not prevent saving other pages. */ }
-  }
-  return { version: 1, queries: savedQueries, memories: savedMemories };
-}
-
 /** Cache data-only JSON per tab; dirty browsing records are grouped in one pass.
  * The caller marks mutations and clears dirty IDs only after a successful write.
  * Session format stays pav.tabs.v1, so older installations can still read it.

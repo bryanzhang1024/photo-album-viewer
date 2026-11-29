@@ -8,6 +8,7 @@ import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import useSettings from '../../hooks/useSettings';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
+import { handleSelectionKey, ignoreSelectionKey } from '../../hooks/selectionKeys';
 import VirtualGrid from '../../components/VirtualGrid';
 import FolderList from './FolderList';
 import GridCard from './GridCard';
@@ -149,6 +150,11 @@ export default function FolderPage({
     const matches = otherFiles.filter(file => !query || file.name.toLowerCase().includes(query));
     return matches.sort(compareWith(fileField, direction));
   }, [otherFiles, query, sortState]);
+
+  const rowKeys = useMemo(() => [
+    ...filtered.map((item) => item.key),
+    ...(viewMode === 'list' ? filteredOtherFiles.map((file) => `file:${file.name}`) : [])
+  ], [filtered, filteredOtherFiles, viewMode]);
 
   const images = useMemo(
     () => sorted
@@ -402,15 +408,6 @@ export default function FolderPage({
   // Esc 统一由 App 的层级入口处理（先浮层/查看器/搜索框，再退一层）。
   // 列表视图额外支持单键（C 收藏、O 在 Finder 显示、Delete 移到废纸篓）。
   useEffect(() => {
-    const isEditableTarget = (target) => {
-      if (!target) return false;
-      const tag = target.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
-    };
-    const rowKeys = () => [
-      ...filtered.map((item) => item.key),
-      ...(viewMode === 'list' ? filteredOtherFiles.map((file) => `file:${file.name}`) : [])
-    ];
     const openByKey = (key) => {
       const item = filtered.find((entry) => entry.key === key);
       if (item) {
@@ -423,29 +420,24 @@ export default function FolderPage({
           .catch((reason) => window.alert(reason?.message || '打开文件失败'));
       }
     };
-    const selectRow = (keys, index) => {
-      setSelectedKey(keys[index]);
+    const selectRow = (key, index) => {
+      setSelectedKey(key);
       setScrollRequest({ scope: gridScope, index, align: 'nearest' });
     };
-    const moveSelection = (step) => {
-      const keys = rowKeys();
-      if (keys.length === 0) return;
-      const current = keys.indexOf(selectedKey);
-      let next;
-      if (current < 0) next = step > 0 ? 0 : keys.length - 1;
-      else next = Math.min(keys.length - 1, Math.max(0, current + step));
-      selectRow(keys, next);
-    };
-    const jumpSelection = (toEnd) => {
-      const keys = rowKeys();
-      if (keys.length === 0) return;
-      selectRow(keys, toEnd ? keys.length - 1 : 0);
+    const switchAlbum = (step, event) => {
+      if (!isAlbum || !Array.isArray(siblings)) return false;
+      const target = siblings[siblingIndex + step];
+      if (target) {
+        event.preventDefault();
+        openFolder(target);
+      }
+      // In a folder album, left/right belong to album navigation even at the ends.
+      return true;
     };
     const onKey = (event) => {
       // 查看器与输入框自己处理按键；Esc 统一由 App 的层级入口处理。
-      if (viewerIndex !== null) return;
-      if (isEditableTarget(event.target) || event.isComposing) return;
-      if (viewMode === 'grid' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+      if (viewerIndex !== null || event.isComposing || ignoreSelectionKey(event)) return;
+      if (viewMode === 'grid' && !event.shiftKey
         && (event.key === 'Delete' || event.key === 'Backspace') && multi.actionItems.length
         && (!multi.selectedKeys.size || document.activeElement?.closest?.('.image-selection-grid'))
         && !menu && !document.querySelector('[role="dialog"]')) {
@@ -454,46 +446,11 @@ export default function FolderPage({
         return;
       }
 
-      const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
-      if (!plain) return;
       // 与原导航在同一个监听器中交接，避免原生事件中途刷新监听器而漏掉导航。
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) multi.clear();
-
-      // 套图界面：←/→ 切上一套/下一套（与顶部的上一套/下一套按钮一致）
-      if (isAlbum && Array.isArray(siblings) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-        const step = event.key === 'ArrowRight' ? 1 : -1;
-        const target = siblings[siblingIndex + step];
-        if (target) {
-          event.preventDefault();
-          openFolder(target);
-        }
-        return;
-      }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        moveSelection(1);
-        return;
-      }
-      if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        event.preventDefault();
-        // 列表里左右与上下等价；网格里左右是一行内的移动
-        moveSelection(-1);
-        return;
-      }
-      if (event.key === 'Home') {
-        event.preventDefault();
-        jumpSelection(false);
-        return;
-      }
-      if (event.key === 'End') {
-        event.preventDefault();
-        jumpSelection(true);
-        return;
-      }
-      if (event.key === 'Enter') {
-        if (selectedKey) openByKey(selectedKey);
-        return;
-      }
+      if (handleSelectionKey(event, {
+        keys: rowKeys, selectedKey, onSelect: selectRow, onOpen: openByKey,
+        onNavigate: multi.clear, horizontalAction: switchAlbum
+      })) return;
       // R：随机打开当前筛选结果里的一张图（网格/列表都可用）
       if (event.key.toLowerCase() === 'r' && viewerImages.length > 0) {
         event.preventDefault();
@@ -534,7 +491,7 @@ export default function FolderPage({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, viewMode, viewerImages,
+    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, rowKeys, viewMode, viewerImages,
     isAlbum, siblings, siblingIndex,
     onOpenFolder, source.rootPath, albumPath, toggleItemFavorite, multi.clear, multi.selectedKeys,
     multi.actionItems, trashSelection, menu, gridScope

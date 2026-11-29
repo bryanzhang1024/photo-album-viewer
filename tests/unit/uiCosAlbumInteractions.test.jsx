@@ -10,7 +10,7 @@ function makeImages(count, directory = 'album') {
   });
 }
 
-function setup(photos = makeImages(3), overrides = {}) {
+function setup(photos = makeImages(3), overrides = {}, props = {}) {
   window.localStorage.clear();
   const api = {
     platform: 'darwin',
@@ -32,7 +32,7 @@ function setup(photos = makeImages(3), overrides = {}) {
     })
   };
   window.electronAPI = api;
-  render(<CosSetAlbumPage setId="set-a" />);
+  render(<CosSetAlbumPage setId="set-a" {...props} />);
   return api;
 }
 
@@ -47,6 +47,37 @@ const selectPhotos = (...names) => names.forEach((name) => {
 afterEach(() => {
   jest.restoreAllMocks();
   delete window.electronAPI;
+});
+
+test.each([
+  [['set-a', 'set-b'], 'Home', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '1.jpg', '上一套'],
+  [['set-b', 'set-a'], 'End', 'ArrowUp', 'ArrowRight', 'ArrowLeft', '3.jpg', '下一套']
+])('Cos 在套图边缘 %j 用外侧方向键步进高亮，并滚动已挂载的卡片', async (
+  ids, jump, step, outer, inner, name, disabledButton
+) => {
+  const onNavigateSet = jest.fn();
+  setup(makeImages(3), { 'cos-list-set-ids': () => ids }, { options: {}, onNavigateSet });
+  await screen.findByText('2.jpg');
+  await waitFor(() => expect(screen.getByRole('button', { name: disabledButton === '上一套' ? '下一套' : '上一套' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: disabledButton })).toBeDisabled();
+  const edge = screen.getByText(name).closest('.grid-card');
+  edge.scrollIntoView = jest.fn();
+  fireEvent.keyDown(window, { key: jump });
+  fireEvent.keyDown(window, { key: step });
+  expect(screen.getByText('2.jpg').closest('.grid-card')).toHaveClass('selected');
+  edge.scrollIntoView.mockClear();
+  fireEvent.keyDown(window, { key: outer });
+  fireEvent.keyDown(window, { key: outer });
+  expect(edge).toHaveClass('selected');
+  expect(edge.scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(edge.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  expect(onNavigateSet).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(window, { key: inner });
+  await waitFor(() => expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'set-b' })));
+  expect(edge).toHaveClass('selected');
+  fireEvent.keyDown(window, { key: 'Enter' });
+  expect(within(await screen.findByRole('dialog', { name: '大图查看器' })).getByAltText(name)).toBeInTheDocument();
 });
 
 test('Cos 原图拖拽发送选中的所有路径，未选照片不可拖出', async () => {

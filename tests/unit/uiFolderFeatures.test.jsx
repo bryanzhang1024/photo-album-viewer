@@ -42,6 +42,7 @@ function installMock({ data = snapshot(), files = [], favorites = { folders: [],
       if (channel === 'copy-images-to-clipboard') return { success: true, count: payload.length };
       if (channel === 'trash-image') return { success: true };
       if (channel === 'show-in-folder') return { success: true };
+      if (channel === 'open-path-external') return { success: true };
       return { ok: true, data: {} };
     })
   };
@@ -178,7 +179,7 @@ describe('长目录的键盘导航', () => {
     });
     const images = Array.from({ length: 200 }, (_, index) => `photo-${index}.jpg`);
     const files = viewMode === 'list' ? [{ name: 'last.pdf', kind: 'document' }] : [];
-    installMock({ data: snapshot({ images }), files });
+    const { calls } = installMock({ data: snapshot({ images }), files });
     renderPage({ viewMode });
     const lastName = viewMode === 'grid' ? images.at(-1) : 'last.pdf';
     await screen.findByText(images[0]);
@@ -193,6 +194,10 @@ describe('长目录的键盘导航', () => {
     scroll.scrollTop = 0;
     fireEvent.scroll(scroll);
     await waitFor(() => expect(screen.queryByText(lastName)).not.toBeInTheDocument());
+    if (viewMode === 'list') {
+      fireEvent.keyDown(scroll, { key: 'Enter' });
+      expect(calls).toContainEqual(['open-path-external', '/A/last.pdf']);
+    }
     const previousName = images.at(viewMode === 'grid' ? -2 : -1);
     fireEvent.keyDown(scroll, { key: 'ArrowUp' });
     expect((await screen.findByText(previousName)).closest('[data-key]')).toHaveClass('selected');

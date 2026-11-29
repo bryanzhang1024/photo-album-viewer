@@ -23,13 +23,13 @@ const SNAPSHOT = {
   approximate: { coverSamples: [] }
 };
 
-function install() {
+function install(snapshot = SNAPSHOT) {
   const calls = [];
   window.electronAPI = {
     platform: 'darwin',
     invoke: jest.fn(async (channel) => {
       calls.push(channel);
-      if (channel === 'get-directory-level-v1') return { ok: true, data: SNAPSHOT };
+      if (channel === 'get-directory-level-v1') return { ok: true, data: snapshot };
       if (channel === 'list-directory-files-v1') return { success: true, files: [] };
       if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
       if (channel === 'save-favorites') return { success: true };
@@ -166,13 +166,7 @@ const ALBUM_SNAPSHOT = {
 
 describe('P2 套图界面左右键切上一套/下一套', () => {
   test('←/→ 切相邻套图，不移动选中', async () => {
-    install();
-    window.electronAPI.invoke.mockImplementation(async (channel) => {
-      if (channel === 'get-directory-level-v1') return { ok: true, data: ALBUM_SNAPSHOT };
-      if (channel === 'list-directory-files-v1') return { success: true, files: [] };
-      if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
-      return { ok: true, success: true, data: {} };
-    });
+    install(ALBUM_SNAPSHOT);
     const onOpenFolder = jest.fn();
     const siblings = ['上一套', '当前套', '下一套'];
     render(
@@ -185,13 +179,32 @@ describe('P2 套图界面左右键切上一套/下一套', () => {
         onOpenRoots={jest.fn()}
       />
     );
-    await screen.findByText('b.jpg');
+    const first = (await screen.findByText('b.jpg')).closest('.grid-card');
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(first).toHaveClass('selected');
 
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('下一套', expect.anything()));
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('上一套', expect.anything()));
+    expect(first).toHaveClass('selected');
+  });
+
+  test.each([
+    ['首套', ['当前套', '下一套'], 'Home', 'ArrowLeft', 'c.jpg'],
+    ['尾套', ['上一套', '当前套'], 'End', 'ArrowRight', 'b.jpg']
+  ])('%s的外侧方向键不翻套，也不移动现有高亮', async (_edge, siblings, jump, arrow, name) => {
+    install(ALBUM_SNAPSHOT);
+    const onOpenFolder = jest.fn();
+    renderList({ relativePath: '当前套', viewMode: 'grid', siblings, onOpenFolder });
+    const other = (await screen.findByText(name)).closest('.grid-card');
+    fireEvent.keyDown(window, { key: jump });
+    fireEvent.keyDown(window, { key: jump === 'Home' ? 'ArrowDown' : 'ArrowUp' });
+    expect(other).toHaveClass('selected');
+    expect(fireEvent.keyDown(window, { key: arrow })).toBe(true);
+    expect(other).toHaveClass('selected');
+    expect(onOpenFolder).not.toHaveBeenCalled();
   });
 });
 
