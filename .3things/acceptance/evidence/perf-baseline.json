@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 3,
+  "generatedAt": "2026-11-29T03:39:14.427Z",
+  "version": "4.17.2",
+  "gitSha": null,
+  "metadata": {
+    "appVersion": "4.17.2",
+    "appSha256": "6fa53e6715fc58617d5281c8493e48a55a9831df0ec1914326269e4634caaae6"
+  },
+  "datasetSignature": "synth-v2:seed5259606:wide180x(1+2)+album900+cos360(2x100,1-3)",
+  "ready": true,
+  "scenarios": [
+    {
+      "id": "startup",
+      "label": "启动到首屏可用",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 1,
+          "correctness": true,
+          "interactiveMs": 861.98,
+          "cosIndexBuildMs": 69.06
+        }
+      ]
+    },
+    {
+      "id": "directory",
+      "label": "目录打开与首屏呈现",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 4,
+          "correctness": true,
+          "albumOpenMs": 70.7,
+          "albumWarmOpenMs": 32.7,
+          "wideDirOpenMs": 35.7,
+          "wideListOpenMs": 33.8
+        }
+      ]
+    },
+    {
+      "id": "thumbnails",
+      "label": "缩略图生成与队列",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 2,
+          "correctness": true,
+          "coldReadyMs": 287.93,
+          "warmReadyMs": 54.49,
+          "coldCoverage": {
+            "visible": 18,
+            "loaded": 18,
+            "pct": 100
+          },
+          "warmCoverage": {
+            "visible": 18,
+            "loaded": 18,
+            "pct": 100
+          },
+          "coldStats": {
+            "protocolRequests": 18,
+            "protocolHits": 18,
+            "protocolMisses": 0,
+            "requests": 30,
+            "cacheHits": 0,
+            "cacheMisses": 30,
+            "generatedWithSharp": 27,
+            "generatedWithSystem": 0,
+            "generationFailures": 0,
+            "hitRatePct": 0,
+            "queueWaitP50Ms": 59,
+            "queueWaitP90Ms": 163
+          },
+          "warmStats": {
+            "protocolRequests": 18,
+            "protocolHits": 18,
+            "protocolMisses": 0,
+            "requests": 3,
+            "cacheHits": 3,
+            "cacheMisses": 0,
+            "generatedWithSharp": 0,
+            "generatedWithSystem": 0,
+            "generationFailures": 0,
+            "hitRatePct": 100,
+            "queueWaitP50Ms": 69,
+            "queueWaitP90Ms": 198
+          }
+        }
+      ]
+    },
+    {
+      "id": "scroll",
+      "label": "长列表滚动与帧间隔",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 62,
+          "correctness": true,
+          "rounds": 3,
+          "frameP95Ms": 16.67,
+          "droppedFramePct": 0
+        }
+      ]
+    },
+    {
+      "id": "cos",
+      "label": "Cos 筛选与翻页",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 40,
+          "correctness": true,
+          "searchMs": 0.7,
+          "searchP95Ms": 1.5,
+          "shallowMs": 0.7,
+          "shallowP95Ms": 8.5,
+          "deepMs": 0.7,
+          "deepP95Ms": 180.9,
+          "lastMs": 0.3,
+          "lastP95Ms": 1
+        }
+      ]
+    },
+    {
+      "id": "viewer",
+      "label": "大图查看器翻页",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 12,
+          "correctness": true,
+          "p50Ms": 16.7,
+          "p95Ms": 18.3
+        }
+      ]
+    },
+    {
+      "id": "tabs",
+      "label": "高负载标签切换",
+      "required": true,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 32,
+          "correctness": true,
+          "p50Ms": 34.6,
+          "p95Ms": 121.9
+        }
+      ]
+    },
+    {
+      "id": "long-run",
+      "label": "收尾内存",
+      "required": false,
+      "status": "measured",
+      "evidence": [
+        {
+          "samples": 1,
+          "heapAfterBytes": 5879296,
+          "rssBytes": 303022080,
+          "correctness": true
+        }
+      ]
+    }
+  ],
+  "status": "completed"
+}

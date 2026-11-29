@@ -153,12 +153,13 @@ function comparePerformanceReports(baseline, candidate, { aa, regressionThreshol
     const delta = candidateValue - baselineValue;
     const deltaPct = baselineValue === 0 && delta !== 0 ? null
       : baselineValue === 0 ? 0 : delta / baselineValue * 100;
-    const meetsAbsoluteThreshold = id.endsWith('Pct') || Math.abs(delta) >= minAbsDeltaMs;
+    const EPS = 1e-9;
+    const meetsAbsoluteThreshold = id.endsWith('Pct') || Math.abs(delta) + EPS >= minAbsDeltaMs;
     let verdict = 'neutral';
-    if (meetsAbsoluteThreshold && (deltaPct === null || deltaPct > thresholdPct)) {
+    if (meetsAbsoluteThreshold && (deltaPct === null || deltaPct > thresholdPct + EPS)) {
       verdict = 'regressed';
       comparison.regressions += 1;
-    } else if (meetsAbsoluteThreshold && deltaPct < -thresholdPct) {
+    } else if (meetsAbsoluteThreshold && deltaPct < -thresholdPct - EPS) {
       verdict = 'improved';
       comparison.improvements += 1;
     }

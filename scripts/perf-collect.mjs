@@ -43,7 +43,11 @@ function parseArgs(argv) {
     else if (arg === '--app-commit' && argv[i + 1]) opts.appCommit = argv[++i];
     else if (arg === '--source') opts.source = true;
     else if (arg === '--keep-temp') opts.keepTemp = true;
-    else if (arg === '--baseline' || arg === '--check') opts.mode = arg.slice(2);
+    else if (arg === '--baseline' || arg === '--check') {
+      const nextMode = arg.slice(2);
+      if (opts.mode && opts.mode !== nextMode) throw new Error('Cannot combine --baseline and --check');
+      opts.mode = nextMode;
+    }
   }
   opts.app ||= opts.mode === 'check' && !opts.source && fs.existsSync(builtApp) ? builtApp : defaultApp;
   return opts;
