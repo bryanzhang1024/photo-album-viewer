@@ -26,6 +26,7 @@ function formatDate(value) {
 // 才算单击，位移更大按拖动处理，避免想拖图时误放大。
 const CLICK_MAX_MS = 200;
 const CLICK_MAX_DISTANCE = 5;
+const NAV_HOTZONE_WIDTH = 96;
 
 /** 大图查看器：单页 / 双页、缩放、旋转、信息面板、收藏、移到废纸篓、Esc 关闭。 */
 export default function ImageViewer({
@@ -53,6 +54,7 @@ export default function ImageViewer({
   const [brokenLeft, setBrokenLeft] = useState(false);
   const [brokenRight, setBrokenRight] = useState(false);
   const [barVisible, setBarVisible] = useState(false);
+  const [navSide, setNavSide] = useState(null);
   const [notice, setNotice] = useState('');
   const copyGeneration = useRef(0);
   const wheelRef = useRef({ delta: 0, lastFlip: 0 });
@@ -248,12 +250,33 @@ export default function ImageViewer({
     clickRef.current = { time: performance.now(), x: event.clientX, y: event.clientY };
     dragRef.current = { x: event.clientX, y: event.clientY, px: pan.x, py: pan.y };
   };
+  const syncNavFromStagePointer = (event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const stageWidth = rect.width > 0 ? rect.width : Math.max(0, (window.innerWidth || 0) - (infoOpen ? 300 : 0));
+    if (stageWidth <= 0) {
+      setNavSide(null);
+      return;
+    }
+    const offsetX = event.clientX - rect.left;
+    if (offsetX >= 0 && offsetX <= NAV_HOTZONE_WIDTH) {
+      setNavSide('left');
+    } else if (offsetX <= stageWidth && stageWidth - offsetX <= NAV_HOTZONE_WIDTH) {
+      setNavSide('right');
+    } else {
+      setNavSide(null);
+    }
+  };
+
   const onMouseMove = (event) => {
-    if (!dragRef.current) return;
-    setPan({
-      x: dragRef.current.px + (event.clientX - dragRef.current.x),
-      y: dragRef.current.py + (event.clientY - dragRef.current.y)
-    });
+    if (dragRef.current) {
+      setNavSide(null);
+      setPan({
+        x: dragRef.current.px + (event.clientX - dragRef.current.x),
+        y: dragRef.current.py + (event.clientY - dragRef.current.y)
+      });
+      return;
+    }
+    syncNavFromStagePointer(event);
   };
   // 松开时才算单击：短按 + 小位移 → 放大一档；否则是拖动，只平移。
   const endDrag = (event) => {
@@ -457,7 +480,10 @@ export default function ImageViewer({
       role="dialog"
       aria-label="大图查看器"
       onMouseMove={syncBarFromPointer}
-      onMouseLeave={() => setBarVisible(false)}
+      onMouseLeave={() => {
+        setBarVisible(false);
+        setNavSide(null);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         close();
@@ -485,7 +511,10 @@ export default function ImageViewer({
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={endDrag}
-        onMouseLeave={endDrag}
+        onMouseLeave={(event) => {
+          setNavSide(null);
+          endDrag(event);
+        }}
         style={{ marginRight: infoOpen ? 300 : 0 }}
       >
         {dual ? (
@@ -522,11 +551,11 @@ export default function ImageViewer({
           <img key={current.path} className="viewer-image" src={localImageUrl(current.path)} alt={current.name}
             style={{ transform }} draggable={false} onLoad={onPrimaryImageLoad} onError={() => setBrokenLeft(true)} />
         )}
-        <button className="viewer-nav left" type="button" aria-label="上一张"
+        <button className={`viewer-nav left${navSide === 'left' ? ' visible' : ''}`} type="button" aria-label="上一张"
           title={hasMore ? '上一张（←）' : '上一张（←，到头会回到最后一张）'} onClick={() => go(-1)}>
           <ChevronLeftIcon />
         </button>
-        <button className="viewer-nav right" type="button" aria-label="下一张"
+        <button className={`viewer-nav right${navSide === 'right' ? ' visible' : ''}`} type="button" aria-label="下一张"
           title="下一张（→，到头会回到第一张）" onClick={() => go(1)}>
           <ChevronRightIcon />
         </button>

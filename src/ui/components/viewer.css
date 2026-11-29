@@ -99,11 +99,18 @@ body.viewer-open {
   display: grid;
   place-items: center;
   cursor: pointer;
-  opacity: 0.45;
+  opacity: 0;
+  transition: opacity 0.18s ease, background-color 0.18s ease;
 }
 
-.viewer-nav:hover {
+.viewer-nav.visible {
+  opacity: 0.72;
+}
+
+.viewer-nav:hover,
+.viewer-nav:focus-visible {
   opacity: 1;
+  background: rgba(0, 0, 0, 0.52);
 }
 
 .viewer-nav.left {

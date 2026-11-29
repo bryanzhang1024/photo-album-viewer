@@ -181,6 +181,37 @@ describe('查看器 · Esc 分层与输入', () => {
     expect(viewer.querySelector('.viewer-bar').className).toContain('hidden');
   });
 
+  test('左右翻页按钮默认隐藏，鼠标移到对应边缘附近才显示', () => {
+    renderViewer();
+    const viewer = screen.getByRole('dialog', { name: '大图查看器' });
+    const stage = viewer.querySelector('.viewer-stage');
+    const prevBtn = screen.getByRole('button', { name: '上一张' });
+    const nextBtn = screen.getByRole('button', { name: '下一张' });
+
+    expect(prevBtn.className).not.toContain('visible');
+    expect(nextBtn.className).not.toContain('visible');
+
+    // 鼠标在画面中间：两边都保持隐藏
+    fireEvent.mouseMove(stage, { clientX: Math.round(window.innerWidth / 2) });
+    expect(prevBtn.className).not.toContain('visible');
+    expect(nextBtn.className).not.toContain('visible');
+
+    // 鼠标移到左边缘附近：只显示上一张
+    fireEvent.mouseMove(stage, { clientX: 24 });
+    expect(prevBtn.className).toContain('visible');
+    expect(nextBtn.className).not.toContain('visible');
+
+    // 鼠标移到右边缘附近：只显示下一张
+    fireEvent.mouseMove(stage, { clientX: window.innerWidth - 24 });
+    expect(prevBtn.className).not.toContain('visible');
+    expect(nextBtn.className).toContain('visible');
+
+    // 鼠标离开舞台：再次全部隐藏
+    fireEvent.mouseLeave(stage);
+    expect(prevBtn.className).not.toContain('visible');
+    expect(nextBtn.className).not.toContain('visible');
+  });
+
   test('收藏后按钮与卡片使用同一套实心红样式', async () => {
     window.electronAPI = {
       platform: 'darwin',
