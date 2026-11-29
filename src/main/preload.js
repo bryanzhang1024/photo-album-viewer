@@ -1,31 +1,18 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const CHANNELS = require('../common/ipc-channels');
 
-let crypto = null;
-try {
-  crypto = require('crypto');
-} catch (error) {
-  // Keep preload alive even when crypto is unavailable.
-}
-
 const INVOKE_CHANNELS = new Set([
   CHANNELS.SELECT_DIRECTORY,
-  CHANNELS.SCAN_NAVIGATION_LEVEL,
   CHANNELS.GET_DIRECTORY_LEVEL_V1,
   CHANNELS.LOAD_SOURCE_ROOTS_V1,
   CHANNELS.SAVE_SOURCE_ROOT_V1,
   CHANNELS.REMOVE_SOURCE_ROOT_V1,
   CHANNELS.REORDER_SOURCE_ROOTS_V1,
   CHANNELS.WATCH_DIRECTORY_V1,
-  CHANNELS.VALIDATE_NAVIGATION_TARGET_V1,
   CHANNELS.RESOLVE_DROPPED_FOLDERS,
-  CHANNELS.GET_IMAGE_THUMBNAIL,
   CHANNELS.GET_THUMBNAIL,
-  CHANNELS.GET_BATCH_THUMBNAILS,
   CHANNELS.CANCEL_THUMBNAILS,
   CHANNELS.GET_ALBUM_IMAGES,
-  CHANNELS.GET_ALBUM_IMAGE_COUNT,
-  CHANNELS.UPDATE_PERFORMANCE_SETTINGS,
   CHANNELS.GET_CACHE_STATS,
   CHANNELS.SAVE_FAVORITES,
   CHANNELS.LOAD_FAVORITES,
@@ -35,10 +22,7 @@ const INVOKE_CHANNELS = new Set([
   CHANNELS.COPY_IMAGES_TO_CLIPBOARD,
   CHANNELS.COPY_PATHS_TO_CLIPBOARD,
   CHANNELS.TRASH_IMAGE,
-  CHANNELS.CREATE_NEW_WINDOW,
   CHANNELS.CREATE_NEW_INSTANCE,
-  CHANNELS.GET_WINDOWS_INFO,
-  CHANNELS.SCAN_DIRECTORY_TREE,
   CHANNELS.COS_GET_PERSON_STATE,
   CHANNELS.COS_SET_PERSON_LIKED,
   CHANNELS.COS_GET_STATUS,
@@ -53,11 +37,9 @@ const INVOKE_CHANNELS = new Set([
   CHANNELS.COS_LIST_RANDOM_SET_IDS,
   CHANNELS.COS_GET_SET,
   CHANNELS.COS_GET_SET_IMAGES,
-  CHANNELS.COS_GET_SET_ALBUM_PATH,
   CHANNELS.COS_GET_MEDIA_THUMBNAIL,
   CHANNELS.COS_GET_MEDIA_PATH,
   CHANNELS.COS_SHOW_SET_IN_FOLDER,
-  CHANNELS.COS_OPEN_IN_PICTUREVIEW,
   CHANNELS.OPEN_SETTINGS_WINDOW,
   CHANNELS.LIST_DIRECTORY_FILES_V1,
   CHANNELS.GET_FOLDER_COVER_V1,
@@ -70,7 +52,6 @@ const SEND_CHANNELS = new Set([
 
 const LISTEN_CHANNELS = new Set([
   CHANNELS.FAVORITES_UPDATED,
-  CHANNELS.SCAN_NAVIGATION_PROGRESS,
   CHANNELS.COS_INDEX_PROGRESS,
   CHANNELS.COS_LIBRARY_UPDATED,
   CHANNELS.MENU_COMMAND,
@@ -128,24 +109,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
     ipcRenderer.removeListener(channel, listener);
   },
-  getThumbnailUrl(imagePath, resolution = 600) {
-    if (!imagePath || typeof imagePath !== 'string') {
-      return null;
-    }
-
-    const width = Number(resolution);
-    if (!Number.isFinite(width) || width <= 0) {
-      return null;
-    }
-
-    const height = width * 1.5;
-    if (!crypto) {
-      // Non-empty placeholder keeps renderer fallback path working.
-      return `thumbnail-protocol://fallback-${encodeURIComponent(imagePath)}-${width}.webp`;
-    }
-    const hash = crypto.createHash('md5').update(imagePath + width + height).digest('hex');
-    return `thumbnail-protocol://${hash}.webp`;
-  },
   getLocalImageUrl(imagePath) {
     if (!imagePath || typeof imagePath !== 'string') {
       return null;
@@ -157,9 +120,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return '';
     }
     return webUtils.getPathForFile(file);
-  },
-  // Reserved for future disk cache integration.
-  saveToDiskCache() {
-    return false;
   }
 });

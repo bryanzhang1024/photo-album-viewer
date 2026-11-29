@@ -41,16 +41,8 @@ const setupMainProcess = ({
   configureElectron?.(electron);
 
   const resolvedFileSystemService = {
-    createErrorResponse: jest.fn((message, targetPath) => ({
-      success: false,
-      error: { message },
-      currentPath: targetPath
-    })),
-    scanNavigationLevel: jest.fn(),
-    scanDirectoryTree: jest.fn(),
     getAlbumImages: jest.fn(),
     getAlbumImagesPage: jest.fn(),
-    getAlbumImageCount: jest.fn(),
     clearAlbumImageMetadataCache: jest.fn(),
     DEFAULT_ALBUM_PAGE_SIZE: 200,
     SUPPORTED_FORMATS: ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'],

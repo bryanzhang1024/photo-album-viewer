@@ -1,14 +1,4 @@
-const { execFile } = require('child_process');
 const CHANNELS = require('../../common/ipc-channels');
-
-function openPictureViewWithSystem(imagePath) {
-  return new Promise((resolve, reject) => {
-    execFile('/usr/bin/open', ['-a', 'PictureView', imagePath], (error) => {
-      if (error) reject(error);
-      else resolve();
-    });
-  });
-}
 
 function registerCosLibraryIpcHandlers({
   ipcMain,
@@ -18,7 +8,6 @@ function registerCosLibraryIpcHandlers({
   thumbnailService,
   registerApprovedRoot,
   getMainWindow,
-  openPictureView = openPictureViewWithSystem,
   thumbnailResolution = () => 600,
   broadcast = () => {}
 }) {
@@ -86,10 +75,6 @@ function registerCosLibraryIpcHandlers({
   )));
   ipcMain.handle(CHANNELS.COS_GET_SET_IMAGES, withService(async (_event, setId, options) => service.getSetImagesPage(setId, options)));
   ipcMain.handle(CHANNELS.COS_GET_SET, withService(async (_event, setId) => service.getSet(setId)));
-  ipcMain.handle(CHANNELS.COS_GET_SET_ALBUM_PATH, withService(async (_event, setId) => (
-    service.resolveSetAlbumPath(setId)
-  )));
-
   ipcMain.handle(CHANNELS.COS_GET_MEDIA_THUMBNAIL, withService(async (_event, mediaId) => {
     const imagePath = service.resolveMediaPath(mediaId);
     if (!imagePath) return null;
@@ -107,25 +92,6 @@ function registerCosLibraryIpcHandlers({
     shell.showItemInFolder(albumPath);
     return { success: true };
   }));
-
-  ipcMain.handle(CHANNELS.COS_OPEN_IN_PICTUREVIEW, withService(async (_event, setId) => {
-    await service.resolveSetAlbumPath?.(setId);
-    const firstMedia = service.listSetMedia(setId, { offset: 0, limit: 1 }).items[0];
-    const imagePath = firstMedia ? service.resolveMediaPath(firstMedia.id) : null;
-    if (!imagePath) return { success: false, error: '套图没有可打开的在线图片' };
-    try {
-      await openPictureView(imagePath);
-      return { success: true };
-    } catch (error) {
-      return {
-        success: false,
-        error: `无法打开 PictureView：${error?.message || error}`
-      };
-    }
-  }));
 }
 
-module.exports = {
-  registerCosLibraryIpcHandlers,
-  openPictureViewWithSystem
-};
+module.exports = { registerCosLibraryIpcHandlers };

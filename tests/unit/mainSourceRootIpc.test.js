@@ -261,13 +261,7 @@ describe('SourceRoot V1 IPC', () => {
     expectValidNavigationEnvelope(result);
   });
 
-  test.each([
-    ['CREATE_NEW_WINDOW', 'create-new-window'],
-    ['CREATE_NEW_INSTANCE', 'create-new-instance']
-  ])('%s resolves a canonical payload and passes only the target to WindowService', async (
-    channelKey,
-    channelName
-  ) => {
+  test('opens a canonical target and immediately focuses the new window', async () => {
     const target = createNavigationTargetV1();
     const resolvedTarget = {
       source: createSourceRootV1(),
@@ -288,7 +282,7 @@ describe('SourceRoot V1 IPC', () => {
     };
     WindowService.createWindow.mockReturnValue(newWindow);
 
-    const result = await electron.ipcMain.invoke(channelName, {
+    const result = await electron.ipcMain.invoke(CHANNELS.CREATE_NEW_INSTANCE, {
       contractVersion: 1,
       target
     });
@@ -297,13 +291,33 @@ describe('SourceRoot V1 IPC', () => {
     expect(resolveNavigationTarget).toHaveBeenCalledWith(target);
     expect(WindowService.createWindow).toHaveBeenCalledWith(target);
     expect(approvedRootStat).not.toHaveBeenCalled();
-    expect(CHANNELS[channelKey]).toBe(channelName);
+    expect(newWindow.show).toHaveBeenCalledTimes(1);
+    expect(newWindow.focus).toHaveBeenCalledTimes(1);
+    if (process.platform === 'darwin') {
+      expect(electron.app.dock.show).toHaveBeenCalledTimes(1);
+      expect(electron.app.dock.bounce).toHaveBeenCalledWith('informational');
+    }
   });
 
-  test.each([
-    ['CREATE_NEW_WINDOW', 'create-new-window'],
-    ['CREATE_NEW_INSTANCE', 'create-new-instance']
-  ])('%s rejects a legacy absolute string payload', async (_channelKey, channelName) => {
+  test('opens an empty ephemeral window without forcing focus or bouncing the Dock before it is ready', async () => {
+    const resolveNavigationTarget = jest.fn();
+    const { electron } = setupMainProcess({ sourceRootService: { resolveNavigationTarget } });
+    const WindowService = require('../../src/main/services/WindowService');
+    const newWindow = { id: 705, show: jest.fn(), focus: jest.fn() };
+    WindowService.createWindow.mockReturnValue(newWindow);
+
+    const result = await electron.ipcMain.invoke(CHANNELS.CREATE_NEW_INSTANCE);
+
+    expect(result).toMatchObject({ success: true, windowId: 705 });
+    expect(resolveNavigationTarget).not.toHaveBeenCalled();
+    expect(WindowService.createWindow).toHaveBeenCalledWith(null, { hashUrl: '#/?session=ephemeral' });
+    expect(newWindow.show).not.toHaveBeenCalled();
+    expect(newWindow.focus).not.toHaveBeenCalled();
+    expect(electron.app.dock.show).not.toHaveBeenCalled();
+    expect(electron.app.dock.bounce).not.toHaveBeenCalled();
+  });
+
+  test('rejects a legacy absolute string payload', async () => {
     const legacyPath = '/Photos/Legacy Trip';
     const resolveNavigationTarget = jest.fn();
     const { electron } = setupMainProcess({
@@ -316,7 +330,7 @@ describe('SourceRoot V1 IPC', () => {
       focus: jest.fn()
     });
 
-    const result = await electron.ipcMain.invoke(channelName, legacyPath);
+    const result = await electron.ipcMain.invoke(CHANNELS.CREATE_NEW_INSTANCE, legacyPath);
 
     expect(result).toEqual({ success: false, error: 'Invalid window launch target' });
     expect(resolveNavigationTarget).not.toHaveBeenCalled();
@@ -342,7 +356,7 @@ describe('SourceRoot V1 IPC', () => {
     const WindowService = require('../../src/main/services/WindowService');
     WindowService.createWindow.mockReturnValue({ id: 703, webContents: { once: jest.fn() } });
 
-    const result = await electron.ipcMain.invoke(CHANNELS.CREATE_NEW_WINDOW, payload);
+    const result = await electron.ipcMain.invoke(CHANNELS.CREATE_NEW_INSTANCE, payload);
 
     expect(result).toEqual({ success: false, error: 'Invalid window launch target' });
     expect(resolveNavigationTarget).not.toHaveBeenCalled();
@@ -470,119 +484,6 @@ describe('SourceRoot V1 IPC', () => {
 
     expect(result).toBeNull();
     expect(approvedRootStat).toHaveBeenCalledWith('/Volumes/Unavailable');
-  });
-
-  test('validates a canonical navigation target before renderer commit', async () => {
-    const target = createNavigationTargetV1();
-    const resolveNavigationTarget = jest.fn().mockResolvedValue({
-      source: createSourceRootV1(),
-      target,
-      absolutePath: '/Photos/2026/旅行',
-      initialMediaAbsolutePath: null
-    });
-    const directoryStat = jest.spyOn(fs, 'stat').mockImplementation((targetPath, callback) => {
-      callback(null, { isDirectory: () => true });
-    });
-    const directoryRead = jest.spyOn(fs, 'readdir').mockImplementation((targetPath, callback) => {
-      callback(null, []);
-    });
-    const { electron } = setupMainProcess({
-      sourceRootService: { resolveNavigationTarget }
-    });
-
-    const result = await electron.ipcMain.invoke(CHANNELS.VALIDATE_NAVIGATION_TARGET_V1, {
-      contractVersion: 1,
-      target
-    });
-
-    expect(result).toEqual({ success: true });
-    expect(directoryStat).toHaveBeenCalledWith('/Photos/2026/旅行', expect.any(Function));
-    expect(directoryRead).toHaveBeenCalledWith('/Photos/2026/旅行', expect.any(Function));
-  });
-
-  test('rejects a directory that exists but cannot be listed', async () => {
-    const target = createNavigationTargetV1();
-    jest.spyOn(fs, 'stat').mockImplementation((targetPath, callback) => {
-      callback(null, { isDirectory: () => true });
-    });
-    jest.spyOn(fs, 'readdir').mockImplementation((targetPath, callback) => {
-      callback(Object.assign(new Error(`forbidden ${targetPath}`), { code: 'EACCES' }));
-    });
-    const { electron } = setupMainProcess({
-      sourceRootService: {
-        resolveNavigationTarget: jest.fn().mockResolvedValue({
-          source: createSourceRootV1(),
-          target,
-          absolutePath: '/Photos/Private',
-          initialMediaAbsolutePath: null
-        })
-      }
-    });
-
-    const result = await electron.ipcMain.invoke(CHANNELS.VALIDATE_NAVIGATION_TARGET_V1, {
-      contractVersion: 1,
-      target
-    });
-
-    expect(result).toEqual({ success: false, error: '目录不存在或不可访问' });
-    expect(JSON.stringify(result)).not.toContain('/Photos/Private');
-  });
-
-  test('does not list the physical root when validating the macOS virtual root', async () => {
-    const target = createNavigationTargetV1({ relativePath: '' });
-    jest.spyOn(fs, 'stat').mockImplementation((targetPath, callback) => {
-      callback(null, { isDirectory: () => true });
-    });
-    const directoryRead = jest.spyOn(fs, 'readdir');
-    const originalPlatform = process.platform;
-    Object.defineProperty(process, 'platform', { value: 'darwin' });
-    try {
-      const { electron } = setupMainProcess({
-        sourceRootService: {
-          resolveNavigationTarget: jest.fn().mockResolvedValue({
-            source: createSourceRootV1({ rootPath: '/', label: '电脑' }),
-            target,
-            absolutePath: '/',
-            initialMediaAbsolutePath: null
-          })
-        }
-      });
-
-      const result = await electron.ipcMain.invoke(CHANNELS.VALIDATE_NAVIGATION_TARGET_V1, {
-        contractVersion: 1,
-        target
-      });
-
-      expect(result).toEqual({ success: true });
-      expect(directoryRead).not.toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(process, 'platform', { value: originalPlatform });
-    }
-  });
-
-  test('returns a sanitized failure when a navigation target is unavailable', async () => {
-    const target = createNavigationTargetV1();
-    jest.spyOn(fs, 'stat').mockImplementation((targetPath, callback) => {
-      callback(Object.assign(new Error(`missing ${targetPath}`), { code: 'ENOENT' }));
-    });
-    const { electron } = setupMainProcess({
-      sourceRootService: {
-        resolveNavigationTarget: jest.fn().mockResolvedValue({
-          source: createSourceRootV1(),
-          target,
-          absolutePath: '/Photos/Missing',
-          initialMediaAbsolutePath: null
-        })
-      }
-    });
-
-    const result = await electron.ipcMain.invoke(CHANNELS.VALIDATE_NAVIGATION_TARGET_V1, {
-      contractVersion: 1,
-      target
-    });
-
-    expect(result).toEqual({ success: false, error: '目录不存在或不可访问' });
-    expect(JSON.stringify(result)).not.toContain('/Photos/Missing');
   });
 
   test('second-instance --folder rejects a path that cannot be validated', async () => {

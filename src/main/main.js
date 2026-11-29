@@ -3,7 +3,6 @@ const { app, ipcMain, dialog, shell, session, Menu, BrowserWindow } = require('e
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { promisify } = require('util');
 const { createWindow, getMainWindow, windows } = require('./services/WindowService');
 const FileSystemService = require('./services/FileSystemService');
 const DirectorySnapshotService = require('./services/DirectorySnapshotService');
@@ -22,8 +21,7 @@ const { CosLibraryService } = require('./services/CosLibraryService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
 const {
-  createFolderLaunchTarget: resolveFolderLaunchTarget,
-  createVirtualComputerRootResponse
+  createFolderLaunchTarget: resolveFolderLaunchTarget
 } = require('./services/ComputerRootNavigationService');
 const CHANNELS = require(path.join(__dirname, '..', 'common', 'ipc-channels.js'));
 const {
@@ -48,11 +46,8 @@ const sourceRootService = createSourceRootService({
 });
 FavoritesService.registerIpcHandlers({ sourceRootService });
 
-const readdir = promisify(fs.readdir);
-const stat = promisify(fs.stat);
-
 // 性能设置默认值 - 基于 CPU 核心数优化
-const DEFAULT_PERFORMANCE_SETTINGS = {
+const performanceSettings = {
   concurrentTasks: Math.max(2, Math.min(6, os.cpus().length - 1)), // 动态设置并发数：2-6之间，基于CPU核心数
   preloadDistance: 5,
   cacheTimeout: 60, // 分钟
@@ -60,8 +55,6 @@ const DEFAULT_PERFORMANCE_SETTINGS = {
   thumbnailResolution: 600 // 缩略图分辨率（宽度，高度会按比例调整）
 };
 
-// 当前性能设置
-let performanceSettings = {...DEFAULT_PERFORMANCE_SETTINGS};
 ThumbnailService.setMaxWorkers(performanceSettings.concurrentTasks);
 
 // Cos 索引预热延迟。
@@ -178,46 +171,6 @@ async function assertApprovedPath(targetPath, options) {
 
 async function isPathWithinApprovedRoots(targetPath) {
   return pathApproval.isWithin(targetPath);
-}
-
-function normalizePerformanceSettings(settings = {}, fallback = DEFAULT_PERFORMANCE_SETTINGS) {
-  const resolved = { ...fallback };
-
-  if (settings && typeof settings === 'object') {
-    if (typeof settings.concurrentTasks !== 'undefined') {
-      const numeric = Number(settings.concurrentTasks);
-      if (Number.isFinite(numeric)) {
-        resolved.concurrentTasks = Math.max(1, Math.min(8, Math.floor(numeric)));
-      }
-    }
-
-    if (typeof settings.preloadDistance !== 'undefined') {
-      const numeric = Number(settings.preloadDistance);
-      if (Number.isFinite(numeric)) {
-        resolved.preloadDistance = Math.max(0, Math.min(20, Math.floor(numeric)));
-      }
-    }
-
-    if (typeof settings.cacheTimeout !== 'undefined') {
-      const numeric = Number(settings.cacheTimeout);
-      if (Number.isFinite(numeric)) {
-        resolved.cacheTimeout = Math.max(1, Math.min(24 * 60, Math.floor(numeric)));
-      }
-    }
-
-    if (typeof settings.cacheEnabled === 'boolean') {
-      resolved.cacheEnabled = settings.cacheEnabled;
-    }
-
-    if (typeof settings.thumbnailResolution !== 'undefined') {
-      const numeric = Number(settings.thumbnailResolution);
-      if (Number.isFinite(numeric)) {
-        resolved.thumbnailResolution = Math.max(100, Math.min(3000, Math.floor(numeric)));
-      }
-    }
-  }
-
-  return resolved;
 }
 
 function escapePlistString(value) {
@@ -586,64 +539,6 @@ ipcMain.handle(CHANNELS.WATCH_DIRECTORY_V1, async (event, request) => {
   }
 });
 
-// 新的智能导航API
-ipcMain.handle(CHANNELS.SCAN_NAVIGATION_LEVEL, async (event, targetPath) => {
-  try {
-    const isAllowed = await assertApprovedPath(targetPath);
-    if (!isAllowed) {
-      return FileSystemService.createErrorResponse('访问路径不在已授权照片目录范围内', targetPath);
-    }
-
-    const scanId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const sender = event.sender;
-    const concurrencyLimit = Math.max(
-      1,
-      Math.min(8, Number(performanceSettings.concurrentTasks) || 5)
-    );
-
-    const sendProgress = (payload) => {
-      if (sender.isDestroyed()) {
-        return;
-      }
-      sender.send(CHANNELS.SCAN_NAVIGATION_PROGRESS, {
-        scanId,
-        targetPath,
-        ...payload
-      });
-    };
-
-    console.log(`开始智能扫描: ${targetPath}`);
-    const virtualRootResponse = createVirtualComputerRootResponse(targetPath);
-    const response = virtualRootResponse || await FileSystemService.scanNavigationLevel(
-      targetPath,
-      {
-        concurrencyLimit,
-        onProgress: (progress) => {
-          sendProgress({
-            done: false,
-            processed: progress.processed,
-            total: progress.total,
-            phase: progress.phase
-          });
-        }
-      }
-    );
-
-    sendProgress({
-      done: true,
-      processed: response.metadata?.totalNodes || 0,
-      total: response.metadata?.totalNodes || 0,
-      phase: 'done'
-    });
-
-    console.log(`扫描完成: ${response.metadata ? `${response.metadata.totalNodes} 个节点，耗时 ${response.metadata.scanTime}ms` : '扫描失败'}`);
-    return response;
-  } catch (error) {
-    console.error('智能扫描错误:', error);
-    return FileSystemService.createErrorResponse(error.message, targetPath);
-  }
-});
-
 function finalizeDirectoryEnvelopeV1(envelope) {
   const validation = validateDirectoryEnvelopeV1(envelope);
   if (validation.valid) {
@@ -932,40 +827,13 @@ ipcMain.handle(CHANNELS.RESOLVE_DROPPED_FOLDERS, async (event, droppedPaths) => 
   return { folders, rejected };
 });
 
-// 获取图片的缩略图 - 使用新的服务
-ipcMain.handle(CHANNELS.GET_IMAGE_THUMBNAIL, async (event, imagePath, priority = 0) => {
-    const isAllowed = await assertApprovedPath(imagePath);
-    if (!isAllowed) {
-      return null;
-    }
-    return ThumbnailService.generateThumbnail(imagePath, performanceSettings.thumbnailResolution, performanceSettings.thumbnailResolution * 1.5, priority);
-});
-
-// 获取单个图片的缩略图 - 与get-image-thumbnail功能相同，但为了兼容性添加
+// 获取单个图片的缩略图
 ipcMain.handle(CHANNELS.GET_THUMBNAIL, async (event, imagePath, priority = 0, mtimeMs) => {
     const isAllowed = await assertApprovedPath(imagePath);
     if (!isAllowed) {
       return null;
     }
     return ThumbnailService.generateThumbnail(imagePath, performanceSettings.thumbnailResolution, performanceSettings.thumbnailResolution * 1.5, priority, mtimeMs);
-});
-
-// 批量请求预览图 - 提高效率的新接口
-ipcMain.handle(CHANNELS.GET_BATCH_THUMBNAILS, async (event, imagePaths, priority = 0) => {
-    if (!Array.isArray(imagePaths) || imagePaths.length === 0) {
-      return {};
-    }
-
-    const approvedPaths = [];
-    for (const imagePath of imagePaths) {
-      if (await assertApprovedPath(imagePath)) {
-        approvedPaths.push(imagePath);
-      }
-    }
-
-    const promises = approvedPaths.map(p => ThumbnailService.generateThumbnail(p, performanceSettings.thumbnailResolution, performanceSettings.thumbnailResolution * 1.5, priority).then(url => ({[p]: url})));
-    const results = await Promise.all(promises);
-    return Object.assign({}, ...results);
 });
 
 // 取消尚未开始的缩略图请求（用户已经划走的图块）
@@ -1017,15 +885,6 @@ ipcMain.handle(CHANNELS.GET_ALBUM_IMAGES, async (event, albumPath, options) => {
     return FileSystemService.getAlbumImages(albumPath);
 });
 
-ipcMain.handle(CHANNELS.GET_ALBUM_IMAGE_COUNT, async (event, albumPath) => {
-    const isAllowed = await assertApprovedPath(albumPath);
-    if (!isAllowed) {
-      return { success: false, count: 0, error: 'Path not approved' };
-    }
-    return FileSystemService.getAlbumImageCount(albumPath);
-});
-
-// 列出当前目录的非图片文件（视频、压缩包等），供列表视图显示
 ipcMain.handle(CHANNELS.GET_FOLDER_COVER_V1, async (event, request) => {
   const rootPath = request && typeof request.rootPath === 'string' ? request.rootPath : '';
   const relativePath = request && typeof request.relativePath === 'string' ? request.relativePath : '';
@@ -1101,26 +960,6 @@ function broadcastThumbnailCacheInvalidated(reason) {
     }
   }
 }
-
-// 处理性能设置更新
-ipcMain.handle(CHANNELS.UPDATE_PERFORMANCE_SETTINGS, async (event, settings) => {
-  try {
-    console.log('更新性能设置:', settings);
-    const previousResolution = performanceSettings.thumbnailResolution;
-    performanceSettings = normalizePerformanceSettings(
-      { ...performanceSettings, ...(settings || {}) },
-      DEFAULT_PERFORMANCE_SETTINGS
-    );
-    ThumbnailService.setMaxWorkers(performanceSettings.concurrentTasks);
-    if (performanceSettings.thumbnailResolution !== previousResolution) {
-      broadcastThumbnailCacheInvalidated('resolution-changed');
-    }
-    return { success: true, settings: performanceSettings };
-  } catch (error) {
-    console.error('更新性能设置失败:', error);
-    return { success: false, error: error.message };
-  }
-});
 
 ipcMain.handle(CHANNELS.GET_CACHE_STATS, async () => {
   try {
@@ -1382,11 +1221,8 @@ function invalidWindowLaunchTarget() {
   return new TypeError('Invalid window launch target');
 }
 
-function parseWindowLaunchPayload(payload, { allowEmpty = false } = {}) {
-  if (payload === null || typeof payload === 'undefined') {
-    if (allowEmpty) return { kind: 'empty', launchTarget: null };
-    throw invalidWindowLaunchTarget();
-  }
+function parseWindowLaunchTarget(payload) {
+  if (payload == null) return null;
 
   if (typeof payload !== 'object' || Array.isArray(payload)) {
     throw invalidWindowLaunchTarget();
@@ -1415,37 +1251,20 @@ function parseWindowLaunchPayload(payload, { allowEmpty = false } = {}) {
   if (payload.contractVersion !== 1 || !validateNavigationTargetV1(payload.target).valid) {
     throw invalidWindowLaunchTarget();
   }
-  return { kind: 'canonical', launchTarget: payload.target };
+  return payload.target;
 }
 
-async function resolveWindowLaunchPayload(payload, options) {
-  const parsed = parseWindowLaunchPayload(payload, options);
-  if (parsed.kind === 'empty') {
-    return null;
-  }
+async function resolveWindowLaunchTarget(payload) {
+  const launchTarget = parseWindowLaunchTarget(payload);
+  if (!launchTarget) return null;
 
-  const resolved = await sourceRootService.resolveNavigationTarget(parsed.launchTarget);
+  const resolved = await sourceRootService.resolveNavigationTarget(launchTarget);
   const isAllowed = await assertApprovedPath(resolved.absolutePath);
   if (!isAllowed) {
     throw new Error('访问路径不在已授权照片目录范围内');
   }
-  return parsed.launchTarget;
+  return launchTarget;
 }
-
-ipcMain.handle(CHANNELS.VALIDATE_NAVIGATION_TARGET_V1, async (event, payload) => {
-  try {
-    const parsed = parseWindowLaunchPayload(payload);
-    const resolved = await sourceRootService.resolveNavigationTarget(parsed.launchTarget);
-    const stats = await stat(resolved.absolutePath);
-    if (!stats.isDirectory()) throw new Error('Navigation target is not a directory');
-    if (!(process.platform === 'darwin' && resolved.absolutePath === '/')) {
-      await readdir(resolved.absolutePath);
-    }
-    return { success: true };
-  } catch (_error) {
-    return { success: false, error: '目录不存在或不可访问' };
-  }
-});
 
 let settingsWindow = null;
 ipcMain.handle(CHANNELS.OPEN_SETTINGS_WINDOW, async () => {
@@ -1471,78 +1290,26 @@ ipcMain.handle(CHANNELS.OPEN_SETTINGS_WINDOW, async () => {
   }
 });
 
-ipcMain.handle(CHANNELS.CREATE_NEW_WINDOW, async (event, payload) => {
+ipcMain.handle(CHANNELS.CREATE_NEW_INSTANCE, async (_event, payload) => {
   try {
-    const launchTarget = await resolveWindowLaunchPayload(payload, { allowEmpty: true });
-    console.log('创建新窗口查看文件夹:', launchTarget);
-    const newWindow = createWindow(launchTarget);
-    return { success: true, windowId: newWindow.id };
+    const launchTarget = await resolveWindowLaunchTarget(payload);
+    const newWindow = launchTarget
+      ? createWindow(launchTarget)
+      : createWindow(null, { hashUrl: '#/?session=ephemeral' });
+
+    // A targeted launch takes focus immediately. A blank window waits for ready-to-show.
+    if (launchTarget) {
+      newWindow.show();
+      newWindow.focus();
+      if (process.platform === 'darwin') {
+        app.dock.show();
+        app.dock.bounce('informational');
+      }
+    }
+
+    return { success: true, message: '已创建新窗口', windowId: newWindow.id };
   } catch (error) {
     console.error('创建新窗口失败:', error);
     return { success: false, error: error.message };
   }
 });
-
-// 创建新实例并选择文件夹
-ipcMain.handle(CHANNELS.CREATE_NEW_INSTANCE, async (event, payload) => {
-  try {
-    const launchTarget = await resolveWindowLaunchPayload(payload);
-
-    console.log('=== 创建新实例开始 ===');
-    console.log('窗口启动目标:', launchTarget);
-    
-    // 作为替代方案，直接使用现有的createWindow函数创建新窗口
-    // 这会在同一个进程中创建新窗口，而不是新进程
-    console.log('使用现有进程创建新窗口作为替代方案');
-    const newWindow = createWindow(launchTarget);
-    
-    // 确保窗口在最前
-    if (newWindow) {
-      newWindow.show();
-      newWindow.focus();
-      
-      if (process.platform === 'darwin') {
-        app.dock.show();
-        app.dock.bounce('informational');
-      }
-      
-      console.log('新窗口创建成功，窗口ID:', newWindow.id);
-      return { success: true, message: '已创建新窗口', windowId: newWindow.id };
-    }
-  } catch (error) {
-    console.error('创建新实例失败:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// 获取所有窗口信息
-ipcMain.handle(CHANNELS.GET_WINDOWS_INFO, async () => {
-  try {
-    const windowsInfo = Array.from(windows).map(window => ({
-      id: window.id,
-      title: window.getTitle()
-    }));
-    return { success: true, windows: windowsInfo };
-  } catch (error) {
-    console.error('获取窗口信息失败:', error);
-    return { success: false, error: error.message };
-  }
-});
-
-// 处理扫描目录树请求 - 委托给 FileSystemService
-ipcMain.handle(CHANNELS.SCAN_DIRECTORY_TREE, async (event, rootPath) => {
-  try {
-    const isAllowed = await assertApprovedPath(rootPath);
-    if (!isAllowed) {
-      return [];
-    }
-
-    console.log(`开始扫描目录树: ${rootPath}`);
-    const tree = await FileSystemService.scanDirectoryTree(rootPath);
-    console.log(`目录树扫描完成，找到 ${tree.length} 个顶级目录`);
-    return tree;
-  } catch (error) {
-    console.error('扫描目录树失败:', error);
-    return [];
-  }
-}); 

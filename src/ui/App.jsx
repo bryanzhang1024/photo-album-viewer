@@ -659,7 +659,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           openInNewWindow({ sourceId: location.sourceId, relativePath: location.relativePath || '' })
             .catch((error) => setSourceError(error?.message || '创建新窗口失败'));
         } else {
-          invoke(CHANNELS.CREATE_NEW_WINDOW).catch(() => {});
+          invoke(CHANNELS.CREATE_NEW_INSTANCE).catch(() => {});
         }
         break;
       case 'close-tab':

@@ -219,10 +219,7 @@ test('main event sends, renderer subscriptions and preload listen channels match
   expect(unresolved).toEqual([]);
   const emitted = new Set(sends.map(({ channel }) => channel));
   const subscribed = new Set(subscriptions.map(({ channel }) => channel));
-  // Legacy scan progress still ships over IPC but the current UI does not subscribe.
-  expect(new Set([...emitted].filter((channel) => !subscribed.has(channel))))
-    .toEqual(new Set([CHANNELS.SCAN_NAVIGATION_PROGRESS]));
-  expect([...subscribed].filter((channel) => !emitted.has(channel))).toEqual([]);
+  expect(subscribed).toEqual(emitted);
   expect(new Set(listeners)).toEqual(emitted);
 });
 
@@ -284,10 +281,10 @@ test.each([
   ['COPY_PATHS_TO_CLIPBOARD', 'copy-paths-to-clipboard'],
   ['LOAD_SOURCE_ROOTS_V1', 'load-source-roots-v1'],
   ['SAVE_SOURCE_ROOT_V1', 'save-source-root-v1'],
-  ['VALIDATE_NAVIGATION_TARGET_V1', 'validate-navigation-target-v1'],
+  ['CREATE_NEW_INSTANCE', 'create-new-instance'],
   ['CANCEL_THUMBNAILS', 'cancel-thumbnails'],
-  ['COS_GET_SET_ALBUM_PATH', 'cos-get-set-album-path'],
-  ['COS_OPEN_IN_PICTUREVIEW', 'cos-open-in-pictureview']
+  ['COS_GET_SET_IMAGES', 'cos-get-set-images'],
+  ['COS_SHOW_SET_IN_FOLDER', 'cos-show-set-in-folder']
 ])('keeps the %s invoke channel wire-compatible', (key, channel) => {
   const { api, ipcRenderer } = loadPreload();
   const payload = { contractVersion: 1 };

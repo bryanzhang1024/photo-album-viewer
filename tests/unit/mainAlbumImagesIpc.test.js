@@ -52,6 +52,6 @@ describe('legacy album image IPC contract', () => {
     const { electron } = setupMainProcess();
     expect(electron.ipcMain._handlers.has(CHANNELS.COS_GET_STATUS)).toBe(true);
     expect(electron.ipcMain._handlers.has(CHANNELS.COS_LIST_SETS)).toBe(true);
-    expect(electron.ipcMain._handlers.has(CHANNELS.COS_OPEN_IN_PICTUREVIEW)).toBe(true);
+    expect(electron.ipcMain._handlers.has(CHANNELS.COS_SHOW_SET_IN_FOLDER)).toBe(true);
   });
 });

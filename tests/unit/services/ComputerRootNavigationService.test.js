@@ -2,8 +2,7 @@
 
 const {
   createFolderLaunchTarget,
-  createNavigationTargetForSource,
-  createVirtualComputerRootResponse
+  createNavigationTargetForSource
 } = require('../../../src/main/services/ComputerRootNavigationService');
 
 const SOURCE_ID = 'src_11111111-1111-4111-8111-111111111111';
@@ -51,33 +50,5 @@ describe('ComputerRootNavigationService', () => {
       viewMode: 'photoSet',
       initialMediaRelativePath: 'Volumes/1TB/Collection/600-Cos Weibo/旅行/001 张.jpg'
     });
-  });
-
-  test('returns a synthetic root response containing only Volumes on macOS', () => {
-    const response = createVirtualComputerRootResponse('/', 'darwin', () => 1234);
-
-    expect(response).toMatchObject({
-      success: true,
-      currentPath: '/',
-      parentPath: '/',
-      directImages: [],
-      nodes: [{
-        path: '/Volumes',
-        name: 'Volumes',
-        type: 'folder',
-        canBrowseChildren: true,
-        canViewAsPhotoSet: false
-      }],
-      metadata: {
-        totalNodes: 1,
-        folderCount: 1,
-        albumCount: 0,
-        directImageCount: 0,
-        scanTime: 0
-      }
-    });
-    expect(response.nodes[0].lastModified).toEqual(new Date(1234));
-    expect(createVirtualComputerRootResponse('/Volumes', 'darwin')).toBeNull();
-    expect(createVirtualComputerRootResponse('/', 'linux')).toBeNull();
   });
 });
