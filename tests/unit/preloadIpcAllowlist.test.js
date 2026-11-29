@@ -173,7 +173,10 @@ test('every renderer IPC call reaches Electron through the matching preload allo
     ipcRenderer[method].mockClear();
     try {
       if (method === 'invoke') {
-        await invoke(channel, payload, extra);
+        const sentinel = { ok: true, channel };
+        ipcRenderer.invoke.mockResolvedValueOnce(sentinel);
+        const result = await invoke(channel, payload, extra);
+        expect({ location, result }).toEqual({ location, result: sentinel });
       } else {
         api[method](channel, () => {});
       }

@@ -3,10 +3,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const manifest = require('../../../package.json');
+const webpackConfig = require('../../../webpack.config');
 const { ROOT, sourceFiles, visitSource, resolveSource } = require('../../helpers/repoSource');
 
 const imports = new Map();
-const productionEntries = ['src/main/main.js', 'src/main/preload.js', 'src/ui/index.jsx'];
+const normalizeEntry = (entry) => path.relative(ROOT, path.resolve(ROOT, entry)).split(path.sep).join('/');
+const productionEntries = [
+  normalizeEntry(manifest.main),
+  'src/main/preload.js',
+  normalizeEntry(typeof webpackConfig.entry === 'string' ? webpackConfig.entry : 'src/ui/index.jsx')
+];
 
 function moduleSpecifier(node) {
   if (node?.type === 'StringLiteral') return node.value;
