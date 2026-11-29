@@ -102,18 +102,22 @@ function ensureInvalidationListener() {
   });
 }
 
-export function invalidateThumbnailKey(rootPath, relativePath, absolutePath = '') {
+function thumbnailCacheKey(absolutePath, mtimeMs) {
+  const version = Number.isFinite(mtimeMs) ? mtimeMs : '';
+  return `${thumbnailPathKey(absolutePath)}\u0000${version}`;
+}
+
+export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mtimeMs, failedUrl) {
   const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
-  if (!path) return;
-  const key = thumbnailPathKey(path);
-  deletePathEntries(cache, key);
-  deletePathEntries(pending, key);
+  if (!path || !failedUrl) return;
+  const key = thumbnailCacheKey(path, mtimeMs);
+  // Another card may already be retrying or have cached a replacement URL.
+  if (cache.get(key) === failedUrl) cache.delete(key);
 }
 
 function loadPathThumbnail(absolutePath, priority, mtimeMs) {
   ensureInvalidationListener();
-  const version = Number.isFinite(mtimeMs) ? mtimeMs : '';
-  const key = `${thumbnailPathKey(absolutePath)}\u0000${version}`;
+  const key = thumbnailCacheKey(absolutePath, mtimeMs);
   const hit = cache.get(key);
   if (hit) {
     rememberThumbnail(key, hit);
@@ -121,10 +125,10 @@ function loadPathThumbnail(absolutePath, priority, mtimeMs) {
   }
   if (pending.has(key)) return pending.get(key);
 
-  const args = version === '' ? [priority] : [priority, mtimeMs];
+  const args = Number.isFinite(mtimeMs) ? [priority, mtimeMs] : [priority];
   const request = requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, ...args))
     .then((url) => {
-      // Path invalidation, a cache reset, or cancellation can detach this request.
+      // A global cache reset or cancellation can detach this request.
       if (pending.get(key) !== request) return null;
       if (url) rememberThumbnail(key, url);
       return url || null;

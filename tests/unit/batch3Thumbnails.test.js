@@ -111,18 +111,55 @@ describe('thumbnail consumers', () => {
     expect(api.invoke).toHaveBeenCalledTimes(2);
   });
 
-  test('path invalidation detaches old requests without dropping the replacement', async () => {
-    const old = deferred();
-    const fresh = deferred();
-    api.invoke.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise).mockResolvedValue(null);
-    const first = loadThumbnailByPath('C:\\photos\\cover.jpg', 600, 0, 100);
-    invalidateThumbnailKey('C:/photos', 'cover.jpg');
-    const replacement = loadThumbnail('C:/photos', 'cover.jpg', 0, 100);
-    old.resolve('thumbnail-protocol://stale.webp');
-    await expect(first).resolves.toBe('');
-    const joined = loadThumbnailByPath('C:\\photos\\cover.jpg', 300, 0, 100);
-    fresh.resolve(thumbnailUrl);
-    expect(await Promise.all([replacement, joined])).toEqual([thumbnailUrl, thumbnailUrl]);
+  test('an old cover error does not discard an in-flight thumbnail for a newer mtime', async () => {
+    const newer = deferred();
+    const newerUrl = 'thumbnail-protocol://updated.webp';
+    const retriedUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockReturnValueOnce(newer.promise).mockResolvedValueOnce(retriedUrl);
+
+    const { container } = render(<>
+      <Thumb rootPath="/photos" relativePath="cover.jpg" mtimeMs={100} className="old-cover" />
+      <Thumb absolutePath={imagePath} mtimeMs={200} className="new-cover" />
+    </>);
+    await waitFor(() => expect(container.querySelector('img.old-cover')).toHaveAttribute('src', thumbnailUrl));
+    expect(api.invoke).toHaveBeenCalledWith(CHANNELS.GET_THUMBNAIL, imagePath, 0, 200);
+    fireEvent.error(container.querySelector('img.old-cover'));
+    await act(async () => newer.resolve(newerUrl));
+
+    expect(container.querySelector('img.old-cover')).toHaveAttribute('src', retriedUrl);
+    expect(container.querySelector('img.new-cover')).toHaveAttribute('src', newerUrl);
+  });
+
+  test('two same-version cards that report errors in succession share the in-flight retry', async () => {
+    const retry = deferred();
+    const retriedUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockReturnValueOnce(retry.promise).mockResolvedValue(retriedUrl);
+
+    const { container } = render(<>
+      <Thumb absolutePath={imagePath} mtimeMs={100} className="first-cover" />
+      <Thumb absolutePath={imagePath} mtimeMs={100} className="second-cover" />
+    </>);
+    await waitFor(() => expect(container.querySelector('img.second-cover')).toHaveAttribute('src', thumbnailUrl));
+    fireEvent.error(container.querySelector('img.first-cover'));
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+    fireEvent.error(container.querySelector('img.second-cover'));
+    await act(async () => retry.resolve(retriedUrl));
+
+    expect(container.querySelector('img.first-cover')).toHaveAttribute('src', retriedUrl);
+    expect(container.querySelector('img.second-cover')).toHaveAttribute('src', retriedUrl);
+    expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('a late image error does not evict a different cached URL for the same version', async () => {
+    const retriedUrl = 'thumbnail-protocol://retried.webp';
+    api.invoke.mockResolvedValueOnce(thumbnailUrl).mockResolvedValueOnce(retriedUrl);
+    await loadThumbnail('C:/photos', 'cover.jpg', 0, 100);
+    invalidateThumbnailKey('C:/photos', 'cover.jpg', '', 100, thumbnailUrl);
+    const nativePath = 'C:\\photos\\cover.jpg';
+    await expect(loadThumbnailByPath(nativePath, 600, 0, 100)).resolves.toBe(retriedUrl);
+
+    invalidateThumbnailKey('C:/photos', 'cover.jpg', '', 100, thumbnailUrl);
+    await expect(loadThumbnailByPath(nativePath, 600, 0, 100)).resolves.toBe(retriedUrl);
     expect(api.invoke).toHaveBeenCalledTimes(2);
   });
 
