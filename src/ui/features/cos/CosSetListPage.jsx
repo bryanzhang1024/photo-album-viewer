@@ -137,7 +137,7 @@ export default function CosSetListPage({
     const card = menu?.card;
     if (!card) return [];
     const entry = setFavoriteEntry(card.payload);
-    const favorited = entry ? isAlbumFavorited(entry.path) : false;
+    const favorited = entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false;
     const result = [
       { key: 'open', label: '打开', onSelect: () => openSet(card) },
       { key: 'new-tab', label: '在新标签页打开', onSelect: () => openSet(card, { newTab: true }) }
@@ -204,7 +204,7 @@ export default function CosSetListPage({
                   detail={sort.field === 'sourceOrder' ? (!Number.isFinite(card.payload.sourceOrder) ? (card.payload.hasOtherSourceOrder ? '其他来源已知 · 本来源未知' : '顺序未知') : `NO.${String(card.payload.sourceOrder).padStart(3, '0')} · 来源编号`) : null}
                   badge={card.badge}
                   cover={<CosThumb mediaId={card.coverMediaId} />}
-                  favorited={entry ? isAlbumFavorited(entry.path) : false}
+                  favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
                   onToggleFavorite={entry ? () => toggleAlbum(entry) : undefined}
                   onClick={() => openSet(card)}
                   onContextMenu={(event) => setMenu({

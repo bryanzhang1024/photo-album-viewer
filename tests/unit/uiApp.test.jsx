@@ -66,6 +66,7 @@ describe('App · 标签页与照片来源', () => {
           ...(hasSource ? { sourceId: SOURCE_A.sourceId, relativePath: 'firefly' } : {})
         }]
       };
+      if (channel === 'open-favorite-folder') return { kind: 'cos-set', setId: 'firefly' };
       if (channel === 'cos-get-set-images') return { images: [], totalCount: 0 };
       if (channel === 'cos-get-set') return { id: payload, displayName: payload === 'firefly' ? '流萤套图' : '下一套作品' };
       if (channel === 'cos-list-set-ids') return ['firefly', 'next'];
@@ -79,6 +80,7 @@ describe('App · 标签页与照片来源', () => {
     await userEvent.click(favorite);
 
     expect(await screen.findByText('流萤套图')).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith('open-favorite-folder', { collection: 'albums', id: 'cos-favorite' });
     expect(invoke).toHaveBeenCalledWith('cos-get-set-images', 'firefly', expect.any(Object));
     const next = screen.getByRole('button', { name: '下一套' });
     await waitFor(() => expect(next).toBeEnabled());
@@ -100,6 +102,7 @@ describe('App · 标签页与照片来源', () => {
           relativePath: 'legacy'
         }]
       };
+      if (channel === 'open-favorite-folder') return { kind: 'folder', source: SOURCE_A, relativePath: 'legacy' };
       return baseInvoke(channel, payload);
     });
     render(<App />);

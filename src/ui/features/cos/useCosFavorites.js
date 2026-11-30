@@ -3,13 +3,14 @@ import {
   loadFavorites,
   subscribeFavorites,
   createFavoritesLookup,
+  findCosAlbumFavorite,
   toggleFolderFavorite,
   toggleImageFavorite
 } from '../../data/favorites';
 
 /**
  * Cos 页共用收藏状态：与文件夹页写同一份 favorites.json。
- * 套图与照片仍以绝对路径去重；套图另存 cosSetId，让收藏页不依赖普通照片来源也能打开。
+ * 照片按绝对路径；套图按路径优先，索引尚未跟上重连位置时用 cosSetId 找到收藏。
  */
 export default function useCosFavorites() {
   const [favorites, setFavorites] = useState(null);
@@ -43,8 +44,8 @@ export default function useCosFavorites() {
   const lookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
 
   const isAlbumFavorited = useCallback(
-    (albumPath) => Boolean(albumPath && lookup.folderPaths.has(albumPath)),
-    [lookup]
+    (albumPath, cosSetId) => Boolean(findCosAlbumFavorite(favorites, albumPath, cosSetId)),
+    [favorites]
   );
   const isPhotoFavorited = useCallback(
     (imagePath) => Boolean(imagePath && lookup.imagePaths.has(imagePath)),
@@ -53,7 +54,7 @@ export default function useCosFavorites() {
   const toggleAlbum = useCallback(async (entry) => {
     if (!entry?.path) return;
     try {
-      await toggleFolderFavorite(entry);
+      await toggleFolderFavorite(entry, { matchCosSetId: true });
       await reload();
     } catch (error) {
       console.warn('收藏失败:', error?.message);

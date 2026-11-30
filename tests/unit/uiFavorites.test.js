@@ -96,3 +96,31 @@ describe('收藏 · 统一身份', () => {
     expect(isImageFavorited(favorites, '/A/x/2.jpg')).toBe(false);
   });
 });
+
+test('新收藏使用 UUID，旧记录的 ID 不变', async () => {
+  const legacy = { id: 'folder_123', path: '/A/x', kind: 'folder' };
+  const { state } = installMock({ folders: [legacy], albums: [], images: [] });
+  await toggleFolderFavorite({ path: '/A/y', kind: 'folder' });
+  expect(state.data.folders[0]).toEqual(legacy);
+  expect(state.data.folders[1].id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
+});
+
+test('Cos 套图在重连广播后跟随收藏地址，索引尚未刷新也能取消收藏', async () => {
+  const { state } = installMock({ folders: [], albums: [], images: [], version: 1 });
+  let onUpdate;
+  window.electronAPI.on = jest.fn((_channel, listener) => { onUpdate = listener; });
+  const { result } = renderHook(() => useCosFavorites());
+  const entry = { path: '/old/set', cosSetId: 'set-1', kind: 'photoSet' };
+  await act(async () => {
+    state.data = {
+      ...state.data,
+      version: 2,
+      albums: [{ ...entry, path: '/new/set', id: 'legacy', addedAt: 4 }]
+    };
+    onUpdate(state.data);
+  });
+
+  expect(result.current.isAlbumFavorited(entry.path, entry.cosSetId)).toBe(true);
+  await act(async () => result.current.toggleAlbum(entry));
+  expect(state.data.albums).toEqual([]);
+});

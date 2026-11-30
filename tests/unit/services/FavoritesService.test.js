@@ -8,7 +8,7 @@ const CHANNELS = require('../../../src/common/ipc-channels');
 jest.mock('electron', () => {
   const { createElectronMocks } = require('../../helpers/electronMock');
   return createElectronMocks();
-}, { virtual: true });
+});
 
 describe('FavoritesService', () => {
   const SOURCE_ID = 'src_22222222-2222-4222-8222-222222222222';
@@ -274,6 +274,29 @@ describe('FavoritesService', () => {
     expect(result.success).toBe(true);
     expect(JSON.parse(fs.readFileSync(favoritesPath, 'utf8')).albums).toEqual([album]);
     expect((await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES)).albums).toEqual([album]);
+  });
+
+  test('a renderer whole-list save preserves main-owned identity and the original path evidence', async () => {
+    const fs = require('fs');
+    const storage = '/mock/userData/favorites.json';
+    const identity = { schemaVersion: 1, type: 'file', location: { path: '/old/trip/deleted.jpg' } };
+    const image = {
+      id: 'image_legacy', addedAt: 123, path: '/old/trip/deleted.jpg',
+      sourceId: SOURCE_ID, relativePath: 'trip/deleted.jpg', identity
+    };
+    fs.writeFileSync(storage, JSON.stringify({ images: [image], collections: ['existing'], version: 2 }));
+    FavoritesService.registerIpcHandlers({
+      sourceRootService: { listSourceRoots: async () => [{ sourceId: SOURCE_ID, rootPath: '/new' }] }
+    });
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    expect(snapshot.images[0].path).toBe('/new/trip/deleted.jpg');
+    delete snapshot.images[0].identity;
+
+    expect(await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, snapshot, 2))
+      .toMatchObject({ success: true, version: 3 });
+    expect(JSON.parse(fs.readFileSync(storage, 'utf8'))).toMatchObject({
+      images: [image], collections: ['existing']
+    });
   });
 
   test('saving favorites rejects on version conflict', async () => {

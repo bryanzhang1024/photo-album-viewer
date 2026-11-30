@@ -9,9 +9,8 @@ const DirectorySnapshotService = require('./services/DirectorySnapshotService');
 const { resetLegacyNavigationFiles } = require('./services/NavigationStateCutover');
 const ThumbnailService = require('./services/ThumbnailService');
 const FavoritesService = require('./services/FavoritesService');
-const {
-  resolvePortableRelativePath
-} = require('../common/path-codec');
+const { findUniqueLongestSourceRoot, resolvePortableRelativePath } = require('../common/path-codec');
+const { getFavoriteCosSetId } = require('../common/favorite-locator');
 const { createSourceRootService } = require('./services/SourceRootService');
 const { createFolderCoverService } = require('./services/FolderCoverService');
 const { createPathApprovalService, isFilesystemRootPath } = require('./services/PathApprovalService');
@@ -45,7 +44,6 @@ const folderCoverService = createFolderCoverService();
 const sourceRootService = createSourceRootService({
   registryPath: path.join(app.getPath('userData'), 'library-sources-v3.json')
 });
-FavoritesService.registerIpcHandlers({ sourceRootService });
 
 // 性能设置默认值 - 基于 CPU 核心数优化
 const performanceSettings = {
@@ -98,6 +96,34 @@ const cosLibraryService = new CosLibraryService({
   }),
   configPath: path.join(app.getPath('userData'), 'cos-library-roots-v1.json'),
   cachePath: path.join(app.getPath('userData'), 'cos-library-catalog-v1.json')
+});
+let startupCosRoots = [];
+FavoritesService.registerIpcHandlers({
+  sourceRootService,
+  listAdditionalRoots: () => (cosLibraryService.initialized ? cosLibraryService.roots : startupCosRoots)
+    .map((root) => ({ rootPath: root.path })),
+  listCosAlbums: (setId) => (cosLibraryService.getSet(setId)?.favoriteTargets || []).map((target) => target.path),
+  approveRepairLocation: (selectedPath) => path.resolve(selectedPath) !== '/Volumes'
+    && registerApprovedRoot(selectedPath),
+  async openFavoriteFolder(item, absolutePath) {
+    const setId = getFavoriteCosSetId(item);
+    if (setId) {
+      const indexed = await cosLibraryService.resolveSetAlbumPath(setId, { refreshIfMissing: false });
+      if (indexed === absolutePath) return { kind: 'cos-set', setId };
+    }
+    const match = findUniqueLongestSourceRoot(await sourceRootService.listSourceRoots(), absolutePath);
+    if (match.status === 'resolved') {
+      const approved = await isPathWithinApprovedRoots(absolutePath)
+        || await registerApprovedRoot(absolutePath, { directoryOnly: true });
+      return approved ? { kind: 'folder', source: match.source, relativePath: match.relativePath } : null;
+    }
+    // Explicitly opening a verified favorite outside current sources grants
+    // access to that directory only, not its ancestors.
+    const target = await createFolderLaunchTarget(absolutePath);
+    if (!target) return null;
+    const source = await sourceRootService.getSourceRoot(target.sourceId);
+    return { kind: 'folder', source, relativePath: target.relativePath };
+  }
 });
 registerCosLibraryIpcHandlers({
   ipcMain,
@@ -312,8 +338,10 @@ app.whenReady().then(async () => {
     const cosRootsFile = path.join(app.getPath('userData'), 'cos-library-roots-v1.json');
     const raw = await fs.promises.readFile(cosRootsFile, 'utf8');
     const parsed = JSON.parse(raw);
-    for (const root of Array.isArray(parsed?.roots) ? parsed.roots : []) {
-      if (root?.path) await registerApprovedRoot(root.path, { persist: false });
+    startupCosRoots = (Array.isArray(parsed?.roots) ? parsed.roots : [])
+      .filter((root) => typeof root?.path === 'string');
+    for (const root of startupCosRoots) {
+      await registerApprovedRoot(root.path, { persist: false });
     }
   } catch (error) {
     if (error?.code !== 'ENOENT') {

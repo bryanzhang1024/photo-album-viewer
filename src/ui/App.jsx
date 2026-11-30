@@ -25,7 +25,7 @@ import { applyTheme } from './data/settings';
 import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
 import { isPortableRelativePath } from '../common/path-codec';
-import { getFavoriteCosSetId } from '../common/favorite-locator';
+import { openFavoriteFolder } from './data/favorites';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -764,15 +764,17 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
             <FavoritesPage
-              onOpenFolder={(item) => {
-                const setId = getFavoriteCosSetId(item);
-                if (setId) {
-                  navigate({ kind: 'cos-set', setId, name: item.name, options: {} });
-                } else {
+              onOpenFolder={async (item, collection) => {
+                const target = await openFavoriteFolder(collection, item.id);
+                if (!target) throw new Error('收藏位置暂不可用，请刷新后重试');
+                if (target.kind === 'cos-set') {
+                  navigate({ kind: 'cos-set', setId: target.setId, name: item.name, options: {} });
+                } else if (target.source) {
+                  upsertSource(target.source);
                   navigate({
                     kind: 'folder',
-                    sourceId: item.sourceId,
-                    relativePath: item.relativePath
+                    sourceId: target.source.sourceId,
+                    relativePath: target.relativePath
                   });
                 }
               }}

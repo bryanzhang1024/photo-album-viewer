@@ -37,15 +37,24 @@
   font-size: 26px;
 }
 
-.fav-broken {
+.fav-location-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fav-location-badge[data-status='missing'] {
+  color: var(--warning, var(--text));
+}
+
+.grid-card-cover > .fav-location-badge {
   position: absolute;
   left: 8px;
   bottom: 8px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.55);
-  color: var(--text);
-  font-size: 11px;
 }
 
 .fav-heart {
@@ -100,8 +109,167 @@
   min-width: 0;
 }
 
-.fav-row-name span {
+.fav-row-title {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.fav-repair-banner,
+.fav-repair-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.fav-repair-banner {
+  flex: none;
+  margin: 10px 22px 0;
+  padding: 5px 10px;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  color: var(--text-dim);
+}
+
+.fav-repair-banner .fav-repair-summary {
+  flex: 1;
+}
+
+.fav-repair-dialog {
+  width: min(650px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(720px, calc(100vh - 48px));
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 16px 54px rgba(0, 0, 0, 0.28);
+  font-size: 13px;
+}
+
+.fav-repair-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.fav-repair-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.fav-repair-header,
+.fav-repair-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 18px;
+}
+
+.fav-repair-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--separator);
+}
+
+.fav-repair-header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.fav-repair-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
+}
+
+.fav-repair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fav-repair-footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--separator);
+}
+
+.fav-repair-link,
+.fav-repair-actions button,
+.fav-repair-primary {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.fav-repair-actions button {
+  border-color: var(--separator);
+  color: var(--text);
+}
+
+.fav-repair-primary {
+  background: var(--accent-soft);
+}
+
+.fav-repair-link:enabled:hover,
+.fav-repair-actions button:enabled:hover,
+.fav-repair-primary:enabled:hover {
+  border-color: var(--accent);
+}
+
+.fav-repair-link:disabled,
+.fav-repair-actions button:disabled,
+.fav-repair-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.fav-repair-group h3 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+}
+
+.fav-repair-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fav-repair-group li {
+  padding: 8px 0;
+  border-top: 1px solid var(--separator);
+}
+
+.fav-repair-path {
+  min-width: 0;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.fav-repair-candidate {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 5px;
+  cursor: pointer;
+}
+
+.fav-repair-candidate .fav-repair-path span {
+  color: var(--text);
+}
+
+.fav-repair-candidate small {
+  display: block;
+}
+
+.fav-repair-dialog .fav-repair-summary {
+  margin-top: 12px;
 }
