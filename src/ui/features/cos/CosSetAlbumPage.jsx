@@ -242,13 +242,14 @@ export default function CosSetAlbumPage({
     path: image.path,
     name: image.name,
     size: image.size,
+    cosSetId: setId,
     lastModified: image.lastModified,
     mtimeMs: image.mtimeMs
-  })), [images]);
+  })), [images, setId]);
   const canPrev = position > 0;
   const canNext = position >= 0 && position < setIds.length - 1;
   const albumEntry = setFavoriteEntry(set);
-  const albumFavorited = albumEntry ? isAlbumFavorited(albumEntry.path) : false;
+  const albumFavorited = albumEntry ? isAlbumFavorited(albumEntry.path, albumEntry.cosSetId) : false;
   const albumPath = albumEntry?.path || '';
 
   const openPhoto = useCallback((card) => setViewerIndex(card.payload.index), []);
@@ -420,6 +421,7 @@ export default function CosSetAlbumPage({
       path: image.path,
       name: image.name,
       size: image.size,
+      cosSetId: setId,
       lastModified: image.lastModified
     };
     return [
@@ -479,6 +481,7 @@ export default function CosSetAlbumPage({
                 path: image.path,
                 name: image.name,
                 size: image.size,
+                cosSetId: setId,
                 lastModified: image.lastModified
               };
               return (

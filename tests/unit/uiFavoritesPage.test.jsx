@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import FavoritesPage from '../../src/ui/features/favorites/FavoritesPage';
@@ -132,5 +132,158 @@ describe('收藏页', () => {
     expect(cards[0].querySelector('.grid-card-meta').textContent).toBe('文件夹 · 8 张');
     // 收藏页的卡都是已收藏状态，心形常显
     expect(cards[0].querySelector('.card-heart.favorited')).toBeTruthy();
+  });
+
+  test('三类收藏在网格和列表都区分断链与离线，断链图片不进入查看器', async () => {
+    window.electronAPI.invoke.mockImplementation(async (channel) => {
+      if (channel === 'load-favorites') return DATA;
+      if (channel === 'inspect-favorites') return { items: [
+        { collection: 'folders', id: 'f1', status: 'offline', reason: 'volume-unavailable' },
+        { collection: 'albums', id: 'a1', status: 'missing' },
+        { collection: 'images', id: 'i1', status: 'missing' }
+      ] };
+      if (channel === 'plan-favorite-repair') return { planId: 'single', items: [
+        { collection: 'images', id: 'i1', oldPath: '/A/x/1.jpg', status: 'unresolved', candidates: [] }
+      ] };
+      return { ok: true };
+    });
+    const onOpenFolder = jest.fn();
+    render(<FavoritesPage onOpenFolder={onOpenFolder} />);
+
+    expect(await screen.findByText('磁盘未连接')).toBeVisible();
+    expect(screen.getByText('位置已失效')).toBeVisible();
+    expect(screen.getByText('2 个收藏位置已失效')).toBeVisible();
+    await userEvent.click(screen.getByText('收藏的文件夹'));
+    expect(onOpenFolder).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '列表视图' }));
+    expect(screen.getByText('磁盘未连接')).toBeVisible();
+    expect(screen.getByText('位置已失效')).toBeVisible();
+
+    await userEvent.click(screen.getByRole('button', { name: '图片 1' }));
+    await userEvent.dblClick(screen.getByText('1.jpg'));
+    const dialog = within(await screen.findByRole('dialog', { name: '定位与修复收藏' }));
+    expect(dialog.getByText('暂未找到')).toBeVisible();
+    expect(dialog.getByRole('button', { name: '选择新文件' })).toBeEnabled();
+    expect(screen.queryByRole('dialog', { name: '大图查看器' })).not.toBeInTheDocument();
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('plan-favorite-repair', { collection: 'images', id: 'i1' });
+  });
+
+  test('选新父目录后仅预选已验证项，可明确勾选待确认项、应用并撤销', async () => {
+    const missing = { items: [
+      { collection: 'albums', id: 'a1', status: 'missing' },
+      { collection: 'images', id: 'i1', status: 'missing' }
+    ] };
+    const proposed = [
+      { collection: 'albums', id: 'a1', oldPath: '/A/y', status: 'verified', candidates: [
+        { id: 'target-album', path: '/new/y', reason: '同盘移动', verified: true }
+      ] },
+      { collection: 'images', id: 'i1', oldPath: '/A/x/1.jpg', status: 'review', candidates: [
+        { id: 'target-image', path: '/new/x/1.jpg', reason: '名称相同，请确认', verified: false }
+      ] }
+    ];
+    let data = { ...DATA, version: 1 };
+    let status = missing;
+    window.electronAPI.invoke.mockImplementation(async (channel, options) => {
+      if (channel === 'load-favorites') return data;
+      if (channel === 'inspect-favorites') return { ...status, version: data.version };
+      if (channel === 'plan-favorite-repair') return options.selectionId
+        ? { planId: 'manual', items: proposed }
+        : { planId: 'nearby', items: [] };
+      if (channel === 'choose-favorite-repair-location') return { selectionId: 'parent', path: '/new' };
+      if (channel === 'commit-favorite-repair') {
+        data = { ...data, version: 2 };
+        status = { items: [] };
+        return { success: true, data, batchId: 'batch', appliedCount: 2 };
+      }
+      if (channel === 'undo-favorite-repair') {
+        data = { ...data, version: 3 };
+        status = missing;
+        return { success: true, data, restoredCount: 2, skippedCount: 0 };
+      }
+      return { ok: true };
+    });
+    render(<FavoritesPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: '定位与修复' }));
+    const dialog = within(screen.getByRole('dialog', { name: '定位与修复收藏' }));
+    await userEvent.click(dialog.getByRole('button', { name: '选择新文件夹批量定位' }));
+    expect(await dialog.findByText('已验证可直接修复')).toBeVisible();
+    expect(dialog.getByText('需要确认')).toBeVisible();
+    expect(dialog.getByText('/A/y')).toBeVisible();
+    expect(dialog.getByText('/new/y')).toBeVisible();
+    const verified = dialog.getByRole('checkbox', { name: /\/new\/y/ });
+    const review = dialog.getByRole('checkbox', { name: /\/new\/x\/1.jpg/ });
+    expect(verified).toBeChecked();
+    expect(review).not.toBeChecked();
+    await userEvent.click(dialog.getByRole('button', { name: '取消全选' }));
+    expect(verified).not.toBeChecked();
+    await userEvent.click(dialog.getByRole('button', { name: '全选已验证' }));
+    expect(verified).toBeChecked();
+    expect(review).not.toBeChecked();
+    await userEvent.click(review);
+    await userEvent.click(dialog.getByRole('button', { name: '应用 2 项修复' }));
+    expect(await dialog.findByText('已修复 2 个收藏位置')).toBeVisible();
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('commit-favorite-repair', { planId: 'manual', selections: [
+      { collection: 'albums', id: 'a1', candidateId: 'target-album' },
+      { collection: 'images', id: 'i1', candidateId: 'target-image' }
+    ] });
+
+    await userEvent.click(dialog.getByRole('button', { name: '撤销本次修复' }));
+    expect(await dialog.findByText('已撤销 2 个收藏位置的修复')).toBeVisible();
+    expect(await screen.findByText('2 个收藏位置已失效')).toBeInTheDocument();
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('undo-favorite-repair', { batchId: 'batch' });
+  });
+
+  test('查看器用已验证的有效地址，并跳过不可用的相邻图片', async () => {
+    const images = [
+      { ...DATA.images[0], addedAt: 3 },
+      { id: 'i2', path: '/old/2.jpg', name: '2.jpg', addedAt: 2 },
+      { id: 'i3', path: '/old/3.jpg', name: '3.jpg', addedAt: 1 }
+    ];
+    const items = [
+      { collection: 'images', id: 'i1', status: 'available', path: '/valid/album/1.jpg' },
+      { collection: 'images', id: 'i2', status: 'offline', reason: 'unreadable' },
+      { collection: 'images', id: 'i3', status: 'available', path: '/valid/album/3.jpg' }
+    ];
+    window.electronAPI.invoke.mockImplementation(async (channel, request) => {
+      if (channel === 'load-favorites') return { ...DATA, images };
+      if (channel === 'inspect-favorites') return { items: request?.id
+        ? items.filter((item) => item.id === request.id)
+        : items };
+      return { ok: true };
+    });
+    render(<FavoritesPage />);
+    await userEvent.click(await screen.findByRole('button', { name: '图片 3' }));
+    expect(await screen.findByText('暂不可读')).toBeVisible();
+    await userEvent.click(screen.getByText('1.jpg'));
+    const viewer = within(await screen.findByRole('dialog', { name: '大图查看器' }));
+    await userEvent.keyboard('i');
+    expect(viewer.getByText('/valid/album')).toBeInTheDocument();
+    await userEvent.click(viewer.getByRole('button', { name: '下一张' }));
+    expect(viewer.getByText('3.jpg', { selector: '.viewer-title' })).toBeVisible();
+    expect(viewer.getByText('· 2 / 2')).toBeVisible();
+  });
+
+  test('打开图片前重新检查，刚失效的位置不会传给查看器', async () => {
+    const available = { collection: 'images', id: 'i1', status: 'available', path: DATA.images[0].path };
+    let finishFullCheck;
+    const fullCheck = new Promise((resolve) => { finishFullCheck = resolve; });
+    window.electronAPI.invoke.mockImplementation(async (channel, request) => {
+      if (channel === 'load-favorites') return DATA;
+      if (channel === 'inspect-favorites') return request?.id
+        ? { items: [{ ...available, status: 'missing' }] }
+        : fullCheck;
+      if (channel === 'plan-favorite-repair') return { planId: 'single', items: [] };
+      return { ok: true };
+    });
+    render(<FavoritesPage />);
+    await userEvent.click(await screen.findByRole('button', { name: '图片 1' }));
+    await userEvent.click(screen.getByText('1.jpg'));
+    expect(await screen.findByRole('dialog', { name: '定位与修复收藏' })).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: '大图查看器' })).not.toBeInTheDocument();
+    // A slow whole-list result started earlier must not overwrite the per-item check.
+    await act(async () => finishFullCheck({ items: [available] }));
+    expect(screen.getByText('位置已失效')).toBeInTheDocument();
   });
 });
