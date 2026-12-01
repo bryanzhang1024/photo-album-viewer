@@ -50,7 +50,7 @@ export default function PageHeader({
     <div className={`page-header page-header-compact page-header-${variant}`}>
       <nav className="page-header-crumbs" aria-label="面包屑">
         {crumbNodes}
-        {title ? <span className="page-header-sep">›</span> : null}
+        {title && crumbs.length > 0 ? <span className="page-header-sep">›</span> : null}
         {title ? <span className="page-header-title-compact">{title}</span> : null}
       </nav>
       {count ? <span className="page-header-count">{count}</span> : null}

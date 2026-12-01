@@ -32,21 +32,22 @@ export default function useCosAutoRefresh(reload, onManualRefresh = reload) {
 }
 
 export function useCosIndexAutoRefresh(reload) {
-  const rebuilding = useRef(false);
+  const rebuilding = useRef(null);
   const reloadWhenIdle = useCallback(() => {
     if (!rebuilding.current) reload();
   }, [reload]);
-  const refreshIndex = useCallback(async () => {
-    if (rebuilding.current) return;
-    rebuilding.current = true;
-    try {
-      await refresh();
-    } catch (error) {
-      window.alert(error?.message || '刷新索引失败');
-    } finally {
-      rebuilding.current = false;
-      reload();
+  const refreshIndex = useCallback(() => {
+    if (!rebuilding.current) {
+      rebuilding.current = refresh().finally(() => {
+        rebuilding.current = null;
+        reload();
+      });
     }
+    return rebuilding.current;
   }, [reload]);
-  useCosAutoRefresh(reloadWhenIdle, refreshIndex);
+  const refreshFromMenu = useCallback(() => {
+    refreshIndex().catch(() => window.alert('刷新图库失败，请重试。'));
+  }, [refreshIndex]);
+  useCosAutoRefresh(reloadWhenIdle, refreshFromMenu);
+  return refreshIndex;
 }

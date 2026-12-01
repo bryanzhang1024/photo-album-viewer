@@ -1,11 +1,6 @@
 import React from 'react';
 
-/** 底部状态栏：左边当前范围与数量，右边可用快捷键。 */
-export default function StatusBar({ left = '', right = '' }) {
-  return (
-    <footer className="statusbar">
-      <span>{left}</span>
-      <span>{right}</span>
-    </footer>
-  );
+/** 底栏只播报即时反馈，不重复页头或帮助内容。 */
+export default function StatusBar({ children }) {
+  return children ? <footer className="statusbar" role="contentinfo"><span role="status">{children}</span></footer> : null;
 }

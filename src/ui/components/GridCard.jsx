@@ -1,5 +1,5 @@
 import React from 'react';
-import { HeartIcon } from '../icons';
+import { HeartIcon, StarIcon } from '../icons';
 import './card.css';
 
 /**
@@ -21,6 +21,7 @@ export default function GridCard({
   favorited = false,
   favoriteLabel = null,
   personLike = false,
+  actionFeedback = null,
   detail = null,
   favoriteDisabled = false,
   badge = null,
@@ -55,7 +56,7 @@ export default function GridCard({
         {badge ? <span className="card-badge">{badge}</span> : null}
         {onToggleFavorite ? (
           <button
-            className={`card-heart${personLike ? ' person-heart' : ''}${favorited ? ' favorited' : ''}`}
+            className={`card-heart${personLike ? ' person-star' : ''}${favorited ? ' favorited' : ''}`}
             disabled={favoriteDisabled}
             type="button"
             aria-label={favoriteLabel || (favorited ? '取消收藏' : '收藏')}
@@ -66,9 +67,10 @@ export default function GridCard({
               onToggleFavorite();
             }}
           >
-            <HeartIcon />
+            {personLike ? <StarIcon /> : <HeartIcon />}
           </button>
         ) : null}
+        {actionFeedback ? <span className="card-action-feedback" role="status">{actionFeedback}</span> : null}
       </div>
       {showName ? <div className="grid-card-name">{name}</div> : null}
       {meta ? <div className="grid-card-meta">{meta}</div> : null}

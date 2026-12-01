@@ -109,6 +109,7 @@ describe('CosLibraryService', () => {
     expect(added).toMatchObject({ state: 'ready', summary: { setCount: 1 } });
     expect(added.roots[0]).toMatchObject({ label: 'library', status: 'online' });
     expect(added.roots[0]).not.toHaveProperty('path');
+    expect(service.getStatus({ includeRootPaths: true }).roots[0].path).toBe(rootPath);
     expect(service.listCharacters().items[0]).toMatchObject({ name: '初音未来', setCount: 1 });
     expect(await service.resolveSetAlbumPath('set-one')).toBe(path.join(rootPath, 'set-one'));
 

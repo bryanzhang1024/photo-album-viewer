@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { SHORTCUTS, HELP_GROUPS, helpRowsFor, statusHint } from '../../src/ui/data/shortcuts';
+import { SHORTCUTS, HELP_GROUPS, helpRowsFor } from '../../src/ui/data/shortcuts';
 import { loadSettings, SETTINGS_STORAGE_KEY } from '../../src/ui/data/settings';
 import SettingsPage from '../../src/ui/features/settings/SettingsPage';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
@@ -34,17 +34,7 @@ function installMock() {
 }
 
 describe('快捷键单一事实源', () => {
-  test('各页状态栏文案来自同一张表，且随页面不同', () => {
-    expect(statusHint('folder')).toContain('⌘1 网格');
-    expect(statusHint('folder')).toContain('⌘2 列表');
-    expect(statusHint('folder')).toContain('⌘R 刷新');
-    expect(statusHint('folder')).toContain('⌥⌘C 复制路径');
-    expect(statusHint('roots')).not.toContain('⌘↑ 上一级');
-    expect(statusHint('cosSearch')).toContain('⌘F 搜索');
-    // Cos 列表页也能按⌘↑ 上一层（与 Esc 同一目标）
-    expect(statusHint('cosSearch')).toContain('⌘↑ 上一级');
-    expect(statusHint('cos')).not.toContain('⌘F 搜索');
-    expect(statusHint('viewer')).toContain('⌘C / ⌥⌘C 复制文件 / 路径');
+  test('Esc 仍由上一层命令负责', () => {
     // Esc 只做「上一层」，不再单独占「取消选中」
     expect(SHORTCUTS.escapeBack.keys).toBe('Esc');
     expect(SHORTCUTS.escapeBack.label).toBe('上一层');
@@ -67,13 +57,15 @@ describe('快捷键单一事实源', () => {
     expect(allIds.size).toBeGreaterThan(20);
   });
 
-  test('文件夹页状态栏用的就是同一份文案', async () => {
+  test('文件夹页没有反馈时不占用底栏，也不显示仅网格有效的控件', async () => {
     installMock();
     render(
       <FolderPage source={SOURCE} relativePath="" viewMode="list" onOpenFolder={jest.fn()} onOpenRoots={jest.fn()} />
     );
-    const footer = await screen.findByRole('contentinfo');
-    expect(footer.textContent).toContain(statusHint('folder'));
+    await screen.findByText('A-库');
+    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+    expect(screen.queryByRole('slider', { name: '缩略图大小' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '完整显示' })).not.toBeInTheDocument();
   });
 });
 

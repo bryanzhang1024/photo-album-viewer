@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import CosEntityPage from '../../src/ui/features/cos/CosEntityPage';
-test('人物喜欢心形独立操作，不打开卡片；筛选向主进程请求完整喜欢集合', async () => {
+test('人物置顶星标独立操作，不打开卡片；筛选向主进程请求完整置顶集合', async () => {
   window.localStorage.clear(); let liked = true;
   const invoke = jest.fn(async (channel, ...args) => {
     if (channel === 'cos-get-person-state') return { likedIds: liked ? ['person:a'] : [] };
@@ -11,10 +11,10 @@ test('人物喜欢心形独立操作，不打开卡片；筛选向主进程请�
   });
   window.electronAPI = { invoke }; window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   const open = jest.fn();render(<CosEntityPage kind="cosers" onOpenEntity={open} />);
-  fireEvent.click(await screen.findByRole('button', { name: '取消喜欢人物' }));
+  fireEvent.click(await screen.findByRole('button', { name: '已置顶' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-set-person-liked', 'person:a', false));
   expect(open).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: /喜欢 \d/ }));
+  fireEvent.click(screen.getByRole('button', { name: /已置顶 \d/ }));
   await waitFor(() => expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-cosers' && o.likedOnly === true)).toBe(true));
 });
 

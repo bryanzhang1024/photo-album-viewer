@@ -9,7 +9,7 @@ const DATA = {
     { id: 'f1', kind: 'folder', path: '/A/x', name: '收藏的文件夹', addedAt: 3, imageCount: 8, sourceId: 'src_a', relativePath: 'x' }
   ],
   albums: [
-    { id: 'a1', kind: 'photoSet', path: '/A/y', name: '收藏的相簿', addedAt: 2, imageCount: 5, sourceId: 'src_a', relativePath: 'y' }
+    { id: 'a1', kind: 'photoSet', cosSetId: 'cos:set:test', path: '/A/y', name: '收藏的相簿', addedAt: 2, imageCount: 5, sourceId: 'src_a', relativePath: 'y' }
   ],
   images: [
     { id: 'i1', path: '/A/x/1.jpg', name: '1.jpg', size: 2048, addedAt: 1, albumName: 'x' }
@@ -40,14 +40,14 @@ describe('收藏页', () => {
     expect(screen.queryByText('相簿')).not.toBeInTheDocument();
   });
 
-  test('图片标签支持列表视图（4.0 里点了没反应）', async () => {
-    const { container } = render(<FavoritesPage />);
+  test('图片分类使用窗口传入的视图模式', async () => {
+    const { container, rerender } = render(<FavoritesPage />);
     await screen.findByText('收藏的文件夹');
 
     await userEvent.click(screen.getByRole('button', { name: /图片/ }));
     await waitFor(() => expect(container.querySelector('.card-grid')).toBeTruthy());
 
-    await userEvent.click(screen.getByRole('button', { name: '列表视图' }));
+    rerender(<FavoritesPage viewMode="list" />);
     await waitFor(() => expect(container.querySelectorAll('.fav-row').length).toBe(1));
     expect(container.querySelector('.card-grid')).toBeNull();
   });
@@ -72,11 +72,11 @@ describe('收藏页', () => {
     const select = screen.getByRole('combobox', { name: '排序' });
     expect(select).toHaveValue('imageCount');
 
-    await userEvent.click(screen.getByRole('button', { name: '图片 1' }));
+    await userEvent.click(screen.getByRole('button', { name: '单张图片 1' }));
     expect(within(select).queryByRole('option', { name: '张数' })).not.toBeInTheDocument();
     expect(select).toHaveValue('addedAt');
 
-    await userEvent.click(screen.getByRole('button', { name: '文件夹 2' }));
+    await userEvent.click(screen.getByRole('button', { name: '相册与套图 2' }));
     expect(within(select).getByRole('option', { name: '张数' })).toBeInTheDocument();
     await userEvent.selectOptions(select, 'imageCount');
     expect(select).toHaveValue('imageCount');
@@ -95,7 +95,7 @@ describe('收藏页', () => {
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
     try {
       render(<FavoritesPage />);
-      await userEvent.click(await screen.findByRole('button', { name: '图片 2' }));
+      await userEvent.click(await screen.findByRole('button', { name: '单张图片 2' }));
       await userEvent.click(screen.getByText('2.jpg'));
       const viewer = within(screen.getByRole('dialog', { name: '大图查看器' }));
       await userEvent.keyboard('i');
@@ -110,7 +110,7 @@ describe('收藏页', () => {
       await userEvent.keyboard('{Delete}');
       await waitFor(() => expect(screen.queryByText('2.jpg')).not.toBeInTheDocument());
       expect(viewer.getByText('· 1 / 1')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '图片 1' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '单张图片 1' })).toBeInTheDocument();
 
       await userEvent.keyboard('{Delete}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -130,6 +130,7 @@ describe('收藏页', () => {
     expect(cards[0].querySelector('.grid-card-cover')).toBeTruthy();
     expect(cards[0].querySelector('.grid-card-name').textContent).toBe('收藏的文件夹');
     expect(cards[0].querySelector('.grid-card-meta').textContent).toBe('文件夹 · 8 张');
+    expect(cards[1].querySelector('.grid-card-meta')).toHaveTextContent('Cos 套图 · 5 张');
     // 收藏页的卡都是已收藏状态，心形常显
     expect(cards[0].querySelector('.card-heart.favorited')).toBeTruthy();
   });
@@ -148,19 +149,19 @@ describe('收藏页', () => {
       return { ok: true };
     });
     const onOpenFolder = jest.fn();
-    render(<FavoritesPage onOpenFolder={onOpenFolder} />);
+    const { rerender } = render(<FavoritesPage onOpenFolder={onOpenFolder} />);
 
     expect(await screen.findByText('磁盘未连接')).toBeVisible();
     expect(screen.getByText('位置已失效')).toBeVisible();
-    expect(screen.getByText('2 个收藏位置已失效')).toBeVisible();
+    expect(screen.getByRole('button', { name: '修复 2 项失效' })).toBeVisible();
     await userEvent.click(screen.getByText('收藏的文件夹'));
     expect(onOpenFolder).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '列表视图' }));
+    rerender(<FavoritesPage onOpenFolder={onOpenFolder} viewMode="list" />);
     expect(screen.getByText('磁盘未连接')).toBeVisible();
     expect(screen.getByText('位置已失效')).toBeVisible();
 
-    await userEvent.click(screen.getByRole('button', { name: '图片 1' }));
+    await userEvent.click(screen.getByRole('button', { name: '单张图片 1' }));
     await userEvent.dblClick(screen.getByText('1.jpg'));
     const dialog = within(await screen.findByRole('dialog', { name: '定位与修复收藏' }));
     expect(dialog.getByText('暂未找到')).toBeVisible();
@@ -205,7 +206,7 @@ describe('收藏页', () => {
     });
     render(<FavoritesPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: '定位与修复' }));
+    await userEvent.click(await screen.findByRole('button', { name: '修复 2 项失效' }));
     const dialog = within(screen.getByRole('dialog', { name: '定位与修复收藏' }));
     await userEvent.click(dialog.getByRole('button', { name: '选择新文件夹批量定位' }));
     expect(await dialog.findByText('已验证可直接修复')).toBeVisible();
@@ -223,15 +224,16 @@ describe('收藏页', () => {
     expect(review).not.toBeChecked();
     await userEvent.click(review);
     await userEvent.click(dialog.getByRole('button', { name: '应用 2 项修复' }));
-    expect(await dialog.findByText('已修复 2 个收藏位置')).toBeVisible();
+    expect(await screen.findByText('已修复 2 个收藏位置')).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(window.electronAPI.invoke).toHaveBeenCalledWith('commit-favorite-repair', { planId: 'manual', selections: [
       { collection: 'albums', id: 'a1', candidateId: 'target-album' },
       { collection: 'images', id: 'i1', candidateId: 'target-image' }
     ] });
 
-    await userEvent.click(dialog.getByRole('button', { name: '撤销本次修复' }));
-    expect(await dialog.findByText('已撤销 2 个收藏位置的修复')).toBeVisible();
-    expect(await screen.findByText('2 个收藏位置已失效')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '撤销本次修复' }));
+    expect(await screen.findByText('已撤销 2 个收藏位置的修复')).toBeVisible();
+    expect(await screen.findByRole('button', { name: '修复 2 项失效' })).toBeInTheDocument();
     expect(window.electronAPI.invoke).toHaveBeenCalledWith('undo-favorite-repair', { batchId: 'batch' });
   });
 
@@ -254,7 +256,7 @@ describe('收藏页', () => {
       return { ok: true };
     });
     render(<FavoritesPage />);
-    await userEvent.click(await screen.findByRole('button', { name: '图片 3' }));
+    await userEvent.click(await screen.findByRole('button', { name: '单张图片 3' }));
     expect(await screen.findByText('暂不可读')).toBeVisible();
     await userEvent.click(screen.getByText('1.jpg'));
     const viewer = within(await screen.findByRole('dialog', { name: '大图查看器' }));
@@ -278,7 +280,7 @@ describe('收藏页', () => {
       return { ok: true };
     });
     render(<FavoritesPage />);
-    await userEvent.click(await screen.findByRole('button', { name: '图片 1' }));
+    await userEvent.click(await screen.findByRole('button', { name: '单张图片 1' }));
     await userEvent.click(screen.getByText('1.jpg'));
     expect(await screen.findByRole('dialog', { name: '定位与修复收藏' })).toBeVisible();
     expect(screen.queryByRole('dialog', { name: '大图查看器' })).not.toBeInTheDocument();

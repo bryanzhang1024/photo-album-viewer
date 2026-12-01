@@ -114,7 +114,7 @@ describe('菜单命令 → 渲染层行为', () => {
     }
   });
 
-  test('收藏页与页头按钮共享 ⌘1、⌘2 视图状态', async () => {
+  test('收藏页与窗口工具栏按钮共享 ⌘1、⌘2 视图状态', async () => {
     const invoke = window.electronAPI.invoke.getMockImplementation();
     window.electronAPI.invoke.mockImplementation((channel) => (
       channel === 'load-favorites'
@@ -124,24 +124,26 @@ describe('菜单命令 → 渲染层行为', () => {
     const { container } = render(<App />);
     await userEvent.click(within(screen.getByLabelText('侧栏')).getByRole('button', { name: '我的收藏' }));
     await screen.findByText('收藏的目录');
-    const grid = screen.getByRole('button', { name: '网格视图' });
-    const list = screen.getByRole('button', { name: '列表视图' });
-    expect(grid).toHaveClass('on');
+    const toolbar = within(screen.getByRole('banner', { name: '窗口工具栏' }));
+    const grid = toolbar.getByRole('button', { name: '图标视图' });
+    const list = toolbar.getByRole('button', { name: '列表视图' });
+    expect(screen.getAllByRole('button', { name: '列表视图' })).toHaveLength(1);
+    expect(grid).toHaveAttribute('aria-pressed', 'true');
 
     act(() => send('view-list'));
-    expect(list).toHaveClass('on');
-    expect(grid).not.toHaveClass('on');
+    expect(list).toHaveAttribute('aria-pressed', 'true');
+    expect(grid).toHaveAttribute('aria-pressed', 'false');
     expect(container.querySelector('.fav-row')).toHaveTextContent('收藏的目录');
 
     act(() => send('view-grid'));
     expect(container.querySelector('.grid-card')).toHaveTextContent('收藏的目录');
-    expect(grid).toHaveClass('on');
+    expect(grid).toHaveAttribute('aria-pressed', 'true');
 
     await userEvent.click(list);
-    expect(list).toHaveClass('on');
+    expect(list).toHaveAttribute('aria-pressed', 'true');
     act(() => send('view-grid'));
-    expect(grid).toHaveClass('on');
-    expect(list).not.toHaveClass('on');
+    expect(grid).toHaveAttribute('aria-pressed', 'true');
+    expect(list).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('⌘1 网格 / ⌘2 列表 切换当前文件夹视图', async () => {

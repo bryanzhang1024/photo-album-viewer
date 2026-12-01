@@ -9,7 +9,7 @@ import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import ImageViewer from '../../components/ImageViewer';
 import {
-  ChevronLeftIcon, ChevronRightIcon, ShuffleIcon, HeartIcon, SettingsIcon, FitIcon
+  ChevronLeftIcon, ChevronRightIcon, ShuffleIcon, HeartIcon, FitIcon
 } from '../../icons';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import {
@@ -26,10 +26,6 @@ import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 
 const PAGE_SIZE = 120;
-import { statusHint } from '../../data/shortcuts';
-
-const STATUS_HINTS = statusHint('cosSearch');
-
 const SORT_FIELDS = [
   { key: 'name', label: '名称' },
   { key: 'size', label: '大小' },
@@ -393,10 +389,6 @@ export default function CosSetAlbumPage({
           >
             <HeartIcon />
           </button>
-          <button className="icon-button" type="button" aria-label="设置"
-            onClick={() => invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {})}>
-            <SettingsIcon />
-          </button>
           <button
             className={`icon-button${fit ? ' active' : ''}`}
             type="button"
@@ -516,7 +508,7 @@ export default function CosSetAlbumPage({
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图 · ⌥⌘C 复制路径` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar>{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张` : null)}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

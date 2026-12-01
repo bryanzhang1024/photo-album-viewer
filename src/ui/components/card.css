@@ -45,7 +45,7 @@
   position: relative;
   border-radius: var(--radius-card);
   overflow: hidden;
-  background: #2b2b2d;
+  background: var(--card);
 }
 
 /* 流式网格里没有行高可传，封面直接按 3:4 排版 */
@@ -85,8 +85,8 @@
   left: 6px;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: var(--font-caption);
   line-height: 16px;
   pointer-events: none;
@@ -139,4 +139,17 @@
 .collage.single {
   grid-template-columns: 1fr;
   grid-template-rows: 1fr;
+}
+
+.card-action-feedback {
+  position: absolute;
+  right: 5px;
+  left: 5px;
+  bottom: 5px;
+  padding: 4px 6px;
+  border: 1px solid var(--danger-border);
+  border-radius: 5px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--font-caption);
 }

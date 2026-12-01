@@ -6,7 +6,6 @@ export const SETTINGS_VERSION = 2;
 
 export const DEFAULT_SETTINGS = {
   autoRotateVerticalImages: false,
-  rotationDirection: 'right',
   zoomStep: 0.2,
   showFilename: true,
   defaultDualPageViewer: false,
@@ -23,6 +22,8 @@ export function loadSettings() {
     if (!raw) return { ...DEFAULT_SETTINGS, settingsVersion: SETTINGS_VERSION };
     const parsed = JSON.parse(raw);
     const merged = { ...DEFAULT_SETTINGS, ...parsed };
+    delete merged.rotationDirection;
+    delete merged.autoRotateDirection;
     if (parsed?.settingsVersion !== SETTINGS_VERSION) {
       // 旧版没有版本号：'mixed' 是当时的默认值，不是用户明确选择，
       // 迁移成 4.1 的默认「文件夹置顶」，避免升级后还混排。

@@ -229,7 +229,6 @@ describe('能力矩阵收尾', () => {
     window.localStorage.setItem('photoViewerSettings', JSON.stringify({
       theme: 'light',
       autoRotateVerticalImages: true,
-      rotationDirection: 'right',
       zoomStep: 0.5
     }));
     installMock(baseHandler);
@@ -284,7 +283,7 @@ describe('能力矩阵收尾', () => {
       id: `recent-${index + 1}`, displayName: `最近套图 ${index + 1}`, imageCount: 1
     }));
     const calls = installMock((channel, [options]) => {
-      if (channel === 'cos-get-status') return { summary: {}, roots: [] };
+      if (channel === 'cos-get-status') return { summary: { setCount: count, imageCount: count, characterCount: 0, coserCount: 0 }, roots: [{ id: 'root', status: 'online' }] };
       if (channel === 'cos-list-sets') return { items: sets.slice(0, options.limit) };
       return { items: [] };
     });
@@ -315,7 +314,7 @@ describe('能力矩阵收尾', () => {
     };
     try {
       const calls = installMock((channel) => {
-        if (channel === 'cos-get-status') return { summary: {}, roots: [] };
+        if (channel === 'cos-get-status') return { summary: { setCount: 2, imageCount: 2, characterCount: 0, coserCount: 0 }, roots: [{ id: 'root', status: 'online' }] };
         if (channel === 'cos-list-sets') return { items: [{ id: 'first-recent', displayName: '第一套' }, {
           id: 'lazy-recent', displayName: '按需封面的套图', coverMediaId: 'lazy-recent-cover'
         }] };
