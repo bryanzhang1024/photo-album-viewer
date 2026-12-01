@@ -352,8 +352,10 @@ test.each(['Cos', 'favorites page', 'viewer'])('%s ignores old LOAD and broadcas
     checkFavorite = () => expect(result.current.isPhotoFavorited(photos[0].path)).toBe(true);
   } else if (consumer === 'favorites page') {
     render(<FavoritesPage />);
-    fireEvent.click(screen.getByRole('button', { name: /^图片/ }));
-    checkFavorite = () => expect(screen.getByText(photos[0].name)).toBeInTheDocument();
+    checkFavorite = () => {
+      fireEvent.click(screen.getByRole('button', { name: /^单张图片/ }));
+      expect(screen.getByText(photos[0].name)).toBeInTheDocument();
+    };
   } else {
     render(<ImageViewer images={photos.slice(0, 1)} />);
     checkFavorite = () => expect(screen.getByRole('button', { name: '收藏' })).toHaveAttribute('aria-pressed', 'true');
@@ -382,7 +384,7 @@ test('favorites page retries removal using the latest version without losing con
     }
   });
   render(<FavoritesPage />);
-  fireEvent.click(screen.getByRole('button', { name: /^图片/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^单张图片/ }));
   await screen.findByText(photos[0].name);
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '取消收藏' })));
   expect(versions).toEqual([1, 2]);

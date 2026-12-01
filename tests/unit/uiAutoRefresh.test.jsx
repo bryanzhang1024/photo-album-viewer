@@ -44,7 +44,7 @@ describe('文件夹自动刷新', () => {
     const { unmount } = render(
       <FolderPage source={SOURCE} relativePath="" viewMode="list" onOpenFolder={jest.fn()} onOpenRoots={jest.fn()} />
     );
-    await screen.findByRole('contentinfo');
+    await screen.findByText('这个文件夹是空的');
     await waitFor(() => expect(calls).toContain('watch-directory-v1'));
 
     unmount();
@@ -59,7 +59,7 @@ describe('文件夹自动刷新', () => {
     render(
       <FolderPage source={SOURCE} relativePath="" viewMode="list" onOpenFolder={jest.fn()} onOpenRoots={jest.fn()} />
     );
-    await screen.findByRole('contentinfo');
+    await screen.findByText('这个文件夹是空的');
     await waitFor(() => expect(changedHandler).not.toBeNull());
     const before = calls.filter((c) => c === 'get-directory-level-v1').length;
 

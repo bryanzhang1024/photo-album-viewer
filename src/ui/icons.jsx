@@ -88,10 +88,17 @@ export const PersonIcon = () => (
   </svg>
 );
 
-export const SettingsIcon = () => (
-  <svg {...base} width={15} height={15}>
-    <circle cx="8" cy="8" r="2.2" />
-    <path d="M8 1.9v1.7M8 12.4v1.7M1.9 8h1.7M12.4 8h1.7M3.7 3.7l1.2 1.2M11.1 11.1l1.2 1.2M12.3 3.7l-1.2 1.2M4.9 11.1l-1.2 1.2" />
+export const StarIcon = () => (
+  <svg viewBox="0 0 16 16" width={15} height={15} fill="currentColor" aria-hidden="true">
+    <path d="m8 1.2 2.03 4.12 4.55.66-3.29 3.2.78 4.54L8 11.58l-4.07 2.14.78-4.54-3.29-3.2 4.55-.66L8 1.2z" />
+  </svg>
+);
+
+export const ImageIcon = () => (
+  <svg {...base} width={15} height={15} aria-hidden="true">
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <circle cx="6" cy="6" r="1" />
+    <path d="m2.5 11 3-3 2.2 2.1 2.8-3.1 3 3.5" />
   </svg>
 );
 

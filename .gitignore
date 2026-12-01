@@ -6,6 +6,7 @@ agents/
 .serena
 doc
 docs/*
+!docs/experience-constitution.md
 !docs/plans/
 docs/plans/*
 !docs/plans/ADR-001.md

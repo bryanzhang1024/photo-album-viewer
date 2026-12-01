@@ -3,6 +3,16 @@ body.viewer-open {
 }
 
 .viewer {
+  /* The stage and its chrome are always a paired dark surface. */
+  color-scheme: dark;
+  --text: #e9e9ec;
+  --text-dim: #b5b5bd;
+  --text-dimmer: #a0a0aa;
+  --separator: rgba(255, 255, 255, 0.16);
+  --separator-strong: rgba(255, 255, 255, 0.25);
+  --hover: rgba(255, 255, 255, 0.08);
+  --accent: #8ac1ff;
+  --danger: #ff9da7;
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -47,7 +57,7 @@ body.viewer-open {
 }
 
 .icon-button.favorited {
-  color: #ff375f;
+  color: var(--danger);
 }
 
 .viewer-stage {
@@ -134,7 +144,7 @@ body.viewer-open {
   width: 300px;
   padding: 14px 16px;
   background: rgba(26, 26, 28, 0.96);
-  border-left: 1px solid var(--separator);
+  border-left: 1px solid var(--separator-strong);
   font-size: 12px;
   overflow: auto;
 }
@@ -204,12 +214,12 @@ body.viewer-open {
 }
 
 .icon-button.danger {
-  color: #ff6b6b;
+  color: var(--danger);
 }
 
 /* 网格「完整显示」模式：不裁切，按原比例放进卡片 */
 .grid-card-cover.contain {
-  background: #0b0b0d;
+  background: var(--canvas);
 }
 
 .grid-card-cover.contain .thumb {
@@ -273,7 +283,7 @@ body.viewer-open {
 
 /* 收藏按钮在查看器与卡片同一套表达：默认空心、收藏后实心红 */
 .viewer .icon-button.favorite-toggle.favorited {
-  color: #ff5d73;
+  color: var(--danger);
 }
 
 .viewer .icon-button.favorite-toggle.favorited svg {

@@ -189,13 +189,19 @@ test('人物套图返回恢复同一页面身份，并定位最后看的套图�
   expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-set-ids' && o?.includeUnavailable === true)).toBe(true);
 });
 
+function personSortSelect(name = '排序方式') {
+  const toggle = screen.getByRole('button', { name: /排序：/ });
+  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+  return screen.getByRole('combobox', { name });
+}
+
 test('同人物两标签的排序选择与滚动上下文互不串用', async () => {
   const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
   installMock([location, location]);render(<App />);await ready();
-  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
-  await switchTab(1);fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'imageCount' } });
-  await switchTab(0);expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
-  await switchTab(1);expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
+  expect(personSortSelect()).toHaveValue('sourceOrder');
+  await switchTab(1);fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });
+  await switchTab(0);expect(personSortSelect()).toHaveValue('sourceOrder');
+  await switchTab(1);expect(personSortSelect()).toHaveValue('imageCount');
 });
 
 function quit(view) {
@@ -235,13 +241,13 @@ test('重启后同人物不同排序的标签保持各自的排序和位置', as
   const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
   installMock([location, location]);
   const view = render(<App />); await ready(); scroll(1600);
-  await switchTab(1); fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'imageCount' } });
+  await switchTab(1); fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });
   await ready(); scroll(1800); quit(view);
   render(<App />); await ready();
-  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
+  expect(personSortSelect()).toHaveValue('imageCount');
   await waitFor(() => expect(viewport().scrollTop).toBe(1800));
   await switchTab(0);
-  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('sourceOrder');
+  expect(personSortSelect()).toHaveValue('sourceOrder');
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });
 
@@ -385,10 +391,10 @@ test('同人物双标签的不同编号来源重启后与位置对应', async ()
     return channel === 'cos-list-sets' ? { ...result, orderInfo: { sequenceId: args[0].sequenceId || 's1', knownCount: 180, sources: [{ id: 's1', label: '来源一', count: 180 }, { id: 's2', label: '来源二', count: 180 }] } } : result;
   });
   const view = render(<App />); await ready(); scroll(1600);
-  await switchTab(1); fireEvent.change(screen.getByRole('combobox', { name: '编号来源' }), { target: { value: 's2' } }); await ready(); scroll(1800); quit(view);
-  render(<App />); await ready(); expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('s2');
+  await switchTab(1); fireEvent.change(personSortSelect('编号来源'), { target: { value: 's2' } }); await ready(); scroll(1800); quit(view);
+  render(<App />); await ready(); expect(personSortSelect('编号来源')).toHaveValue('s2');
   await waitFor(() => expect(viewport().scrollTop).toBe(1800));
-  await switchTab(0); expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('s1');
+  await switchTab(0); expect(personSortSelect('编号来源')).toHaveValue('s1');
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });
 
@@ -408,8 +414,8 @@ test('署名页的喜欢筛选与对应滚动位置一起重启恢复', async ()
   const people = sets.map(set => ({ id: `person:${set.id}`, name: set.displayName, setCount: 2, liked: true }));
   invoke.mockImplementation((channel, ...args) => channel === 'cos-list-cosers' ? Promise.resolve({ items: people.slice(args[0].offset, args[0].offset + args[0].limit), total: people.length, likedCount: 180 }) : original(channel, ...args));
   const view = render(<App />); await ready();
-  fireEvent.click(screen.getByRole('button', { name: '喜欢 180' })); await ready(); scroll(1600); quit(view);
+  fireEvent.click(screen.getByRole('button', { name: '已置顶 180' })); await ready(); scroll(1600); quit(view);
   render(<App />); await ready();
-  expect(screen.getByRole('button', { name: '喜欢 180' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '已置顶 180' })).toHaveAttribute('aria-pressed', 'true');
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });

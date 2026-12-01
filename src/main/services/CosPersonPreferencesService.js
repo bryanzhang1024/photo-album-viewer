@@ -78,7 +78,7 @@ class CosPersonPreferencesService {
         this.preferences = next;
       }
     } catch (e) {
-      this.error = `收藏资料未更新${this.metadata ? `，沿用 ${this.metadata.readAt} 的资料` : ''}：${e.message}`;
+      this.error = e.message;
     }
   }
 
@@ -115,7 +115,7 @@ class CosPersonPreferencesService {
   }
 
   getData() {
-    return { ...(this.metadata || {}), likedIds: Object.entries(this.preferences.people).filter(([, p]) => p?.liked === true).map(([id]) => id), error: this.personalError || this.error };
+    return { ...(this.metadata || {}), likedIds: Object.entries(this.preferences.people).filter(([, p]) => p?.liked === true).map(([id]) => id), error: this.personalError || this.error, metadataError: this.error };
   }
 }
 module.exports = { CosPersonPreferencesService };

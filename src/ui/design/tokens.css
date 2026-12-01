@@ -1,4 +1,4 @@
-/* 设计系统：所有值来自设计稿，不允许组件里写死颜色和尺寸。 */
+/* 双主题语义色：文本色与操作底色分别配对；照片上的遮罩不随主题改变。 */
 
 :root {
   color-scheme: dark;
@@ -9,6 +9,9 @@
   --chrome: #2a2a2c;
   --sidebar: #232325;
   --panel: #232325;
+  --panel-strong: #2c2c2e;
+  --bg: #1c1c1e;
+  --card: #2b2b2d;
 
   /* 分隔与状态 */
   --separator: rgba(255, 255, 255, 0.085);
@@ -18,12 +21,23 @@
 
   /* 文字 */
   --text: #e9e9ec;
-  --text-dim: #98989f;
-  --text-dimmer: #6f6f76;
+  --text-dim: #b5b5bd;
+  --text-dimmer: #a0a0aa;
 
   /* 强调色 */
-  --accent: #0a84ff;
-  --accent-soft: rgba(10, 132, 255, 0.16);
+  --accent: #8ac1ff;
+  --accent-fill: #1964b6;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(99, 166, 248, 0.16);
+  --danger: #ff9da7;
+  --danger-soft: #47282d;
+  --danger-border: #986169;
+  --warning: #ffd184;
+  --warning-soft: #3b3020;
+  --warning-border: #826641;
+  --success: #7cdeb0;
+  --success-soft: #22382f;
+  --success-border: #42735d;
 
   /* 尺寸 */
   --toolbar-height: 46px;
@@ -60,13 +74,27 @@
   --chrome: #f0f0f2;
   --sidebar: #ececee;
   --panel: #ffffff;
+  --panel-strong: #ffffff;
+  --bg: #f7f7f9;
+  --card: #eaeaf0;
   --separator: rgba(0, 0, 0, 0.09);
   --separator-strong: rgba(0, 0, 0, 0.16);
   --selection: rgba(0, 0, 0, 0.07);
   --hover: rgba(0, 0, 0, 0.04);
   --text: #1d1d1f;
-  --text-dim: #6e6e73;
-  --text-dimmer: #8e8e93;
-  --accent: #007aff;
-  --accent-soft: rgba(0, 122, 255, 0.12);
+  --text-dim: #52525c;
+  --text-dimmer: #5e5e69;
+  --accent: #0054a8;
+  --accent-fill: #005db8;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(0, 93, 184, 0.12);
+  --danger: #a32337;
+  --danger-soft: #fff0f1;
+  --danger-border: #c27b86;
+  --warning: #744500;
+  --warning-soft: #fff3dc;
+  --warning-border: #ab8251;
+  --success: #145f3e;
+  --success-soft: #e4f5eb;
+  --success-border: #5c9478;
 }

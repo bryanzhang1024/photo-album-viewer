@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
-import StatusBar from '../../shell/StatusBar';
 import Thumb from '../../components/Thumb';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import { FolderIcon } from '../../icons';
@@ -15,10 +14,6 @@ import {
   FEED_LIMIT
 } from './rootsActivity';
 import './roots.css';
-
-import { statusHint } from '../../data/shortcuts';
-
-const STATUS_HINTS = statusHint('roots');
 const RESUME_LIMIT = 2;
 const SKELETON_KEYS = ['s1', 's2', 's3', 's4', 's5', 's6'];
 
@@ -60,7 +55,6 @@ function ResumeCard({ item, source, onOpen }) {
           {source?.label || '来源'} · {(Number(item.imageCount) || 0).toLocaleString('zh-CN')} 张 · {formatWhen(item.at)}
         </span>
       </span>
-      <span className="resume-go">继续</span>
     </button>
   );
 }
@@ -199,7 +193,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
 
   const feedHint = scanning
     ? `正在读取 ${settledCount}/${sources.length} 个位置…`
-    : '跨来源按修改时间排序 · 最近 7 天';
+    : '最近 7 天';
 
   const open = (sourceId, relativePath) => {
     onOpenLocation?.(sourceId, relativePath);
@@ -237,7 +231,6 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
             <section className="roots-section">
               <div className="roots-section-head">
                 <h2>接着看</h2>
-                <span>上次打开的位置，点一下回到那一层</span>
               </div>
               {resume && resume.length > 0 ? (
                 <div className={`resume-row${narrow || resume.length === 1 ? ' single' : ''}`}>
@@ -321,10 +314,6 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
           </>
         )}
       </div>
-      <StatusBar
-        left={sources.length > 0 ? `${sources.length} 个位置` : '还没有照片来源'}
-        right={STATUS_HINTS}
-      />
     </>
   );
 }

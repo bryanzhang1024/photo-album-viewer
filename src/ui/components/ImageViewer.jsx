@@ -175,11 +175,10 @@ export default function ImageViewer({
 
   const close = useCallback(() => onClose?.(), [onClose]);
 
-  // 旋转方向由设置决定：默认顺时针，选逆时针时整体反向。
+  // 手动旋转使用固定的物理方向。
   const rotateBy = useCallback((steps) => {
-    const direction = settings.rotationDirection === 'left' ? -1 : 1;
-    setRotation((value) => value + direction * 90 * steps);
-  }, [settings.rotationDirection]);
+    setRotation((value) => value + 90 * steps);
+  }, []);
 
   // 竖图自动旋转：主图加载后记录尺寸，若是竖图且方向未动过，按设置转一次。
   const onPrimaryImageLoad = (event) => {
@@ -191,7 +190,7 @@ export default function ImageViewer({
     if (!settings.autoRotateVerticalImages) return;
     if (rotation !== 0) return;
     if (image.naturalHeight > image.naturalWidth) {
-      setRotation(settings.rotationDirection === 'left' ? -90 : 90);
+      setRotation(90);
     }
   };
   const onSecondaryImageLoad = () => {

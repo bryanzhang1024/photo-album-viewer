@@ -27,7 +27,7 @@
   height: 34px;
   padding: 0 8px;
   font-size: var(--font-ui);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  border-bottom: 1px solid var(--separator);
   cursor: default;
 }
 
@@ -64,7 +64,7 @@
   height: 29px;
   object-fit: cover;
   border-radius: 3px;
-  background: #333;
+  background: var(--card);
   flex-shrink: 0;
 }
 
@@ -98,4 +98,9 @@
 .photo-layer .list-head.folder-list-head,
 .photo-layer .folder-row {
   grid-template-columns: 1fr 110px 150px;
+}
+
+.folder-state-hint {
+  margin-top: 5px;
+  color: var(--text-dimmer);
 }

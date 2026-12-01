@@ -2,11 +2,10 @@ import React, { useRef } from 'react';
 import { SidebarIcon, ChevronLeftIcon, ChevronRightIcon } from '../icons';
 
 /**
- * 窗口工具栏：侧栏开关、前进后退、居中标题。
+ * 窗口工具栏：侧栏开关、前进后退、拖拽留白。
  * macOS 上左侧给红绿灯留出拖拽区；工具栏本身是窗口拖拽区。
  */
 export default function Toolbar({
-  title,
   sidebarCollapsed,
   onToggleSidebar,
   onBack,
@@ -68,7 +67,6 @@ export default function Toolbar({
       <button className="icon-button" type="button" aria-label="前进" disabled={!canGoForward} onClick={onForward}>
         <ChevronRightIcon />
       </button>
-      <span className="toolbar-title">{title}</span>
       {right ? <div className="toolbar-right">{right}</div> : null}
     </header>
   );

@@ -1,13 +1,13 @@
 import React, { useCallback, useMemo, useState, useContext, useEffect } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint from '../../hooks/useBreakpoint';
-import StatusBar from '../../shell/StatusBar';
 import CosThumb from '../../components/CosThumb';
 import GridCard from '../../components/GridCard';
 import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
-import { SettingsIcon, HeartIcon } from '../../icons';
-import { invoke, CHANNELS } from '../../data/ipc';
+import { StarIcon } from '../../icons';
+import PersonSyncStatus from './PersonSyncStatus';
+import PersonSetSort from './PersonSetSort';
 import { listSets, listSetIds, showSetInFolder } from '../../data/cos';
 import { setCardItems, setFavoriteEntry } from './cardItems';
 import useCosPagedList from './useCosPagedList';
@@ -21,10 +21,6 @@ import './cos.css';
 import usePersonLikes from './usePersonLikes';
 import useCosListMemory from './useCosListMemory';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
-
-import { statusHint } from '../../data/shortcuts';
-
-const STATUS_HINTS = statusHint('cosSearch');
 
 const SORT_FIELDS = [
   { key: 'name', label: '名称' },
@@ -49,7 +45,7 @@ export default function CosSetListPage({
   const personPage = viewKind === 'cosers' && entity?.id && !['coser:__singletons__', 'coser:__unknown__'].includes(entity.id);
   const [sort, setSort] = useCosSort(`sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'sourceOrder' : 'name', personPage ? `sets:cosers:coser:${entity.name}` : null, pageMemory);
   const [sequenceId, setSequenceId] = useCosSource(entity?.id || 'all', pageMemory);
-  const people = usePersonLikes();
+  const people = usePersonLikes(personPage);
   const [jumpIndex, setJumpIndex] = useState(null);
   const scopeKey = JSON.stringify([sort, sequenceId]);
   const listMemory = useCosListMemory(scopeKey);
@@ -75,7 +71,12 @@ export default function CosSetListPage({
     return () => { alive = false; };
   }, [returnSetId, returnToken, pageMemory, JSON.stringify(options)]);
 
-  useCosIndexAutoRefresh(reload);
+  const refreshIndex = useCosIndexAutoRefresh(reload);
+  const bySource = Boolean(personPage && sort.field === 'sourceOrder');
+  const hasNumbers = bySource && orderInfo?.knownCount > 0;
+  const liked = personPage && people.isLiked(entity.id, entity.liked);
+  const changeSort = next => { setJumpIndex(null); setSort(next); };
+  const changeSource = next => { setJumpIndex(null); setSequenceId(next); };
   const coserName = viewKind === 'cosers' ? entity?.name : '';
   const cards = useMemo(() => setCardItems(items, { coserName }), [items, coserName]);
   const { isAlbumFavorited, toggleAlbum } = useCosFavorites();
@@ -115,21 +116,26 @@ export default function CosSetListPage({
 
   const controls = (
     <CosHeaderControls
-      sortFields={personPage ? [{ key: 'sourceOrder', label: '套图顺序' }, ...SORT_FIELDS] : SORT_FIELDS}
+      sortFields={personPage ? [] : SORT_FIELDS}
       sort={sort}
-      onSortChange={next => { setJumpIndex(null); setSort(next); }}
+      onSortChange={changeSort}
       density={density}
       onDensityChange={setDensity}
-      extra={(<>
-        {personPage ? <button className={`icon-button person-like-toggle${people.isLiked(entity.id, entity.liked) ? ' favorited' : ''}`} type="button" disabled={people.busy} aria-label={people.isLiked(entity.id, entity.liked) ? '取消喜欢人物' : '喜欢人物'} aria-pressed={people.isLiked(entity.id, entity.liked)} title={people.isLiked(entity.id, entity.liked) ? '取消喜欢人物' : '喜欢人物并置顶'} onClick={() => people.toggle(entity.id, people.isLiked(entity.id, entity.liked))}><HeartIcon /></button> : null}
-        {personPage && sort.field === 'sourceOrder' ? <select className="ctrl-select cos-source-select" aria-label="编号来源" value={sequenceId || orderInfo?.sequenceId || ''} onChange={e => { setJumpIndex(null); setSequenceId(e.target.value); }}>
-          {orderInfo?.sources?.length ? orderInfo.sources.map(source => <option key={source.id} value={source.id}>{source.label} · {source.count} 套</option>) : <option value="">暂无可核对来源</option>}
-        </select> : null}
-        <button className="icon-button" type="button" aria-label="设置"
-          onClick={() => invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {})}>
-          <SettingsIcon />
-        </button>
-      </>)}
+      extra={personPage ? (
+        <>
+          <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} reload={people.reload} />
+          <div className="person-pin-action">
+            <button className="icon-button person-like-toggle" type="button" disabled={people.busy}
+              aria-label={liked ? '已置顶' : '置顶人物'} title={liked ? '已置顶（点击取消）' : '置顶人物'}
+              aria-pressed={Boolean(liked)} onClick={() => people.toggle(entity.id, liked)}>
+              <StarIcon />
+            </button>
+            {people.actionFailure?.id === entity.id ? <span role="status">{people.actionFailure.message}</span> : null}
+          </div>
+          <PersonSetSort fields={SORT_FIELDS} sort={sort} onSortChange={changeSort}
+            orderInfo={orderInfo} sequenceId={sequenceId} onSourceChange={changeSource} />
+        </>
+      ) : null}
     />
   );
 
@@ -167,12 +173,6 @@ export default function CosSetListPage({
         controls={controls}
         onCrumbClick={handleCrumbClick}
       />
-      {personPage && sort.field === 'sourceOrder' ? <div className="cos-order-info">
-        <span>按来源编号，非首发日期 · {sort.direction === 'desc' ? '新到旧（编号降序）' : '旧到新（编号升序）'} · 已核对 {orderInfo?.knownCount ?? 0} 套</span>
-        {orderInfo?.unknownCount > 0 ? <button type="button" onClick={() => setJumpIndex({ index: orderInfo.knownCount, token: Date.now() })}>本来源顺序未知 {orderInfo.unknownCount} 套 ↓</button> : null}
-        {orderInfo?.error ? <span role="alert">{orderInfo.error}</span> : null}
-      </div> : null}
-      {people.error ? <div className="cos-order-info" role="alert">{people.error}</div> : null}
       <div className="folder-body">
         {error ? <div className="folder-state error">{error}</div> : null}
         {!error && cards.length === 0 ? (
@@ -184,8 +184,8 @@ export default function CosSetListPage({
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
             items={cards}
             scrollToIndex={jumpIndex}
-            sectionBoundary={sort.field === 'sourceOrder' && orderInfo ? { index: orderInfo.knownCount, title: `本来源顺序未知 ${orderInfo.unknownCount} 套 · 全来源未知 ${orderInfo.globalUnknownCount} 套` } : null}
-            textHeight={sort.field === 'sourceOrder' ? 80 : 62}
+            sectionBoundary={hasNumbers && orderInfo.unknownCount > 0 ? { index: orderInfo.knownCount, title: `未编号 ${orderInfo.unknownCount} 套` } : null}
+            textHeight={hasNumbers ? 80 : 62}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
             loadingMore={loading}
@@ -201,7 +201,8 @@ export default function CosSetListPage({
                   selected={selectedKey === card.key}
                   name={card.name}
                   meta={card.meta}
-                  detail={sort.field === 'sourceOrder' ? (!Number.isFinite(card.payload.sourceOrder) ? (card.payload.hasOtherSourceOrder ? '其他来源已知 · 本来源未知' : '顺序未知') : `NO.${String(card.payload.sourceOrder).padStart(3, '0')} · 来源编号`) : null}
+                  detail={hasNumbers && Number.isFinite(card.payload.sourceOrder)
+                    ? `NO.${String(card.payload.sourceOrder).padStart(3, '0')}` : null}
                   badge={card.badge}
                   cover={<CosThumb mediaId={card.coverMediaId} />}
                   favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
@@ -217,7 +218,6 @@ export default function CosSetListPage({
           /></ScrollMemoryContext.Provider>
         ) : null}
       </div>
-      <StatusBar left={countText} right={STATUS_HINTS} />
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

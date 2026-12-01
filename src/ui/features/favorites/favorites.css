@@ -48,7 +48,8 @@
 }
 
 .fav-location-badge[data-status='missing'] {
-  color: var(--warning, var(--text));
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .grid-card-cover > .fav-location-badge {
@@ -63,18 +64,12 @@
   padding: 2px;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--danger);
   cursor: pointer;
 }
 
 .fav-heart svg {
   fill: currentColor;
-}
-
-.fav-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--text-dimmer);
 }
 
 .fav-list {
@@ -115,27 +110,27 @@
   text-overflow: ellipsis;
 }
 
-.fav-repair-banner,
+.fav-feedback,
 .fav-repair-summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 12px;
   min-width: 0;
   font-size: 12px;
 }
 
-.fav-repair-banner {
+.fav-feedback {
   flex: none;
-  margin: 10px 22px 0;
-  padding: 5px 10px;
-  border: 1px solid var(--separator);
+  align-self: flex-start;
+  margin: 8px 22px 0;
+  padding: 3px 8px;
+  background: var(--hover);
   border-radius: 6px;
   color: var(--text-dim);
 }
 
-.fav-repair-banner .fav-repair-summary {
+.fav-feedback .fav-repair-summary {
   flex: 1;
 }
 
@@ -216,7 +211,8 @@
 }
 
 .fav-repair-primary {
-  background: var(--accent-soft);
+  background: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .fav-repair-link:enabled:hover,
@@ -270,6 +266,7 @@
   display: block;
 }
 
-.fav-repair-dialog .fav-repair-summary {
-  margin-top: 12px;
+.fav-empty-hint {
+  margin-top: 5px;
+  color: var(--text-dimmer);
 }

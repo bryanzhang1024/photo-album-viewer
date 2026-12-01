@@ -142,7 +142,7 @@ describe('Cos 各页与空态（R23 / R28）', () => {
   test('R28 空收藏给出可执行提示', async () => {
     installMock(base);
     render(<FavoritesPage />);
-    expect(await screen.findByText('还没有收藏文件夹。')).toBeInTheDocument();
-    expect(screen.getByText(/卡片上点心形/)).toBeInTheDocument();
+    expect(await screen.findByText('还没有收藏相册或套图。')).toBeInTheDocument();
+    expect(screen.getByText(/点心形即可收藏/)).toBeInTheDocument();
   });
 });

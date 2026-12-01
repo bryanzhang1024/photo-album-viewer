@@ -48,7 +48,7 @@ export function RepairResult({ result, undoBusy, onUndo }) {
   );
 }
 
-export default function FavoriteRepairDialog({ target, result, undoBusy, onUndo, onApplied, onClose }) {
+export default function FavoriteRepairDialog({ target, onApplied, onClose }) {
   const dialogRef = useRef(null);
   const [plan, setPlan] = useState(null);
   const [choices, setChoices] = useState(new Map());
@@ -131,8 +131,8 @@ export default function FavoriteRepairDialog({ target, result, undoBusy, onUndo,
   }
 
   const occupied = new Map([...choices].map(([key, choice]) => [choice.path, key]));
-  const unavailable = Boolean(busy || undoBusy);
-  const closeDisabled = ['choose', 'apply'].includes(busy) || undoBusy;
+  const unavailable = Boolean(busy);
+  const closeDisabled = ['choose', 'apply'].includes(busy);
   const allowNativeModal = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function';
   return (
     <dialog
@@ -161,7 +161,6 @@ export default function FavoriteRepairDialog({ target, result, undoBusy, onUndo,
         {scope ? <p className="fav-repair-path">所选位置：{scope}</p> : null}
         {busy ? <p role="status">{BUSY_TEXT[busy]}</p> : null}
         {error ? <p role="alert">{error}</p> : null}
-        <RepairResult result={result} undoBusy={unavailable} onUndo={onUndo} />
         {plan?.scanLimited ? <p>只检查了部分范围；可以选更具体的文件夹继续查找。</p> : null}
         {plan && plan.items.length === 0 ? <p>没有需要修复的收藏。</p> : null}
         {plan && GROUPS.map(([group, heading]) => {

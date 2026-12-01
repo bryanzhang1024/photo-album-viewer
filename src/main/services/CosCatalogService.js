@@ -475,7 +475,7 @@ class CosCatalogService {
     const knownCount = filtered.filter(r => this.sourcePositions?.get(r.id)?.has(sequenceId)).length;
     return { sequenceId, sources, knownCount, unknownCount: filtered.length - knownCount,
       globalUnknownCount: filtered.filter(r => !this.sourcePositions?.get(r.id)?.size).length,
-      revision: this.personData?.revision || null, error: this.personData?.error || null };
+      revision: this.personData?.revision || null, error: this.personData?.metadataError ?? null };
   }
 
   listCharacters(options = {}) {

@@ -360,7 +360,7 @@ class CosLibraryService {
     }, { pretty: false });
   }
 
-  getStatus({ refreshing = Boolean(this.refreshing) } = {}) {
+  getStatus({ refreshing = Boolean(this.refreshing), includeRootPaths = false } = {}) {
     const rootReadErrors = this.roots.flatMap(root => root.readError ? [root.readError] : []);
     let state = 'ready';
     if (this.roots.length === 0) state = 'empty';
@@ -390,7 +390,7 @@ class CosLibraryService {
 
     return {
       state,
-      roots: this.roots.map(({ id, status, kind }, index) => ({ id, label: displayLabels[index], status, kind })),
+      roots: this.roots.map(({ id, status, kind, path }, index) => ({ id, label: displayLabels[index], status, kind, ...(includeRootPaths ? { path } : {}) })),
       summary: { ...this.summary, errorCount: this.summary.errorCount + rootReadErrors.length },
       lastIndexedAt: this.lastIndexedAt,
       cached: this.cached,
@@ -417,7 +417,7 @@ class CosLibraryService {
     }
     for (const [legacy, ids] of aliases) if (!groups.has(legacy) && ids.size === 1) personIds[legacy] = [...ids][0];
     return { personIds, likedIds: data?.likedIds || [], error: data?.error || null, revision: data?.revision || null,
-      releaseId: data?.releaseId || null, fileHashes: data?.fileHashes || [], readAt: data?.readAt || null };
+      metadataError: data?.metadataError || null, releaseId: data?.releaseId || null, fileHashes: data?.fileHashes || [], readAt: data?.readAt || null };
   }
 
   async setPersonLiked(id, liked) {

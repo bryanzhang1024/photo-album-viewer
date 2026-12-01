@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
-import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SettingsIcon, SortAscIcon, SortDescIcon } from '../../icons';
+import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SortAscIcon, SortDescIcon } from '../../icons';
 import useFolderSnapshot from './useFolderSnapshot';
 import useOtherFiles from './useOtherFiles';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
@@ -40,10 +40,6 @@ const SORT_FIELDS_PHOTO = [
   { key: 'size', label: '大小' },
   { key: 'mtimeMs', label: '修改日期' }
 ];
-
-import { statusHint } from '../../data/shortcuts';
-
-const STATUS_HINTS = statusHint('folder');
 
 function fitStorageKey(sourceId, relativePath) {
   return `pav.fit.v1:${sourceId}:${relativePath}`;
@@ -511,9 +507,7 @@ export default function FolderPage({
       <button className={`icon-button${favorited ? ' favorited' : ''}`} type="button"
         aria-label={isAlbum ? '收藏这个相簿' : '收藏这个文件夹'}
         aria-pressed={favorited} onClick={toggleFavorite}><HeartIcon /></button>
-      <button className="icon-button" type="button" aria-label="设置"
-        onClick={() => invoke(CHANNELS.OPEN_SETTINGS_WINDOW)}><SettingsIcon /></button>
-      {totalImages > 0 ? (
+      {viewMode === 'grid' && totalImages > 0 ? (
         <button
           className={`icon-button${fitMode ? ' active' : ''}`}
           type="button"
@@ -552,7 +546,7 @@ export default function FolderPage({
       >
         {sortState.direction === 'asc' ? <SortAscIcon /> : <SortDescIcon />}
       </button>
-      <input
+      {viewMode === 'grid' ? <input
         className="ctrl-range"
         type="range"
         min="0"
@@ -565,7 +559,7 @@ export default function FolderPage({
           setDensity(next);
           setFolderDensity(source.sourceId, relativePath, next);
         }}
-      />
+      /> : null}
     </>
   );
 
@@ -640,7 +634,7 @@ export default function FolderPage({
         {status === 'error' ? (
           <div className="folder-state error">
             <div>{error || '这个文件夹读取失败'}</div>
-            <div className="fav-hint">可能是外接盘没接上、目录被删除，或没有访问权限。</div>
+            <div className="folder-state-hint">可能是外接盘没接上、目录被删除，或没有访问权限。</div>
             <button className="btn-primary" type="button" onClick={reload}>重试</button>
           </div>
         ) : null}
@@ -723,7 +717,7 @@ export default function FolderPage({
           />
         ) : null}
       </div>
-      <StatusBar left={<span role="status">{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张 · ⌘C 复制原图 · ⌥⌘C 复制路径` : countText)}</span>} right={STATUS_HINTS} />
+      <StatusBar>{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张` : null)}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

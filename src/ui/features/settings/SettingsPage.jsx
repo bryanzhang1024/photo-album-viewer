@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  saveSettings, applyTheme, getCacheStats, clearThumbnailCache, formatBytes
+  saveSettings, getCacheStats, clearThumbnailCache, formatBytes
 } from '../../data/settings';
 import useSettings from '../../hooks/useSettings';
+import useAppTheme from '../../hooks/useAppTheme';
 import { getStatus, refresh } from '../../data/cos';
 import { HELP_GROUPS, helpRowsFor } from '../../data/shortcuts';
 import './settings.css';
@@ -45,12 +46,14 @@ function Switch({ checked, onChange }) {
   );
 }
 
-/** 独立的设置窗口（760×560），四个标签，读写与旧界面同一份设置。 */
+/** 独立的设置窗口（760×560），读写与旧界面同一份设置。 */
 export default function SettingsPage() {
   const [tab, setTab] = useState(0);
   const settings = useSettings();
-  const [cache, setCache] = useState(null);
-  const [cosStatus, setCosStatus] = useState(null);
+  const [readResult, setReadResult] = useState(null);
+  const [readAttempt, setReadAttempt] = useState(0);
+  const [operation, setOperation] = useState(null);
+  const [actionError, setActionError] = useState(null);
 
   const update = (key, value) => {
     saveSettings({ [key]: value });
@@ -70,20 +73,41 @@ export default function SettingsPage() {
     };
   }, []);
 
-  useEffect(() => {
-    applyTheme(settings.theme);
-  }, [settings.theme]);
-
-  const loadCache = () => {
-    getCacheStats().then(setCache).catch(() => setCache(null));
-  };
+  useAppTheme(settings.theme);
 
   useEffect(() => {
-    if (tab === 2) loadCache();
-    if (tab === 3) getStatus().then(setCosStatus).catch(() => setCosStatus(null));
-  }, [tab]);
+    if (tab !== 2 && tab !== 3) return undefined;
+    let active = true;
+    const read = tab === 2 ? getCacheStats : getStatus;
+    read().then(value => {
+      if (!(tab === 2 ? value?.thumbnailService?.disk : value?.summary)) {
+        throw new Error('Missing status response');
+      }
+      if (active) setReadResult({ tab, readAttempt, value });
+    }).catch(() => {
+      if (active) setReadResult({ tab, readAttempt, failed: true });
+    });
+    return () => { active = false; };
+  }, [tab, readAttempt]);
 
-  const disk = cache?.thumbnailService?.disk;
+  const current = readResult?.tab === tab && readResult.readAttempt === readAttempt ? readResult : null;
+  const disk = tab === 2 ? current?.value?.thumbnailService.disk : null;
+  const cosStatus = tab === 3 ? current?.value : null;
+  const readMessage = current?.failed ? '读取失败' : '读取中…';
+  const reread = () => setReadAttempt(attempt => attempt + 1);
+
+  async function runOperation(action, failure) {
+    setOperation(tab);
+    setActionError(null);
+    try {
+      await action();
+      reread();
+    } catch {
+      setActionError({ tab, message: failure });
+    } finally {
+      setOperation(null);
+    }
+  }
 
   return (
     <div className="settings-window">
@@ -126,15 +150,7 @@ export default function SettingsPage() {
             <Row label="自动旋转竖图">
               <Switch checked={settings.autoRotateVerticalImages} onChange={(value) => update('autoRotateVerticalImages', value)} />
             </Row>
-            {settings.autoRotateVerticalImages ? (
-              <Row label="旋转方向">
-                <Segmented
-                  value={settings.rotationDirection}
-                  options={[{ value: 'right', label: '向右' }, { value: 'left', label: '向左' }]}
-                  onChange={(value) => update('rotationDirection', value)}
-                />
-              </Row>
-            ) : null}
+
           </>
         ) : null}
 
@@ -157,7 +173,7 @@ export default function SettingsPage() {
                 value={settings.folderCoverMode}
                 onChange={(event) => update('folderCoverMode', event.target.value)}
               >
-                <option value="auto">自动（容器拼贴，相册单图）</option>
+                <option value="auto">有子文件夹时显示拼图</option>
                 <option value="collage">总是拼贴</option>
                 <option value="single">总是单图</option>
               </select>
@@ -172,26 +188,24 @@ export default function SettingsPage() {
         {tab === 2 ? (
           <>
             <div className="set-title">缓存</div>
-            <Row label="缩略图缓存" hint="主进程">
+            <Row label="缩略图缓存">
               <span className="set-value">
-                {disk ? `${formatBytes(disk.size)} · ${Number(disk.count).toLocaleString('zh-CN')} 项` : '读取中…'}
+                {disk ? `${formatBytes(disk.size)} · ${Number(disk.count).toLocaleString('zh-CN')} 项` : readMessage}
               </span>
             </Row>
             <Row label="清理缓存">
               <button
                 className="btn-ghost"
                 type="button"
-                onClick={async () => {
-                  await clearThumbnailCache().catch(() => {});
-                  loadCache();
-                }}
+                disabled={operation !== null}
+                onClick={() => runOperation(clearThumbnailCache, '未能清除缓存，请重试。')}
               >清除缩略图缓存</button>
             </Row>
             <Row label="刷新统计">
-              <button className="btn-ghost" type="button" onClick={loadCache}>重新读取</button>
+              <button className="btn-ghost" type="button" onClick={reread} disabled={!current || operation !== null}>重新读取</button>
             </Row>
             <div className="set-row block">
-              <span>清理缓存不会影响收藏与 Cos 索引。</span>
+              <span>清理缓存不会影响收藏与图库。</span>
             </div>
           </>
         ) : null}
@@ -218,25 +232,26 @@ export default function SettingsPage() {
 
         {tab === 3 ? (
           <>
-            <div className="set-title">Cos 索引</div>
-            <Row label="索引状态" hint="10 分钟前建立的索引也可以照常浏览">
+            <div className="set-title">Cos 图库</div>
+            <Row label="图库状态">
               <span className="set-value">
                 {cosStatus?.summary
                   ? `${Number(cosStatus.summary.setCount).toLocaleString('zh-CN')} 套 · ${Number(cosStatus.summary.characterCount).toLocaleString('zh-CN')} 角色 · ${Number(cosStatus.summary.coserCount).toLocaleString('zh-CN')} 署名`
-                  : '读取中…'}
+                  : readMessage}
               </span>
             </Row>
-            <Row label="刷新索引">
+            {current?.failed ? <Row label="读取状态">
+              <button className="btn-ghost" type="button" onClick={reread}>重新读取</button>
+            </Row> : null}
+            <Row label="更新套图">
               <button
                 className="btn-ghost"
                 type="button"
-                onClick={async () => {
-                  await refresh().catch(() => {});
-                  getStatus().then(setCosStatus).catch(() => {});
-                }}
-              >重建索引（后台进行）</button>
+                disabled={operation !== null}
+                onClick={() => runOperation(refresh, '未能刷新图库，请重试。')}
+              >{operation === 3 ? '正在查找套图…' : '刷新图库'}</button>
             </Row>
-            <div className="set-title" style={{ marginTop: 18 }}>根目录</div>
+            <div className="set-title" style={{ marginTop: 18 }}>图库位置</div>
             {(cosStatus?.roots || []).map((root) => (
               <Row key={root.id} label={root.label}>
                 <span className={`set-value ${root.status === 'online' ? 'ok' : 'offline'}`}>
@@ -245,11 +260,11 @@ export default function SettingsPage() {
               </Row>
             ))}
             <div className="set-row block">
-              <span>根目录的增删在 Cos 图库总览页。</span>
-              <div className="set-sub">设置只负责查看状态与刷新索引。</div>
+              <span>在 Cos 图库总览的「管理图库位置」中添加或移除文件夹。</span>
             </div>
           </>
         ) : null}
+        {actionError?.tab === tab ? <p className="set-error" role="status">{actionError.message}</p> : null}
       </div>
     </div>
   );

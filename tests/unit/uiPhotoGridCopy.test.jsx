@@ -97,7 +97,7 @@ test.each(['folder', 'cos'])('%s：右键已选图片复制整组选中路径，
   await screen.findByText('1.png');
   const card = name => screen.getByText(name).closest('.grid-card');
   for (const name of ['3.png', '1.png']) fireEvent.click(card(name), { metaKey: true });
-  expect(screen.getByText('已选 2 张 · ⌘C 复制原图 · ⌥⌘C 复制路径')).toBeInTheDocument();
+  expect(screen.getByText('已选 2 张')).toBeInTheDocument();
 
   fireEvent.contextMenu(card('3.png'));
   fireEvent.click(await screen.findByRole('menuitem', { name: '复制 2 条路径' }));

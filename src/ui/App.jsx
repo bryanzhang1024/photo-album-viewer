@@ -21,7 +21,7 @@ import CosEntityPage from './features/cos/CosEntityPage';
 import CosSetListPage from './features/cos/CosSetListPage';
 import CosSetAlbumPage from './features/cos/CosSetAlbumPage';
 import FavoritesPage from './features/favorites/FavoritesPage';
-import { applyTheme } from './data/settings';
+import useAppTheme from './hooks/useAppTheme';
 import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
 import { isPortableRelativePath } from '../common/path-codec';
@@ -70,6 +70,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const [sources, setSources] = useState([]);
   const [sourceError, setSourceError] = useState('');
   const [viewMode, setViewMode] = useState('grid');
+  const [favoritesViewMode, setFavoritesViewMode] = useState('grid');
   const {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
     searchQuery, setSearchQuery, memoryKey, scrollMemory
@@ -93,16 +94,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (!sidebarManuallyToggled.current) setSidebarCollapsed(false);
   }, [breakpoint]);
 
-  useEffect(() => {
-    applyTheme(settings.theme);
-    if (settings.theme === 'auto' && window.matchMedia) {
-      const media = window.matchMedia('(prefers-color-scheme: light)');
-      const handler = () => applyTheme('auto');
-      media.addEventListener?.('change', handler);
-      return () => media.removeEventListener?.('change', handler);
-    }
-    return undefined;
-  }, [settings.theme]);
+  useAppTheme(settings.theme);
 
   useEffect(() => {
     let alive = true;
@@ -559,7 +551,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       case 'view-list': {
         const mode = command === 'view-grid' ? 'grid' : 'list';
         if (location.kind === 'favorites') {
-          window.dispatchEvent(new CustomEvent('pav:favorites-view-mode', { detail: mode }));
+          setFavoritesViewMode(mode);
         } else {
           changeViewMode(mode);
         }
@@ -611,7 +603,10 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     ? '搜索这个文件夹'
     : location.kind === 'cos-set' ? '搜索这个套图' : '搜索名称、角色、作品';
 
-  const title = titleFor(location, sources);
+  const isFavorites = location.kind === 'favorites';
+  const hasViewToggle = location.kind === 'folder' || isFavorites;
+  const toolbarViewMode = isFavorites ? favoritesViewMode : viewMode;
+  const changeToolbarView = isFavorites ? setFavoritesViewMode : changeViewMode;
 
   const menuItems = useMemo(() => {
     if (!menu) return [];
@@ -691,7 +686,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   return (
     <div className="app">
       <Toolbar
-        title={title}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => {
           // 窄窗里的临时展开/收起不改变宽窗的默认恢复规则。
@@ -703,17 +697,17 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         onBack={goBack}
         onForward={goForward}
         onBackLongPress={openHistoryMenu}
-        right={searchable ? (
+        right={searchable || hasViewToggle ? (
           <>
-            {location.kind === 'folder' ? (
+            {hasViewToggle ? (
               <div className="segmented">
                 <button className="icon-button" type="button" aria-label="图标视图"
-                  aria-pressed={viewMode === 'grid'} onClick={() => changeViewMode('grid')}><GridIcon /></button>
+                  aria-pressed={toolbarViewMode === 'grid'} onClick={() => changeToolbarView('grid')}><GridIcon /></button>
                 <button className="icon-button" type="button" aria-label="列表视图"
-                  aria-pressed={viewMode === 'list'} onClick={() => changeViewMode('list')}><ListIcon /></button>
+                  aria-pressed={toolbarViewMode === 'list'} onClick={() => changeToolbarView('list')}><ListIcon /></button>
               </div>
             ) : null}
-            {(breakpoint === 'compact' || breakpoint === 'small') && !searchExpanded && !searchQuery ? (
+            {searchable && ((breakpoint === 'compact' || breakpoint === 'small') && !searchExpanded && !searchQuery ? (
               <button
                 className="icon-button"
                 type="button"
@@ -738,7 +732,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
                   onChange={(event) => setSearchQuery(event.target.value)}
                 />
               </label>
-            )}
+            ))}
           </>
         ) : null}
       />
@@ -764,6 +758,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
             <FavoritesPage
+              viewMode={favoritesViewMode}
               onOpenFolder={async (item, collection) => {
                 const target = await openFavoriteFolder(collection, item.id);
                 if (!target) throw new Error('收藏位置暂不可用，请刷新后重试');
