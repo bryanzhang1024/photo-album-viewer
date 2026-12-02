@@ -19,6 +19,7 @@ export function isPlainKey(event) {
 }
 
 export function isTrashKey(event) {
+  if (isPlainKey(event) && event.key === 'Delete') return true;
   return event.key === 'Backspace' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 }
 

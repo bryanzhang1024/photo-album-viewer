@@ -339,8 +339,8 @@ describe('文件夹网格 · 多选文件操作', () => {
       fireEvent.contextMenu(card);
       await userEvent.click(screen.getByRole('menuitem', { name: '移到废纸篓' }));
     } else {
-      fireEvent.keyDown(grid, { key: 'Delete' });
       fireEvent.keyDown(grid, { key: 'Backspace' });
+      fireEvent.keyDown(grid, { key: 'Delete', repeat: true });
       fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
       expect(confirm).not.toHaveBeenCalled();
       fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });

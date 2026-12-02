@@ -800,7 +800,7 @@ export default function ImageViewer({
         <button className="icon-button" type="button" aria-label="复制路径" title="复制完整路径（⌥⌘C）" onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
         <button className="icon-button" type="button" aria-label="在 Finder 中显示" title="在访达中显示这张图" onClick={revealCurrent}><RevealIcon /></button>
         <span className="viewer-spacer" />
-        <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="移到废纸篓（⌘⌫，需确认）" onClick={deleteCurrent}><TrashIcon /></button>
+        <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="移到废纸篓（Del / ⌘⌫，需确认）" onClick={deleteCurrent}><TrashIcon /></button>
       </div>
       {notice ? <div className="viewer-toast" role="status">{notice}</div> : null}
     </div>

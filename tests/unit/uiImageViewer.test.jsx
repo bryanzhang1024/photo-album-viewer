@@ -308,15 +308,18 @@ describe('查看器 · Esc 分层与输入', () => {
     expect(calls).toContain('show-in-folder');
   });
 
-  test('裸 Backspace/Delete 不关闭或删除，⌘⌫ 确认一次且不误关', async () => {
+  test('裸 Backspace 不关闭或删除，Del 和 ⌘⌫ 确认一次且不误关', async () => {
     const onClose = renderViewer();
     const confirm = mockConfirmDialog().mockResolvedValue(false);
-    await userEvent.keyboard('{Backspace}{Delete}');
+    await userEvent.keyboard('{Backspace}');
+    fireEvent.keyDown(document.activeElement, { key: 'Delete', repeat: true });
     fireEvent.keyDown(document.activeElement, { key: 'Backspace', metaKey: true, repeat: true });
     expect(confirm).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
+    await userEvent.keyboard('{Delete}');
     expect(confirm).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(onClose).not.toHaveBeenCalled();
   });
 

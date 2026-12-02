@@ -45,9 +45,9 @@ test('no new renderer files bypass the data layer', () => {
   expect([...boundaryViolations]).toEqual([]);
 });
 
-test('browse and viewer help both show ⌘⌫ for trash', () => {
+test('browse and viewer help both show Del / ⌘⌫ for trash', () => {
   for (const shortcut of [SHORTCUTS.trash, SHORTCUTS.viewerTrash]) {
-    expect(shortcut.keys).toBe('⌘⌫');
+    expect(shortcut.keys).toBe('Del / ⌘⌫');
     expect(HELP_GROUPS.flatMap(helpRowsFor)).toContain(shortcut);
   }
 });

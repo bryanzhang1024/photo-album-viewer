@@ -30,7 +30,7 @@ export const SHORTCUTS = {
   copyPath: { keys: '⌥⌘C', label: '复制路径' },
   favorite: { keys: 'C', label: '收藏（文件夹列表）' },
   reveal: { keys: 'O', label: '在 Finder 显示（文件夹列表）' },
-  trash: { keys: '⌘⌫', label: '移到废纸篓' },
+  trash: { keys: 'Del / ⌘⌫', label: '移到废纸篓' },
 
   viewerClose: { keys: 'Esc / ⌘W / Space', label: '关闭（Esc 先关信息面板；Space 用于舞台）' },
   viewerPrev: { keys: '← / A', label: '上一张' },
@@ -45,7 +45,7 @@ export const SHORTCUTS = {
   viewerToolbar: { keys: 'T', label: '显示/隐藏底栏' },
   viewerFavorite: { keys: 'C', label: '收藏' },
   viewerReveal: { keys: 'O', label: '在 Finder 显示' },
-  viewerTrash: { keys: '⌘⌫', label: '移到废纸篓' },
+  viewerTrash: { keys: 'Del / ⌘⌫', label: '移到废纸篓' },
   viewerCopy: { keys: '⌘C / ⌥⌘C', label: '复制文件 / 路径' }
 };
 

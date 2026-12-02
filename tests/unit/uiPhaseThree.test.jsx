@@ -210,7 +210,7 @@ test('列表全选只选照片，裸退格不会删除，⌘⌫ 也不包含文�
     expect(folder).not.toHaveClass('selected');
     expect(other).not.toHaveClass('selected');
     key('Backspace');
-    key('Delete');
+    key('Delete', { repeat: true });
     expect(confirm).not.toHaveBeenCalled();
     await act(async () => key('Backspace', { metaKey: true }));
     const trashed = api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image').map(([, path]) => path);

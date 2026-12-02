@@ -113,7 +113,8 @@ test.each(['⌘⌫', '右键菜单'])('Cos 通过 %s 确认后批量删除并更
     }
   };
   const grid = screen.getByLabelText('文件网格');
-  for (const key of ['Delete', 'Backspace']) fireEvent.keyDown(grid, { key });
+  fireEvent.keyDown(grid, { key: 'Backspace' });
+  fireEvent.keyDown(grid, { key: 'Delete', repeat: true });
   fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
   expect(confirm).not.toHaveBeenCalled();
   trigger();

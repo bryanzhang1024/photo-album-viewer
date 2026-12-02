@@ -90,40 +90,50 @@ beforeEach(() => {
 
 afterEach(() => jest.restoreAllMocks());
 
-test('网格里只有 ⌘⌫ 删除，裸退格、Delete 和按住重复都不触发', async () => {
+test('网格里 Del 和 ⌘⌫ 删除，裸退格和按住重复都不触发', async () => {
   const { invoke } = install();
   const confirm = mockConfirmDialog().mockResolvedValue(true);
   await openLibrary();
   key('Home');
   key('Backspace');
-  key('Delete');
+  key('Delete', { repeat: true });
   key('Backspace', { metaKey: true, repeat: true });
   expect(confirm).not.toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalledWith(CHANNELS.TRASH_IMAGE, expect.anything());
 
-  key('Backspace', { metaKey: true });
-  key('Backspace', { metaKey: true, repeat: true });
+  key('Delete');
+  key('Delete', { repeat: true });
   await waitFor(() => expect(screen.queryByText(photo(0).name)).not.toBeInTheDocument());
   expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.TRASH_IMAGE)).toEqual([
     [CHANNELS.TRASH_IMAGE, '/photos/photo-00.jpg']
   ]);
   expect(confirm).toHaveBeenCalledTimes(1);
+
+  key('Home');
+  key('Backspace', { metaKey: true });
+  await waitFor(() => expect(screen.queryByText(photo(1).name)).not.toBeInTheDocument());
+  expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.TRASH_IMAGE)).toEqual([
+    [CHANNELS.TRASH_IMAGE, '/photos/photo-00.jpg'],
+    [CHANNELS.TRASH_IMAGE, '/photos/photo-01.jpg']
+  ]);
+  expect(confirm).toHaveBeenCalledTimes(2);
 });
 
-test('大图 ⌘⌫ 删除当前图片但不误关查看器；右键直接关闭', async () => {
+test('大图 Del 和 ⌘⌫ 删除当前图片但不误关查看器；右键直接关闭', async () => {
   const { invoke } = install();
   const confirm = mockConfirmDialog().mockResolvedValue(true);
   await openLibrary();
   const viewer = showFirstPhoto();
   key('Backspace');
-  key('Delete');
+  key('Delete', { repeat: true });
   key('Backspace', { metaKey: true, repeat: true });
   expect(confirm).not.toHaveBeenCalled();
 
-  key('Backspace', { metaKey: true });
+  key('Delete');
   await waitFor(() => expect(within(viewer).getByRole('img', { name: photo(1).name })).toBeVisible());
   expect(invoke).toHaveBeenCalledWith(CHANNELS.TRASH_IMAGE, '/photos/photo-00.jpg');
   expect(confirm).toHaveBeenCalledTimes(1);
+
   fireEvent.contextMenu(within(viewer).getByRole('img', { name: photo(1).name }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();

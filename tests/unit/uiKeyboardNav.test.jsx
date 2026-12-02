@@ -111,8 +111,8 @@ describe('P2 列表键盘导航与单键', () => {
     fireEvent.keyDown(window, { key: 'o' });
     await waitFor(() => expect(calls).toContain('show-in-folder'));
 
-    fireEvent.keyDown(window, { key: 'Delete' });
     fireEvent.keyDown(window, { key: 'Backspace' });
+    fireEvent.keyDown(window, { key: 'Delete', repeat: true });
     fireEvent.keyDown(window, { key: 'Backspace', metaKey: true, repeat: true });
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'Backspace', metaKey: true });
