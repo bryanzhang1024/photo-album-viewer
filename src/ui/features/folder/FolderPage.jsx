@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SortAscIcon, SortDescIcon } from '../../icons';
@@ -8,6 +8,7 @@ import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import useSettings from '../../hooks/useSettings';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
+import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 import useMenuCapabilities from '../../hooks/useMenuCapabilities';
 import { adjacentSetStep, isPlainKey, isTrashKey } from '../../hooks/interactionKeys';
 import { handleSelectionKey, ignoreSelectionKey } from '../../hooks/selectionKeys';
@@ -185,15 +186,19 @@ export default function FolderPage({
     .filter(item => item.kind === 'image')
     .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
   [filtered, source.rootPath]);
-  const gridScope = JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction, viewMode]);
+  const gridScope = JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction]);
   const selectedFolder = selectedKey && filtered.find(item => item.kind === 'folder' && item.key === selectedKey);
+  const selectedFile = viewMode === 'list' && filteredOtherFiles.find(file => `file:${file.name}` === selectedKey);
+  const fallbackPath = selectedFolder
+    ? albumImageAbsolutePath(source.rootPath, selectedFolder.relativePath)
+    : selectedFile && albumImageAbsolutePath(source.rootPath, [relativePath, selectedFile.name].filter(Boolean).join('/'));
   const multi = useImageMultiSelection({
     items: selectableImages,
     scopeKey: gridScope,
     fallbackKey: selectedKey,
-    fallbackPath: selectedFolder && albumImageAbsolutePath(source.rootPath, selectedFolder.relativePath),
-    enabled: !viewerOpen,
-    copyFilesEnabled: viewMode === 'grid'
+    fallbackPath,
+    enabled: !viewerOpen && ready,
+    selectAll: viewMode === 'list'
   });
 
   const segments = relativePath.split('/').filter(Boolean);
@@ -285,7 +290,7 @@ export default function FolderPage({
   const canNext = siblingIndex >= 0 && siblingIndex < siblings.length - 1;
 
   useMenuCapabilities({
-    copyPath: ready && Boolean(multi.actionItems.length || selectedFolder),
+    copyPath: ready && Boolean(multi.actionItems.length || fallbackPath),
     previousSet: isAlbum && canPrev,
     nextSet: isAlbum && canNext
   });
@@ -307,9 +312,8 @@ export default function FolderPage({
   }, [applyFavorites]);
 
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
-  const trashSelection = async () => {
+  const trashSelection = async (selected = multi.actionItems) => {
     if (batchInProgress.current) return;
-    const selected = multi.actionItems;
     if (!selected.length || !window.confirm(`将 ${selected.length} 张图片移到废纸篓？`)) return;
 
     batchInProgress.current = true;
@@ -331,10 +335,11 @@ export default function FolderPage({
 
   useEffect(() => { setBatchMessage(''); }, [gridScope]);
 
-  const dragImages = event => {
+  const pathsForImage = item => multi.selectedKeys.has(item.key) ? multi.selectedPaths : [itemAbsolutePath(item)];
+  const dragImages = (event, item) => {
     event.preventDefault();
     if (event.target.closest?.('button') || batchInProgress.current) return;
-    startImageDrag(multi.selectedPaths);
+    startImageDrag(pathsForImage(item));
   };
 
   const folderEntry = {
@@ -387,7 +392,6 @@ export default function FolderPage({
   // 自动刷新：主进程监听当前文件夹，文件增删改名后重扫当前目录
   useEffect(() => {
     const currentRef = { sourceId: source.sourceId, relativePath: relativePath || '' };
-    watchDirectory(currentRef).catch(() => {});
     const api = window.electronAPI;
     let off = null;
     if (typeof api?.on === 'function') {
@@ -405,8 +409,20 @@ export default function FolderPage({
     };
   }, [source.sourceId, relativePath, reload, reloadOtherFiles]);
 
+  // A successful read also re-arms a watcher that died while a disk was offline.
+  useEffect(() => {
+    if (status === 'error') {
+      watchDirectory(null).catch(() => {});
+    } else if (ready && snapshotSourceId === source.sourceId && snapshotPath === relativePath) {
+      watchDirectory({ sourceId: source.sourceId, relativePath }).catch(() => {});
+    }
+  }, [ready, snapshot, snapshotSourceId, snapshotPath, source.sourceId, relativePath, status]);
+
   useEffect(() => {
     const onRefresh = () => {
+      // Force a new watch after an explicit refresh as well: some volumes reconnect
+      // at the same path without reporting a watcher error for the old mount.
+      watchDirectory(null).catch(() => {});
       reload();
       reloadOtherFiles();
     };
@@ -418,6 +434,18 @@ export default function FolderPage({
     setSelectedKey(key);
     setScrollRequest({ scope: gridScope, index, align: 'nearest' });
   };
+
+  const scrollMemory = useContext(ScrollMemoryContext);
+  const previousView = useRef(viewMode);
+  useLayoutEffect(() => {
+    if (previousView.current === viewMode) return;
+    const visibleAnchor = scrollMemory?.[previousView.current]?.anchor;
+    previousView.current = viewMode;
+    const selectedIndex = rowKeys.indexOf(multi.actionItems[0]?.key || selectedKey);
+    const anchorIndex = rowKeys.indexOf(visibleAnchor);
+    const index = selectedIndex >= 0 ? selectedIndex : anchorIndex;
+    setScrollRequest(index < 0 ? null : { scope: gridScope, index, align: selectedIndex >= 0 ? 'nearest' : 'start' });
+  }, [viewMode, multi.actionItems, selectedKey, rowKeys, gridScope, scrollMemory]);
 
   const closeViewer = (lastIndex) => {
     setViewerIndex(null);
@@ -437,9 +465,7 @@ export default function FolderPage({
     const onKey = (event) => {
       if (viewerOpen || !ready || menu || ignoreSelectionKey(event)) return;
       if (isTrashKey(event)) {
-        const canTrash = multi.actionItems.length
-          && (!multi.selectedKeys.size || document.activeElement?.closest?.('.image-selection-grid'));
-        if (canTrash) {
+        if (multi.actionItems.length) {
           event.preventDefault();
           if (!event.repeat) void trashSelection();
         }
@@ -564,14 +590,17 @@ export default function FolderPage({
     </>
   );
 
+  const openMenu = (event, item) => setMenu({ point: { x: event.clientX, y: event.clientY }, item });
   const buildMenuItems = (item) => {
     if (!item) return [];
     const absolutePath = itemAbsolutePath(item);
-    const paths = multi.selectedPaths.length >= 2 && multi.selectedKeys.has(item.key)
-      ? multi.selectedPaths : [absolutePath];
+    const paths = pathsForImage(item);
     const favoritedNow = isItemFavorited(item);
     const items = [
-      { key: 'open', label: '打开', onSelect: () => handleOpen(item) }
+      { key: 'open', label: '打开', onSelect: () => {
+        if (item.kind === 'file') openExternal(absolutePath).catch(reason => window.alert(reason.message));
+        else handleOpen(item);
+      } }
     ];
     if (item.kind === 'folder') {
       items.push(
@@ -601,11 +630,11 @@ export default function FolderPage({
         label: paths.length > 1 ? `复制 ${paths.length} 条路径` : '复制路径',
         onSelect: () => multi.copyPathsToClipboard(paths)
       },
-      {
+      ...(item.kind === 'file' ? [] : [{
         key: 'favorite',
         label: favoritedNow ? '取消收藏' : '添加到收藏',
         onSelect: () => toggleItemFavorite(item)
-      },
+      }]),
       {
         key: 'reveal',
         label: '在 Finder 中显示',
@@ -614,8 +643,14 @@ export default function FolderPage({
         }
       }
     );
-    if (viewMode === 'grid' && multi.actionItems.some(selected => selected.key === item.key)) {
-      items.push({ key: 'trash-selection', label: '移到废纸篓', onSelect: trashSelection });
+    if (item.kind === 'image') {
+      items.splice(1, 0, {
+        key: 'copy-image',
+        label: paths.length > 1 ? `复制 ${paths.length} 张原图` : '复制原图',
+        onSelect: () => multi.copyFilesToClipboard(paths)
+      });
+      const selected = multi.selectedKeys.has(item.key) ? multi.actionItems : [{ key: item.key, path: absolutePath }];
+      items.push({ key: 'trash-selection', label: '移到废纸篓', onSelect: () => trashSelection(selected) });
     }
     return items;
   };
@@ -680,12 +715,9 @@ export default function FolderPage({
                 coverMode={settings.folderCoverMode}
                 favorited={isItemFavorited(item)}
                 onClick={handleGridClick}
-                onDragStart={item.kind === 'image' && multi.selectedKeys.has(item.key) ? dragImages : undefined}
+                onDragStart={item.kind === 'image' ? dragImages : undefined}
                 onToggleFavorite={toggleItemFavorite}
-                onContextMenu={(event, target) => setMenu({
-                  point: { x: event.clientX, y: event.clientY },
-                  item: target
-                })}
+                onContextMenu={openMenu}
               />
             )}
           />
@@ -696,7 +728,13 @@ export default function FolderPage({
             scrollToIndex={scrollRequest?.scope === gridScope ? scrollRequest : null}
             otherFiles={filteredOtherFiles}
             rootPath={source.rootPath}
-            selectedKey={selectedKey}
+            selectedKey={multi.selectedKeys.size ? '' : selectedKey}
+            selectedKeys={multi.selectedKeys}
+            isItemFavorited={isItemFavorited}
+            onToggleFavorite={toggleItemFavorite}
+            onContextMenu={openMenu}
+            onDragStart={dragImages}
+            relativePath={relativePath}
             isPhotoLayer={isAlbum}
             sort={sortState}
             onSort={(field) => {
@@ -707,7 +745,12 @@ export default function FolderPage({
               setSortState(next);
               setFolderSort(source.sourceId, relativePath, next);
             }}
-            onSelect={(item) => {
+            onSelect={(item, event) => {
+              setBatchMessage('');
+              if (multi.handleClick(item.key, event)) {
+                setSelectedKey('');
+                return;
+              }
               multi.clear();
               setSelectedKey(item.key);
             }}

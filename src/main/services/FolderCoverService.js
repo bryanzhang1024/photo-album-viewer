@@ -4,10 +4,8 @@ const { isPortableRelativePath, splitPortableRelativePath } = require('../../com
 
 const CACHE_TTL_MS = 60_000;
 
-const IMAGE_EXTENSIONS = new Set([
-  '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp',
-  '.heic', '.heif', '.avif', '.tif', '.tiff'
-]);
+const { SUPPORTED_FORMATS } = require('./FileSystemService');
+const IMAGE_EXTENSIONS = new Set(SUPPORTED_FORMATS);
 
 /**
  * 文件夹封面取样：给「自己没图、但更深层有图」的文件夹找几张封面。

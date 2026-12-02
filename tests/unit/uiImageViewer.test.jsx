@@ -380,76 +380,108 @@ describe('查看器 · Esc 分层与输入', () => {
   });
 });
 
-describe('查看器 · 左键单击逐级放大（恢复旧版手势）', () => {
+describe('查看器 · 单击逐级放大与双击实际像素', () => {
   const viewerOf = () => screen.getByRole('dialog', { name: '大图查看器' });
   const stageOf = () => viewerOf().querySelector('.viewer-stage');
   const zoomText = () => viewerOf().querySelector('.viewer-zoom').textContent;
-  const clickStage = () => {
-    fireEvent.mouseDown(stageOf(), { button: 0, clientX: 200, clientY: 200 });
-    fireEvent.mouseUp(stageOf(), { button: 0, clientX: 200, clientY: 200 });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 600, height: 400
+    });
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  const advance = (ms = 300) => act(() => jest.advanceTimersByTime(ms));
+  const clickStage = (detail = 1) => {
+    fireEvent.mouseDown(stageOf(), { button: 0, clientX: 300, clientY: 200, detail });
+    fireEvent.mouseUp(stageOf(), { button: 0, clientX: 300, clientY: 200, detail });
   };
-  // 等收藏读取这条异步链落定，避免测试结束后的 setState 落在 act 外
-  const renderSettled = async () => {
+  const renderSettled = async (width = 600, height = 400) => {
     renderViewer();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const image = viewerOf().querySelector('.viewer-image');
+    Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } });
+    await act(async () => fireEvent.load(image));
   };
 
-  test('单击一次放大一档：100% → 120%', async () => {
+  test('单击一次放大一档：适应 → 120%', async () => {
     await renderSettled();
-    expect(zoomText()).toBe('100%');
+    expect(zoomText()).toBe('适应');
     clickStage();
+    expect(zoomText()).toBe('适应');
+    advance();
     expect(zoomText()).toBe('120%');
   });
 
   test('连续单击继续变大：三下到 173%', async () => {
     await renderSettled();
-    clickStage();
-    clickStage();
-    clickStage();
+    for (let count = 0; count < 3; count += 1) {
+      clickStage();
+      advance();
+    }
     expect(zoomText()).toBe('173%');
   });
 
-  test('拖动超过 5px 只平移，不放大', async () => {
-    await renderSettled();
-    const image = () => viewerOf().querySelector('.viewer-image');
+  test('双击不会额外单击放大，并可回到适应窗口', async () => {
+    await renderSettled(1200, 800);
+    const image = viewerOf().querySelector('.viewer-image');
+    clickStage();
+    clickStage(2);
+    fireEvent.doubleClick(image, { clientX: 300, clientY: 200 });
+    advance();
+    expect(zoomText()).toBe('100%');
+    expect(image.style.width).toBe('1200px');
+    fireEvent.doubleClick(image, { clientX: 300, clientY: 200 });
+    expect(zoomText()).toBe('适应');
+    expect(image.style.width).toBe('600px');
+  });
 
+  test('适应窗口时拖动不会把图片拖出中心，也不放大', async () => {
+    await renderSettled();
     fireEvent.mouseDown(stageOf(), { button: 0, clientX: 200, clientY: 200 });
     fireEvent.mouseMove(stageOf(), { clientX: 260, clientY: 200 });
     fireEvent.mouseUp(stageOf(), { button: 0, clientX: 260, clientY: 200 });
-
-    expect(zoomText()).toBe('100%');
-    expect(image().style.transform).toContain('translate(60px, 0px)');
+    advance();
+    expect(zoomText()).toBe('适应');
+    expect(viewerOf().querySelector('.viewer-image').style.transform).toContain('translate(0px, 0px)');
   });
 
   test('点在左右翻页箭头上只翻页，不放大', async () => {
     await renderSettled();
     const next = screen.getByRole('button', { name: '下一张' });
-
     fireEvent.mouseDown(next, { button: 0, clientX: 600, clientY: 300 });
     fireEvent.mouseUp(next, { button: 0, clientX: 600, clientY: 300 });
     fireEvent.click(next);
-
-    await waitFor(() => expect(screen.getAllByText(/2 \/ 3/).length).toBeGreaterThan(0));
-    expect(zoomText()).toBe('100%');
+    advance();
+    expect(screen.getByText(/2 \/ 3/)).toBeInTheDocument();
+    expect(zoomText()).toBe('适应');
   });
 
   test('放大到上限 800% 后继续单击不再变大', async () => {
     await renderSettled();
-    for (let i = 0; i < 15; i += 1) clickStage();
+    for (let count = 0; count < 15; count += 1) {
+      clickStage();
+      advance();
+    }
     expect(zoomText()).toBe('800%');
   });
 
   test('长按超过 200ms 不算单击，不放大', async () => {
     await renderSettled();
     fireEvent.mouseDown(stageOf(), { button: 0, clientX: 200, clientY: 200 });
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    advance(260);
     fireEvent.mouseUp(stageOf(), { button: 0, clientX: 200, clientY: 200 });
-    expect(zoomText()).toBe('100%');
+    advance();
+    expect(zoomText()).toBe('适应');
   });
 
   test('＋/－ 按钮与单击同一档：＋ 到 120%，－ 回 100%', async () => {
     await renderSettled();
-    await userEvent.keyboard('t');
+    fireEvent.keyDown(window, { key: 't' });
     fireEvent.click(screen.getByRole('button', { name: '放大' }));
     expect(zoomText()).toBe('120%');
     fireEvent.click(screen.getByRole('button', { name: '缩小' }));

@@ -71,29 +71,55 @@ body.viewer-open {
   background: #0b0b0d;
 }
 
-.viewer-image {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  transition: transform 0.08s ease-out;
-}
-
-.viewer-pair {
+.viewer-pages {
   position: absolute;
   inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  width: 100%;
-  height: 100%;
 }
 
-.viewer-pair img {
-  max-width: 48.5%;
-  max-height: 100%;
+.viewer-pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.viewer-pane.active::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.viewer-pane img {
+  position: absolute;
   object-fit: contain;
-  transition: transform 0.08s ease-out;
+  max-width: none;
+  max-height: none;
+}
+
+.viewer-pages.loading {
+  opacity: 0;
+}
+
+.viewer-previous {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.viewer-loading {
+  position: absolute;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: #222226;
+  color: var(--text);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 .viewer-nav {
@@ -141,7 +167,8 @@ body.viewer-open {
   top: 46px;
   right: 0;
   bottom: 64px;
-  width: 300px;
+  width: min(300px, 42vw);
+  user-select: text;
   padding: 14px 16px;
   background: rgba(26, 26, 28, 0.96);
   border-left: 1px solid var(--separator-strong);
@@ -159,7 +186,7 @@ body.viewer-open {
 .viewer-info dl {
   margin: 0;
   display: grid;
-  grid-template-columns: 72px 1fr;
+  grid-template-columns: minmax(0, 72px) minmax(0, 1fr);
   gap: 8px 10px;
 }
 
@@ -238,23 +265,7 @@ body.viewer-open {
   font-size: 12.5px;
 }
 
-/* 默认贴合窗口：小图放大、大图缩小，100% 即「适应窗口」 */
-/* 用绝对定位铺满舞台：grid/flex 里百分比高度会退化成 auto，导致大图溢出被裁 */
-.viewer-image {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-}
-
-.viewer-pair img {
-  width: 48.5%;
-  height: 100%;
-  max-width: 48.5%;
-  max-height: 100%;
-}
+.vi-copy { margin-left: 4px; }
 
 .viewer-bar {
   transition: opacity 0.18s ease, transform 0.18s ease;

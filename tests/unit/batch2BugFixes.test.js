@@ -338,7 +338,7 @@ test('viewer resets transforms and releases a broken right pane after deletion',
   fireEvent.keyDown(window, { key: 'e' });
   fireEvent.error(screen.getByAltText(photos[1].name));
   await act(async () => fireEvent.keyDown(window, { key: 'Backspace', metaKey: true }));
-  expect(screen.getByAltText(photos[2].name)).toHaveStyle({ transform: 'translate(0px, 0px) scale(1) rotate(0deg)' });
+  expect(screen.getByAltText(photos[2].name)).toHaveStyle({ transform: 'translate(0px, 0px) rotate(0deg)' });
 });
 
 test.each(['Cos', 'favorites page', 'viewer'])('%s ignores old LOAD and broadcast snapshots', async (consumer) => {

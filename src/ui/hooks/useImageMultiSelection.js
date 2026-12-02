@@ -5,7 +5,7 @@ import { isEditable, OVERLAY_SELECTOR } from './interactionKeys';
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
 export default function useImageMultiSelection({
-  items, scopeKey, fallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true
+  items, scopeKey, fallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true, selectAll = false
 }) {
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [message, setMessage] = useState('');
@@ -42,7 +42,7 @@ export default function useImageMultiSelection({
     setMessage('');
     if (event.shiftKey) {
       const to = items.findIndex(item => item.key === key);
-      const from = items.findIndex(item => item.key === anchor.current);
+      const from = items.findIndex(item => item.key === (anchor.current ?? fallbackKey));
       setSelectedKeys(new Set(items.slice(from < 0 ? to : Math.min(from, to), Math.max(from, to) + 1).map(item => item.key)));
       if (from < 0) anchor.current = key;
     } else {
@@ -55,7 +55,7 @@ export default function useImageMultiSelection({
       anchor.current = key;
     }
     return true;
-  }, [enabled, items, selectableKeys]);
+  }, [enabled, fallbackKey, items, selectableKeys]);
 
   const setBoxSelection = useCallback(keys => {
     const valid = keys.filter(key => selectableKeys.has(key));
@@ -89,6 +89,28 @@ export default function useImageMultiSelection({
   const copyPathsToClipboard = useCallback(paths => copyToClipboard(paths, true), [copyToClipboard]);
 
   useEffect(() => {
+    if (!enabled || !selectAll) return undefined;
+    const onSelectAll = event => {
+      if (event.defaultPrevented || !items.length || isEditable(event.target) || isEditable(document.activeElement)
+        || document.querySelector(OVERLAY_SELECTOR)) return;
+      event.preventDefault();
+      setBoxSelection(items.map(item => item.key));
+    };
+    const onKey = event => {
+      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.isComposing
+        && event.key.toLowerCase() === 'a') onSelectAll(event);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pav:select-all-images', onSelectAll);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pav:select-all-images', onSelectAll);
+    };
+  }, [enabled, items, selectAll, setBoxSelection]);
+
+  const copyFilesToClipboard = useCallback(paths => copyToClipboard(paths, false), [copyToClipboard]);
+
+  useEffect(() => {
     if (!enabled) return undefined;
     const canCopy = event => !isEditable(document.activeElement) && !isEditable(event.target)
       && !document.querySelector(OVERLAY_SELECTOR);
@@ -117,6 +139,6 @@ export default function useImageMultiSelection({
 
   return {
     scopeKey, selectedKeys, selectableKeys, selectedPaths, actionItems, message,
-    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear, copyPathsToClipboard
+    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear, copyPathsToClipboard, copyFilesToClipboard
   };
 }

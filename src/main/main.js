@@ -149,8 +149,7 @@ const thumbnailProtocolStats = {
 
 const THUMBNAIL_PROTOCOL_PREFIX = 'thumbnail-protocol://';
 const LOCAL_IMAGE_PROTOCOL_PREFIX = 'local-image-protocol://';
-const LOCAL_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.jfif', '.tif', '.tiff', '.heic', '.heif', '.avif']);
-const DELETE_IMAGE_EXTENSIONS = new Set(FileSystemService.SUPPORTED_FORMATS || ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']);
+const LOCAL_IMAGE_EXTENSIONS = new Set(FileSystemService.SUPPORTED_FORMATS);
 const APPROVED_ROOTS_FILE = path.join(app.getPath('userData'), 'approved-roots-v3.json');
 // 仅当测试进程显式设置该变量时才注入；生产环境不会有这个变量
 function normalizeAbsolutePath(inputPath) {
@@ -1067,6 +1066,19 @@ ipcMain.handle(CHANNELS.SHOW_IN_FOLDER, async (event, filePath) => {
   }
 });
 
+ipcMain.handle(CHANNELS.GET_IMAGE_METADATA, async (event, filePath) => {
+  try {
+    const target = normalizeAbsolutePath(filePath);
+    if (!target || !LOCAL_IMAGE_EXTENSIONS.has(path.extname(target).toLowerCase())
+      || !(await assertApprovedPath(target))) return { success: false };
+    const { readImageMetadata } = require('./services/ImageMetadataService');
+    return { success: true, metadata: await readImageMetadata(target) };
+  } catch {
+    // Not all formats Electron renders have a metadata decoder in sharp.
+    return { success: false };
+  }
+});
+
 // 将图片移到系统废纸篓
 ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
   try {
@@ -1089,7 +1101,7 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
     }
 
     const extension = path.extname(normalizedPath).toLowerCase();
-    if (!DELETE_IMAGE_EXTENSIONS.has(extension)) {
+    if (!LOCAL_IMAGE_EXTENSIONS.has(extension)) {
       return { success: false, error: '不支持删除此文件类型' };
     }
 

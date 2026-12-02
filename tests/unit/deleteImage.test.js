@@ -48,6 +48,13 @@ describe('trash image IPC', () => {
     }
   });
 
+  test.each(['tif', 'tiff', 'jfif'])('moves .%s files to the trash', async extension => {
+    const { electron } = setupMainProcess();
+    const target = '/photos/trip/image.' + extension;
+    expect(await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, target)).toMatchObject({ success: true });
+    expect(electron.shell.trashItem).toHaveBeenCalledWith(target);
+  });
+
   test('rejects a non-image file before moving it to trash', async () => {
     const { electron } = setupMainProcess();
 

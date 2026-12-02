@@ -266,7 +266,7 @@ export default function CosSetAlbumPage({
     items: selectableImages,
     scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
     fallbackKey: selectedKey,
-    enabled: !viewerOpen
+    enabled: !viewerOpen && !menu && !error
   });
   useMenuCapabilities({
     copyPath: Boolean(multi.actionItems.length),
@@ -436,6 +436,8 @@ export default function CosSetAlbumPage({
     };
     return [
       { key: 'open', label: '打开', onSelect: () => openPhoto(card) },
+      { key: 'copy-image', label: paths.length > 1 ? `复制 ${paths.length} 张原图` : '复制原图',
+        onSelect: () => multi.copyFilesToClipboard(paths) },
       {
         key: 'copy-path',
         label: paths.length > 1 ? `复制 ${paths.length} 条路径` : '复制路径',
@@ -517,11 +519,11 @@ export default function CosSetAlbumPage({
                     point: { x: event.clientX, y: event.clientY },
                     card
                   })}
-                  onDragStart={multi.selectedKeys.has(card.key) ? event => {
+                  onDragStart={event => {
                     event.preventDefault();
                     if (event.target.closest?.('button') || batchInProgress.current) return;
-                    startImageDrag(multi.selectedPaths);
-                  } : undefined}
+                    startImageDrag(multi.selectedKeys.has(card.key) ? multi.selectedPaths : [image.path]);
+                  }}
                 />
               );
             }}
