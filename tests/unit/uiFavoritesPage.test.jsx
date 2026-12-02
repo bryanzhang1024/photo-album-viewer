@@ -45,11 +45,11 @@ describe('收藏页', () => {
     await screen.findByText('收藏的文件夹');
 
     await userEvent.click(screen.getByRole('button', { name: /图片/ }));
-    await waitFor(() => expect(container.querySelector('.card-grid')).toBeTruthy());
+    await waitFor(() => expect(container.querySelector('.vg-row')).toBeTruthy());
 
     rerender(<FavoritesPage viewMode="list" />);
     await waitFor(() => expect(container.querySelectorAll('.fav-row').length).toBe(1));
-    expect(container.querySelector('.card-grid')).toBeNull();
+    expect(container.querySelector('.vg-row')).toBeNull();
   });
 
   test('收藏页可切换排序字段与方向', async () => {
@@ -291,22 +291,32 @@ describe('收藏页', () => {
 });
 
 
-test.each(['grid', 'list'])('收藏 %s 退出查看器时高亮并滚回最后浏览的图片', async (viewMode) => {
+test.each(['grid', 'list'])('收藏 %s 退出查看器可跳回已离开渲染窗口的照片', async (viewMode) => {
   installMock();
-  const invoke = window.electronAPI.invoke.getMockImplementation();
-  const images = [...DATA.images, { id: 'i2', path: '/A/x/2.jpg', name: '2.jpg', addedAt: 0 }];
-  window.electronAPI.invoke.mockImplementation((channel) => (
-    channel === 'load-favorites' ? Promise.resolve({ ...DATA, images }) : invoke(channel)
-  ));
-  const { container } = render(<FavoritesPage viewMode={viewMode} />);
-  await userEvent.click(await screen.findByRole('button', { name: /单张图片/ }));
-  const first = (await screen.findByText('1.jpg')).closest('[data-key]');
-  const second = container.querySelector('[data-key="i2"]');
-  second.scrollIntoView = jest.fn();
-  if (viewMode === 'grid') await userEvent.click(first);
-  else await userEvent.dblClick(first);
-  expect(await screen.findByRole('dialog', { name: '大图查看器' })).toBeInTheDocument();
-  await userEvent.keyboard('{ArrowRight}{Escape}');
-  expect(second).toHaveClass('selected');
-  expect(second.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  const dimension = (name, value) => jest.spyOn(HTMLElement.prototype, name, 'get').mockReturnValue(value);
+  const mocks = [dimension('clientWidth', 800), dimension('clientHeight', 340), dimension('scrollHeight', 12000)];
+  try {
+    const invoke = window.electronAPI.invoke.getMockImplementation();
+    const images = Array.from({ length: 120 }, (_, index) => ({
+      id: 'i' + index, path: '/A/x/' + index + '.jpg', name: index + '.jpg', addedAt: index
+    }));
+    window.electronAPI.invoke.mockImplementation((channel) => (
+      channel === 'load-favorites' ? Promise.resolve({ ...DATA, images }) : invoke(channel)
+    ));
+    const { container } = render(<FavoritesPage viewMode={viewMode} />);
+    await userEvent.click(await screen.findByRole('button', { name: /单张图片/ }));
+    const first = (await screen.findByText('119.jpg')).closest('[data-key]');
+    expect(container.querySelector('[data-key="i0"]')).toBeNull();
+    if (viewMode === 'grid') await userEvent.click(first);
+    else await userEvent.dblClick(first);
+    const viewer = await screen.findByRole('dialog', { name: '大图查看器' });
+    await userEvent.keyboard('{ArrowLeft}{Escape}');
+    expect(viewer).not.toBeInTheDocument();
+    expect(await screen.findByText('0.jpg')).toHaveTextContent('0.jpg');
+    expect(container.querySelector('[data-key="i0"]')).toHaveClass('selected');
+    const scroller = screen.getByLabelText(viewMode === 'grid' ? '文件网格' : '收藏列表');
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+  } finally {
+    mocks.forEach(mock => mock.mockRestore());
+  }
 });

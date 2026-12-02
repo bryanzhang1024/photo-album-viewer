@@ -41,8 +41,8 @@ function registerClipboardIpc({ ipcMain, assertApprovedPath, normalizeAbsolutePa
         if (seen.has(targetPath)) continue;
         if (!(await assertApprovedPath(targetPath))) throw new Error('访问路径不在已授权照片目录范围内');
         const stat = await fs.promises.stat(targetPath);
-        if (!stat.isDirectory() && !(stat.isFile() && localImageExtensions.has(path.extname(targetPath).toLowerCase()))) {
-          throw new Error('只支持图片文件和文件夹');
+        if (!stat.isDirectory() && !stat.isFile()) {
+          throw new Error('只支持文件和文件夹');
         }
         seen.add(targetPath);
       }
@@ -57,31 +57,37 @@ function registerClipboardIpc({ ipcMain, assertApprovedPath, normalizeAbsolutePa
     }
   });
 
-  // 一次写入原始文件列表，逐项授权和核验完成前不触碰系统剪贴板。
+  // Validate the complete batch before touching the pasteboard. File references
+  // do not require Electron to be able to decode the source pixels.
+  async function writeImageFiles(inputPaths, request, { single = false } = {}) {
+    if (process.platform !== 'darwin' && !single) throw new Error('批量复制原始图片文件目前仅支持 macOS');
+    if (!Array.isArray(inputPaths) || !inputPaths.length) throw new Error('请先选择图片');
+    const seen = new Set();
+    for (const input of inputPaths) {
+      const filePath = normalizeAbsolutePath(input);
+      if (!filePath) throw new Error('图片路径必须是绝对路径');
+      if (seen.has(filePath)) continue;
+      if (!(await assertApprovedPath(filePath))) throw new Error('访问路径不在已授权照片目录范围内');
+      if (!localImageExtensions.has(path.extname(filePath).toLowerCase())) throw new Error('不支持此图片文件类型');
+      if (!(await fs.promises.stat(filePath)).isFile()) throw new Error('目标不是图片文件');
+      await fs.promises.access(filePath, fs.constants.R_OK);
+      seen.add(filePath);
+    }
+    const filePaths = [...seen];
+    if (request !== clipboardWriteRequest) throw new Error('复制已被较新的操作替代');
+    const { clipboard } = require('electron');
+    clipboard.clear();
+    const written = process.platform === 'darwin'
+      ? clipboard.writeBuffer('NSFilenamesPboardType', Buffer.from(createPlistArray(filePaths), 'utf8'))
+      : clipboard.writeText(filePaths[0]);
+    if (written === false) throw new Error('未能写入系统剪贴板');
+    return filePaths;
+  }
+
   ipcMain.handle(CHANNELS.COPY_IMAGES_TO_CLIPBOARD, async (event, inputPaths) => {
     const request = ++clipboardWriteRequest;
     try {
-      if (process.platform !== 'darwin') throw new Error('批量复制原始图片文件目前仅支持 macOS');
-      if (!Array.isArray(inputPaths) || inputPaths.length === 0) throw new Error('请先选择图片');
-      const filePaths = [];
-      const seen = new Set();
-      for (const input of inputPaths) {
-        const filePath = normalizeAbsolutePath(input);
-        if (!filePath) throw new Error('图片路径必须是绝对路径');
-        if (seen.has(filePath)) continue;
-        if (!(await assertApprovedPath(filePath))) throw new Error('访问路径不在已授权照片目录范围内');
-        if (!localImageExtensions.has(path.extname(filePath).toLowerCase())) throw new Error('不支持此图片文件类型');
-        const stat = await fs.promises.stat(filePath);
-        if (!stat.isFile()) throw new Error('目标不是图片文件');
-        await fs.promises.access(filePath, fs.constants.R_OK);
-        seen.add(filePath);
-        filePaths.push(filePath);
-      }
-      const { clipboard } = require('electron');
-      const buffer = Buffer.from(createPlistArray(filePaths), 'utf8');
-      if (request !== clipboardWriteRequest) throw new Error('复制已被较新的操作替代');
-      clipboard.clear();
-      clipboard.writeBuffer('NSFilenamesPboardType', buffer);
+      const filePaths = await writeImageFiles(inputPaths, request);
       return { success: true, count: filePaths.length, filePaths };
     } catch (error) {
       console.error('批量复制图片失败:', error);
@@ -94,6 +100,16 @@ function registerClipboardIpc({ ipcMain, assertApprovedPath, normalizeAbsolutePa
     const request = ++clipboardWriteRequest;
     try {
       const { clipboard, nativeImage } = require('electron');
+      if (mode === 'file') {
+        const [copiedPath] = await writeImageFiles([filePath], request, { single: true });
+        return {
+          success: true,
+          filePath: copiedPath,
+          mode,
+          platform: process.platform,
+          formats: clipboard.availableFormats()
+        };
+      }
 
       const isAllowed = await assertApprovedPath(filePath);
       if (!isAllowed) {
@@ -113,39 +129,7 @@ function registerClipboardIpc({ ipcMain, assertApprovedPath, normalizeAbsolutePa
         throw new Error('无法读取图片文件');
       }
 
-      const normalizedMode = mode === 'file' ? 'file' : 'image';
       if (request !== clipboardWriteRequest) throw new Error('复制已被较新的操作替代');
-
-      if (normalizedMode === 'file') {
-        // 写入文件引用，便于聊天工具保留原始文件名和后缀
-        if (process.platform === 'darwin') {
-          clipboard.clear();
-
-          // Match macOS file pasteboard data closely so web upload targets treat it as a file.
-          const fileReferenceFormats = [
-            ['NSFilenamesPboardType', Buffer.from(createPlistArray([filePath]), 'utf8')]
-          ];
-
-          for (const [format, buffer] of fileReferenceFormats) {
-            try {
-              clipboard.writeBuffer(format, buffer);
-            } catch (error) {
-              console.warn(`写入 ${format} 失败:`, error?.message || error);
-            }
-          }
-        } else {
-          clipboard.clear();
-          clipboard.writeText(filePath);
-        }
-
-        return {
-          success: true,
-          filePath,
-          mode: normalizedMode,
-          platform: process.platform,
-          formats: clipboard.availableFormats()
-        };
-      }
 
       const pngBuffer = image.toPNG();
       const pngImage = nativeImage.createFromBuffer(pngBuffer);
@@ -161,7 +145,7 @@ function registerClipboardIpc({ ipcMain, assertApprovedPath, normalizeAbsolutePa
       return {
         success: true,
         filePath,
-        mode: normalizedMode,
+        mode: 'image',
         platform: process.platform,
         formats: clipboard.availableFormats(),
         hasImage: !clipboard.readImage().isEmpty()

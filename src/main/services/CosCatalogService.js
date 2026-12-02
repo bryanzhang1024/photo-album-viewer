@@ -84,7 +84,7 @@ class CosCatalogService {
   constructor(options = {}) {
     this.fs = options.fs || fs.promises;
     this.supportedFormats = new Set(
-      (options.supportedFormats || [...SUPPORTED_FORMATS, '.jfif', '.tif', '.tiff', '.heic', '.heif', '.avif']).map((extension) => extension.toLowerCase())
+      (options.supportedFormats || SUPPORTED_FORMATS).map((extension) => extension.toLowerCase())
     );
     this.reset();
   }

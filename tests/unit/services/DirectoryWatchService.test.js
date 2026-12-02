@@ -69,3 +69,31 @@ describe('DirectoryWatchService', () => {
     expect(failing.watch('wc:2', '/Photos/a', onChange)).toBe(false);
   });
 });
+
+test('断开会通知页面重读，重新挂载同一路径后继续监听文件变动', () => {
+  jest.useFakeTimers();
+  try {
+    const before = createFakeWatch();
+    const after = createFakeWatch();
+    const fsWatch = jest.fn().mockImplementationOnce(before.fsWatch).mockImplementationOnce(after.fsWatch);
+    const service = createDirectoryWatchService({ fsWatch });
+    const changed = jest.fn();
+    service.watch('wc:1', '/Volumes/Photos', changed);
+    before.watcher.trigger();
+    before.watcher.listeners.error(new Error('volume disconnected'));
+    expect(before.watcher.closed).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(400);
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    expect(service.watch('wc:1', '/Volumes/Photos', changed)).toBe(true);
+    expect(service.watch('wc:1', '/Volumes/Photos', changed)).toBe(true);
+    expect(fsWatch).toHaveBeenCalledTimes(2);
+    after.watcher.trigger();
+    jest.advanceTimersByTime(400);
+    expect(changed).toHaveBeenCalledTimes(2);
+    service.closeAll();
+  } finally {
+    jest.useRealTimers();
+  }
+});

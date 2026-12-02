@@ -384,7 +384,7 @@ describe('文件夹网格 · 多选文件操作', () => {
     }
   });
 
-  test('从已选缩略图拖出整批，未选缩略图不可拖出', async () => {
+  test('从已选缩略图拖出整批，未选缩略图只拖出自己', async () => {
     const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg', '3.jpg'] }) });
     window.electronAPI.send = (channel, payload) => calls.push([channel, payload]);
     renderPage();
@@ -395,12 +395,14 @@ describe('文件夹网格 · 多选文件操作', () => {
     const selectedCover = card('2.jpg').querySelector('.grid-card-cover');
     const unselectedCover = card('3.jpg').querySelector('.grid-card-cover');
     expect(selectedCover).toHaveAttribute('draggable', 'true');
-    expect(unselectedCover).not.toHaveAttribute('draggable');
+    expect(unselectedCover).toHaveAttribute('draggable', 'true');
     fireEvent(selectedCover, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
     fireEvent.dragStart(selectedCover);
+    fireEvent(unselectedCover, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
     fireEvent.dragStart(unselectedCover);
     expect(calls.filter(([channel]) => channel === 'drag-images')).toEqual([
-      ['drag-images', ['/A/1.jpg', '/A/2.jpg']]
+      ['drag-images', ['/A/1.jpg', '/A/2.jpg']],
+      ['drag-images', ['/A/3.jpg']]
     ]);
   });
 });

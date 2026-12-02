@@ -104,3 +104,28 @@
   margin-top: 5px;
   color: var(--text-dimmer);
 }
+
+.folder-row .row-heart {
+  flex: none;
+  margin-left: auto;
+  margin-right: 4px;
+  opacity: 0;
+}
+
+.folder-row:hover .row-heart,
+.folder-row:focus-within .row-heart,
+.folder-row .row-heart.favorited {
+  opacity: 1;
+}
+
+.folder-row .row-heart svg {
+  color: inherit;
+}
+
+.folder-row .row-heart.favorited svg {
+  fill: currentColor;
+}
+
+.image-selection-list {
+  user-select: none;
+}

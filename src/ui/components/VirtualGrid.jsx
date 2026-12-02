@@ -291,7 +291,7 @@ export default function VirtualGrid({
         const el = event.currentTarget;
         el.focus({ preventScroll: true });
         const cover = target.closest?.('.grid-card-cover');
-        if (cover && selection.selectedKeys.has(cover.closest('.grid-card')?.dataset.key)) return;
+        if (cover?.draggable || (cover && selection.selectedKeys.has(cover.closest('.grid-card')?.dataset.key))) return;
         event.preventDefault();
         const bounds = el.getBoundingClientRect();
         drag.current = {

@@ -46,7 +46,7 @@ const setupMainProcess = ({
     getAlbumImagesPage: jest.fn(),
     clearAlbumImageMetadataCache: jest.fn(),
     DEFAULT_ALBUM_PAGE_SIZE: 200,
-    SUPPORTED_FORMATS: ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'],
+    SUPPORTED_FORMATS: jest.requireActual('../../src/main/services/FileSystemService').SUPPORTED_FORMATS,
     ...fileSystemService
   };
   const resolvedDirectorySnapshotService = {

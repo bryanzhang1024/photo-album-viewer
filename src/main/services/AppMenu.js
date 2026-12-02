@@ -57,7 +57,7 @@ function buildAppMenu({ send, toggleFullscreen }) {
         command('复制', 'CmdOrCtrl+C', 'copy'),
         command('复制路径', 'Alt+CmdOrCtrl+C', 'copy-path'),
         { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' },
+        command('全选', 'CmdOrCtrl+A', 'select-all'),
         { type: 'separator' },
         command('查找…', 'CmdOrCtrl+F', 'focus-search')
       ]
@@ -124,9 +124,14 @@ function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = fal
     'previous-set': 'previousSet', 'next-set': 'nextSet'
   })) enable(id, browse && snapshot[capability] === true);
   const supportsViewMode = kind === 'folder' || kind === 'favorites';
-  for (const mode of ['grid', 'list']) apply(`view-${mode}`, {
-    enabled: browse && supportsViewMode && Boolean(viewMode),
-    checked: supportsViewMode && viewMode === mode
+  apply('view-grid', {
+    label: viewer ? '实际像素 1:1' : '网格显示',
+    enabled: Boolean(hasWindow && (viewer || (browse && supportsViewMode && viewMode))),
+    checked: !viewer && supportsViewMode && viewMode === 'grid'
+  });
+  apply('view-list', {
+    enabled: Boolean(browse && supportsViewMode && viewMode),
+    checked: supportsViewMode && viewMode === 'list'
   });
 
   let refreshLabel = '刷新';

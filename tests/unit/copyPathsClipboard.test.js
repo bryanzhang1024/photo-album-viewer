@@ -23,6 +23,7 @@ afterEach(() => {
 
 test.each([
   [['/photos/中文 图片.png'], ['/photos/中文 图片.png']],
+  [['/photos/notes.txt'], ['/photos/notes.txt']],
   [['/photos/a&b".jpg', '/photos/album/.', '/photos/./a&b".jpg'], ['/photos/a&b".jpg', '/photos/album']]
 ])('copies raw normalized paths in order: %j', async (input, paths) => {
   const { electron } = setupMainProcess();
@@ -36,7 +37,7 @@ test.each([
 });
 
 test.each([
-  [null], [[]], [['relative.jpg']], [['/outside/a.jpg']], [['/photos/notes.txt']], [['/photos/gone.jpg']]
+  [null], [[]], [['relative.jpg']], [['/outside/a.jpg']], [['/photos/gone.jpg']]
 ])('rejects invalid paths without writing: %j', async input => {
   const { electron } = setupMainProcess();
   fs.promises.stat.mockImplementation(async target => {

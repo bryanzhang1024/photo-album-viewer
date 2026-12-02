@@ -3,6 +3,13 @@ import PageHeader from '../../shell/PageHeader';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import Thumb from '../../components/Thumb';
 import GridCard from '../../components/GridCard';
+import VirtualGrid from '../../components/VirtualGrid';
+import Menu from '../../components/Menu';
+import StatusBar from '../../shell/StatusBar';
+import FavoritesList from './FavoritesList';
+import useImageMultiSelection from '../../hooks/useImageMultiSelection';
+import useMenuCapabilities from '../../hooks/useMenuCapabilities';
+import { formatFileSize } from '../../data/files';
 import ImageViewer from '../../components/ImageViewer';
 import { HeartIcon, FolderIcon, ImageIcon } from '../../icons';
 import { inspectFavorites, loadFavorites, subscribeFavorites, undoFavoriteRepair } from '../../data/favorites';
@@ -93,7 +100,8 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [viewerSelection, setViewerSelection] = useState(null);
   const [viewedKey, setViewedKey] = useState('');
-  const photoScroll = useRef(null);
+  const [jump, setJump] = useState(null);
+  const [menu, setMenu] = useState(null);
   const [inspection, setInspection] = useState(null);
   const inspectionOrder = useRef(0);
   const lastImageOpen = useRef(0);
@@ -160,22 +168,20 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     : 0;
 
   const imageSortKey = sortKey === 'imageCount' ? 'addedAt' : sortKey;
+  const folderSortKey = sortKey === 'size' ? 'addedAt' : sortKey;
   const compare = (field, left, right) => {
     const sign = sortDir === 'asc' ? 1 : -1;
     if (field === 'name') {
       return sign * String(left.name ?? '').localeCompare(String(right.name ?? ''), 'zh-Hans-CN', { numeric: true });
     }
-    if (field === 'imageCount') {
-      return sign * ((Number(left.imageCount) || 0) - (Number(right.imageCount) || 0));
-    }
-    return sign * ((Number(left.addedAt) || 0) - (Number(right.addedAt) || 0));
+    return sign * ((Number(left[field]) || 0) - (Number(right[field]) || 0));
   };
 
   const folders = useMemo(() => {
     const items = ['folders', 'albums'].flatMap((collection) =>
-      (data?.[collection] || []).map((item) => ({ item, collection })));
-    return items.sort((left, right) => compare(sortKey, left.item, right.item));
-  }, [data, sortKey, sortDir]);
+      (data?.[collection] || []).map((item) => ({ item, collection, key: favoriteKey({ collection, id: item.id || item.path }) })));
+    return items.sort((left, right) => compare(folderSortKey, left.item, right.item));
+  }, [data, folderSortKey, sortDir]);
 
   const images = useMemo(
     () => (data?.images || []).slice().sort((left, right) => compare(imageSortKey, left, right)),
@@ -183,20 +189,22 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   );
 
   // 收藏记录可能落在 folders 或 albums（kind 只影响分组），取消时按 id/路径在三组里都删。
-  const removeItem = async (item) => {
-    if (!data) return;
-    const matches = (entry) => (item.id && entry.id === item.id) || entry.path === item.path;
-    setError('');
+  const removeItems = async (items, imageOnly = false) => {
+    if (!data || !items.length) return;
+    const ids = new Set(items.map(item => item.id).filter(Boolean));
+    const paths = new Set(items.map(item => item.path).filter(Boolean));
+    const keep = entry => !ids.has(entry.id) && !paths.has(entry.path);
+    setLocationNotice('');
     let snapshot = data;
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const next = {
           ...snapshot,
-          folders: (snapshot.folders || []).filter((entry) => !matches(entry)),
-          albums: (snapshot.albums || []).filter((entry) => !matches(entry)),
-          images: (snapshot.images || []).filter((entry) => !matches(entry))
+          folders: imageOnly ? snapshot.folders : (snapshot.folders || []).filter(keep),
+          albums: imageOnly ? snapshot.albums : (snapshot.albums || []).filter(keep),
+          images: (snapshot.images || []).filter(keep)
         };
-        if (['folders', 'albums', 'images'].every((key) => next[key].length === (snapshot[key]?.length || 0))) return;
+        if (['folders', 'albums', 'images'].every((key) => (next[key]?.length || 0) === (snapshot[key]?.length || 0))) return;
         const result = await invoke(CHANNELS.SAVE_FAVORITES, next, snapshot.version);
         if (result?.success) {
           applyFavorites(await loadFavorites());
@@ -206,9 +214,9 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         snapshot = await loadFavorites();
         applyFavorites(snapshot);
       }
-      setError('收藏已更新，请重试取消收藏');
+      setLocationNotice('收藏已更新，请重试取消收藏');
     } catch (reason) {
-      setError(reason?.message || '取消收藏失败');
+      setLocationNotice(reason?.message || '取消收藏失败');
     }
   };
 
@@ -220,12 +228,20 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     });
   };
 
-  const viewableImages = images.flatMap((image) => {
-    const location = locationOf(image, 'images');
-    const path = location?.path || image.path;
-    if (!path || locationBadge(location) || (inspection?.version !== version && path !== image.path)) return [];
-    return [withAlbumDetails({ ...image, path })];
+  const imageRows = useMemo(() => images.map(item => ({
+    item, collection: 'images', key: item.id || item.path,
+    path: inspection?.version === version ? locationOf(item, 'images')?.path || item.path : item.path
+  })), [images, inspection, version]);
+  const viewableImages = useMemo(() => imageRows.flatMap(({ item, path }) => (
+    path && !locationBadge(locationOf(item, 'images')) ? [withAlbumDetails({ ...item, path })] : []
+  )), [imageRows, inspection]);
+  const multi = useImageMultiSelection({
+    items: imageRows,
+    scopeKey: tab,
+    fallbackKey: viewedKey,
+    enabled: tab === 'images' && !viewerSelection && !menu && !repairTarget
   });
+  useMenuCapabilities({ copyPath: tab === 'images' && Boolean(multi.actionItems.length) });
   const selectedImageIndex = viewableImages.findIndex((image) => viewerSelection?.id != null
     ? image.id === viewerSelection.id
     : image.path === viewerSelection?.path);
@@ -238,15 +254,19 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const closeViewer = (lastIndex) => {
     const image = viewableImages[lastIndex];
     setViewerSelection(null);
-    setViewedKey(image?.id || image?.path || '');
+    const key = image?.id || image?.path || '';
+    setViewedKey(key);
+    const index = imageRows.findIndex(row => row.key === key);
+    setJump(index < 0 ? null : { index, align: 'nearest' });
   };
 
+  const previousView = useRef(viewMode);
   useLayoutEffect(() => {
-    if (viewerSelection || !viewedKey || !photoScroll.current) return;
-    const card = [...photoScroll.current.querySelectorAll('[data-key]')]
-      .find((element) => element.dataset.key === String(viewedKey));
-    card?.scrollIntoView?.({ block: 'nearest' });
-  }, [viewerSelection, viewedKey, viewMode]);
+    if (previousView.current === viewMode) return;
+    previousView.current = viewMode;
+    const index = imageRows.findIndex(row => row.key === multi.actionItems[0]?.key);
+    setJump(index < 0 ? null : { index, align: 'nearest' });
+  }, [imageRows, multi.actionItems, viewMode]);
 
   function openRepair(target) {
     lastImageOpen.current += 1;
@@ -329,6 +349,88 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     }
   }
 
+  const photoTab = tab === 'images';
+  const rows = photoTab ? imageRows : folders;
+  const currentSort = photoTab ? imageSortKey : folderSortKey;
+  const openRow = ({ item, collection }) => photoTab ? openImage(item) : openFolder(item, collection);
+  const choose = (row, event) => {
+    event.currentTarget.closest('.fav-list')?.focus({ preventScroll: true });
+    if (multi.handleClick(row.key, event)) {
+      setViewedKey('');
+    } else if (viewMode === 'grid') {
+      openRow(row);
+    } else if (photoTab) {
+      multi.clear();
+      setViewedKey(row.key);
+    }
+  };
+  const selected = key => photoTab && (multi.selectedKeys.size ? multi.selectedKeys.has(key) : viewedKey === key);
+  const showMenu = (event, row) => {
+    event.preventDefault();
+    setMenu({ point: { x: event.clientX, y: event.clientY }, row });
+  };
+  const menuItems = row => {
+    const { item, collection } = row;
+    const path = (inspection?.version === version && locationOf(item, collection)?.path) || item.path;
+    const targets = photoTab && multi.selectedKeys.has(row.key) ? multi.actionItems : [row];
+    return [
+      { key: 'open', label: '打开', onSelect: () => openRow(row) },
+      { key: 'reveal', label: '在 Finder 中显示', disabled: !path, onSelect: () => {
+        invoke(CHANNELS.SHOW_IN_FOLDER, path).then(result => {
+          if (!result?.success) throw new Error('无法在 Finder 中显示');
+        }).catch(reason => setLocationNotice(reason.message));
+      } },
+      { key: 'copy-path', label: '复制路径', disabled: !path, onSelect: () => multi.copyPathsToClipboard([path]) },
+      { key: 'remove', label: targets.length > 1 ? `取消收藏 ${targets.length} 张` : '取消收藏',
+        onSelect: () => removeItems(targets.map(target => target.item), photoTab) }
+    ];
+  };
+
+  function renderCard(row, width, coverHeight) {
+    const { item, collection, key, path } = row;
+    const location = locationOf(item, collection);
+    const unavailable = locationBadge(location);
+    const samples = unavailable || (location?.path && location.path !== item.path) ? [] : coverSamples(item);
+    const single = item.kind === 'photoSet' || item.kind === 'album';
+    const kind = item.cosSetId ? 'Cos 套图' : '文件夹';
+    return (
+      <GridCard key={key} dataKey={key} width={width} coverHeight={coverHeight}
+        name={item.name} selected={selected(key)}
+        meta={photoTab ? item.albumName || '图片' : `${kind}${Number.isFinite(item.imageCount) ? ` · ${item.imageCount} 张` : ''}`}
+        cover={photoTab && path && !unavailable ? <Thumb absolutePath={path} /> : (
+          <FavoriteCover samples={photoTab ? [] : single ? samples.slice(0, 1) : samples}
+            location={location} image={photoTab} />
+        )}
+        favorited onToggleFavorite={() => removeItems([item], photoTab)}
+        onClick={event => choose(row, event)} onContextMenu={event => showMenu(event, row)}
+      />
+    );
+  }
+
+  function renderRow(row, top) {
+    const { item, collection, key, path } = row;
+    const location = locationOf(item, collection);
+    return (
+      <div className={`fav-row${selected(key) ? ' selected' : ''}`} style={{ top }}
+        key={key} data-key={key} onClick={event => choose(row, event)} onContextMenu={event => showMenu(event, row)}
+        onDoubleClick={event => { if (!event.metaKey && !event.shiftKey) openRow(row); }}>
+        <div className="fav-row-name">
+          {photoTab ? (path && !locationBadge(location) ? <Thumb absolutePath={path} className="row-thumb" /> : <ImageIcon />) : <FolderIcon />}
+          <span className="fav-row-title">{item.name}</span>
+          <LocationBadge location={location} />
+        </div>
+        <div className="fav-row-kind">{photoTab ? item.albumName || '图片' : item.cosSetId ? 'Cos 套图' : '文件夹'}</div>
+        <div>{photoTab ? formatFileSize(item.size) : Number.isFinite(item.imageCount) ? item.imageCount : '—'}</div>
+        <div>{item.addedAt ? new Date(item.addedAt).toLocaleDateString('zh-CN') : '—'}</div>
+        <button className="fav-heart" type="button" aria-label="取消收藏"
+          onDoubleClick={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); removeItems([item], photoTab); }}>
+          <HeartIcon />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <>
       <PageHeader
@@ -336,11 +438,11 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         title="我的收藏"
         controls={data ? (
           <>
-            <select className="ctrl-select" aria-label="排序" value={tab === 'folders' ? sortKey : imageSortKey}
+            <select className="ctrl-select" aria-label="排序" value={currentSort}
               onChange={(event) => setSortKey(event.target.value)}>
               <option value="addedAt">收藏时间</option>
               <option value="name">名称</option>
-              {tab === 'folders' ? <option value="imageCount">张数</option> : null}
+              {photoTab ? <option value="size">大小</option> : <option value="imageCount">张数</option>}
             </select>
             <button
               className="icon-button"
@@ -382,121 +484,34 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
             <div className="fav-feedback"><RepairResult result={repairResult} undoBusy={undoBusy} onUndo={undoRepair} /></div>
           ) : null}
 
-          {tab === 'folders' ? (
-            folders.length === 0 ? (
-              <div className="folder-state">
-                <div>还没有收藏相册或套图。</div>
-                <div className="fav-empty-hint">在文件夹或套图上点心形即可收藏。</div>
-              </div>
-            ) : viewMode === 'grid' ? (
-              <div className="fav-scroll">
-                <div className="card-grid">
-                  {folders.map(({ item, collection }) => {
-                    const location = locationOf(item, collection);
-                    const samples = locationBadge(location) || (location?.path && location.path !== item.path)
-                      ? [] : coverSamples(item);
-                    const single = item.kind === 'photoSet' || item.kind === 'album';
-                    return (
-                      <GridCard
-                        key={favoriteKey({ collection, id: item.id })}
-                        dataKey={item.id}
-                        name={item.name}
-                        meta={`${item.cosSetId ? 'Cos 套图' : '文件夹'}${Number.isFinite(item.imageCount) ? ` · ${item.imageCount} 张` : ''}`}
-                        cover={<FavoriteCover samples={single ? samples.slice(0, 1) : samples} location={location} />}
-                        favorited
-                        onToggleFavorite={() => removeItem(item)}
-                        onClick={() => openFolder(item, collection)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="fav-scroll">
-                <div className="fav-list">
-                  <div className="fav-list-head">
-                    <div>名称</div><div>类型</div><div>张数</div><div>收藏时间</div><div />
-                  </div>
-                  {folders.map(({ item, collection }) => (
-                    <div className="fav-row" key={favoriteKey({ collection, id: item.id })} onDoubleClick={() => openFolder(item, collection)}>
-                      <div className="fav-row-name">
-                        <FolderIcon />
-                        <span className="fav-row-title">{item.name}</span>
-                        <LocationBadge location={locationOf(item, collection)} />
-                      </div>
-                      <div>{item.cosSetId ? 'Cos 套图' : '文件夹'}</div>
-                      <div>{Number.isFinite(item.imageCount) ? item.imageCount : '—'}</div>
-                      <div>{item.addedAt ? new Date(item.addedAt).toLocaleDateString('zh-CN') : '—'}</div>
-                      <button className="fav-heart" type="button" aria-label="取消收藏"
-                        onClick={() => removeItem(item)}>
-                        <HeartIcon />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )
+          {rows.length === 0 ? (
+            <div className="folder-state">
+              <div>{photoTab ? '还没有收藏图片。' : '还没有收藏相册或套图。'}</div>
+              <div className="fav-empty-hint">{photoTab ? '在图片上或大图查看器里点心形即可收藏。' : '在文件夹或套图上点心形即可收藏。'}</div>
+            </div>
+          ) : viewMode === 'grid' ? (
+            <VirtualGrid key={tab} items={rows} scrollToIndex={photoTab ? jump : null}
+              preservePositionScope={tab} renderItem={renderCard} />
           ) : (
-            images.length === 0 ? (
-              <div className="folder-state">
-                <div>还没有收藏图片。</div>
-                <div className="fav-empty-hint">在图片上或大图查看器里点心形即可收藏。</div>
-              </div>
-            ) : viewMode === 'grid' ? (
-              <div className="fav-scroll" ref={photoScroll}>
-                <div className="card-grid">
-                  {images.map((image) => {
-                    const location = locationOf(image, 'images');
-                    const path = locationBadge(location) ? null : (location?.path || image.path);
-                    return (
-                      <GridCard
-                        key={image.id || image.path}
-                        dataKey={image.id || image.path}
-                        selected={viewedKey === (image.id || image.path)}
-                        name={image.name}
-                        meta={image.albumName || '图片'}
-                        cover={path ? <Thumb absolutePath={path} /> : <FavoriteCover samples={[]} location={location} image />}
-                        favorited
-                        onToggleFavorite={() => removeItem(image)}
-                        onClick={() => openImage(image)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="fav-scroll" ref={photoScroll}>
-                <div className="fav-list">
-                  <div className="fav-list-head">
-                    <div>名称</div><div>类型</div><div>大小</div><div>收藏时间</div><div />
-                  </div>
-                  {images.map((image) => {
-                    const location = locationOf(image, 'images');
-                    const path = locationBadge(location) ? null : (location?.path || image.path);
-                    return (
-                      <div className={`fav-row${viewedKey === (image.id || image.path) ? ' selected' : ''}`}
-                        key={image.id || image.path} data-key={image.id || image.path} onDoubleClick={() => openImage(image)}>
-                        <div className="fav-row-name">
-                          {path ? <Thumb absolutePath={path} className="fav-row-thumb" /> : <ImageIcon />}
-                          <span className="fav-row-title">{image.name}</span>
-                          <LocationBadge location={location} />
-                        </div>
-                        <div>{image.albumName || '图片'}</div>
-                        <div>{Number.isFinite(image.size) && image.size > 0 ? `${Math.round(image.size / 1024)} KB` : '—'}</div>
-                        <div>{image.addedAt ? new Date(image.addedAt).toLocaleDateString('zh-CN') : '—'}</div>
-                        <button className="fav-heart" type="button" aria-label="取消收藏"
-                          onClick={() => removeItem(image)}>
-                          <HeartIcon />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )
+            <FavoritesList key={tab} items={rows} jump={photoTab ? jump : null}
+              columns={[
+                { label: '名称', field: 'name' }, { label: '类型' },
+                photoTab ? { label: '大小', field: 'size' } : { label: '张数', field: 'imageCount' },
+                { label: '收藏时间', field: 'addedAt' }
+              ]}
+              sort={{ field: currentSort, direction: sortDir }}
+              onSort={field => {
+                setSortDir(field === currentSort ? (sortDir === 'asc' ? 'desc' : 'asc') : field === 'name' ? 'asc' : 'desc');
+                setSortKey(field);
+              }}
+              renderRow={renderRow}
+            />
           )}
         </>}
       </div>
+      <StatusBar>{multi.message || (multi.selectedKeys.size ? `已选 ${multi.selectedKeys.size} 张` : null)}</StatusBar>
+      <Menu open={Boolean(menu)} point={menu?.point} label="收藏菜单" onClose={() => setMenu(null)}
+        items={menu ? menuItems(menu.row) : []} />
       {viewerSelection && viewableImages.length > 0 ? (
         <ImageViewer
           images={viewableImages}

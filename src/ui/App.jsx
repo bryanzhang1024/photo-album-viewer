@@ -544,6 +544,15 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       return;
     }
     const hasViewer = Boolean(document.querySelector(VIEWER_SELECTOR));
+    if (command === 'view-grid' && hasViewer) {
+      window.dispatchEvent(new CustomEvent('pav:viewer-zoom', { detail: { command: 'zoom-actual' } }));
+      return;
+    }
+    if (command === 'select-all') {
+      const selectText = window.dispatchEvent(new CustomEvent('pav:select-all-images', { cancelable: true }));
+      if (selectText) document.execCommand?.('selectAll');
+      return;
+    }
     if (document.querySelector(OVERLAY_SELECTOR)) {
       const viewerCommands = ['copy', 'copy-path', 'zoom-in', 'zoom-out', 'zoom-reset'];
       if (!(hasViewer && viewerCommands.includes(command))) {

@@ -75,7 +75,7 @@ test('原生菜单复制命令在网格有选择时进入批量复制；输入�
   delete document.execCommand;
 });
 
-test.each(['folder', 'cos'])('%s：方向键高亮的单张照片不可拖出', async kind => {
+test.each(['folder', 'cos'])('%s：方向键高亮的单张照片可直接拖出', async kind => {
   mock();
   const { container } = render(kind === 'folder'
     ? <FolderPage source={source} relativePath="" viewMode="grid" onOpenFolder={jest.fn()} />
@@ -84,9 +84,10 @@ test.each(['folder', 'cos'])('%s：方向键高亮的单张照片不可拖出', 
   fireEvent.keyDown(window, { key: 'ArrowDown' });
   const highlighted = container.querySelector('.grid-card.selected .grid-card-cover');
   expect(highlighted).toBeInTheDocument();
-  expect(highlighted).not.toHaveAttribute('draggable');
+  expect(highlighted).toHaveAttribute('draggable', 'true');
+  fireEvent(highlighted, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
   fireEvent.dragStart(highlighted);
-  expect(window.electronAPI.send).not.toHaveBeenCalled();
+  expect(window.electronAPI.send).toHaveBeenCalledWith('drag-images', ['/photos/1.png']);
 });
 
 test.each(['folder', 'cos'])('%s：右键已选图片复制整组选中路径，未选图片只复制自己', async kind => {

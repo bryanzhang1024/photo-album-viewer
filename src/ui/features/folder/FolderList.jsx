@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
-  FolderIcon, VideoIcon, ArchiveIcon, DocumentIcon, AudioIcon, InstallerIcon, FileIcon
+  FolderIcon, VideoIcon, ArchiveIcon, DocumentIcon, AudioIcon, InstallerIcon, FileIcon, HeartIcon
 } from '../../icons';
 import Thumb from '../../components/Thumb';
 import { formatDate } from '../../components/cardModel';
@@ -25,6 +25,12 @@ export default function FolderList({
   otherFiles = [],
   rootPath,
   selectedKey,
+  selectedKeys,
+  relativePath = '',
+  isItemFavorited,
+  onToggleFavorite,
+  onContextMenu,
+  onDragStart,
   scrollToIndex,
   onSelect,
   onOpen,
@@ -36,6 +42,7 @@ export default function FolderList({
   const ref = useRef(null);
   const headRef = useRef(null);
   const completedJump = useRef(null);
+  const blockDrag = useRef(false);
   const [size, setSize] = useState({ h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
 
@@ -71,9 +78,10 @@ export default function FolderList({
       || !Number.isInteger(index) || index < 0 || index >= scrollItems.length) return;
     const headerHeight = headRef.current?.offsetHeight || 0;
     const top = headerHeight + offsetForIndex(index);
-    const nextTop = top < el.scrollTop + headerHeight
+    const nearest = top < el.scrollTop + headerHeight
       ? top - headerHeight
       : Math.max(el.scrollTop, top + ROW_HEIGHT - size.h);
+    const nextTop = scrollToIndex.align === 'start' ? top - headerHeight : nearest;
     el.scrollTop = Math.max(0, Math.min(nextTop, el.scrollHeight - size.h));
     setScrollTop(el.scrollTop);
     completedJump.current = scrollToIndex;
@@ -82,23 +90,55 @@ export default function FolderList({
   const first = Math.max(0, Math.floor((scrollTop - PAD_TOP) / ROW_HEIGHT) - 5);
   const last = Math.min(items.length + otherFiles.length, Math.ceil((scrollTop + size.h) / ROW_HEIGHT) + 5);
 
+  const rowEvents = item => ({
+    onClick: event => {
+      ref.current?.focus({ preventScroll: true });
+      onSelect?.(item, event);
+    },
+    onContextMenu: event => {
+      if (!onContextMenu) return;
+      event.preventDefault();
+      ref.current?.focus({ preventScroll: true });
+      onContextMenu(event, item);
+    }
+  });
+
   const visible = [];
   for (let row = first; row < last; row += 1) {
     if (row < items.length) {
       const item = items[row];
       const isFolder = item.kind === 'folder';
+      const favorited = isItemFavorited?.(item);
       visible.push(
         <div
           key={item.key}
           data-key={item.key}
-          className={`row folder-row${selectedKey === item.key ? ' selected' : ''}`}
+          className={`row folder-row${(selectedKey === item.key || selectedKeys?.has(item.key)) ? ' selected' : ''}`}
           style={{ top: PAD_TOP + row * ROW_HEIGHT }}
-          onClick={() => onSelect?.(item)}
-          onDoubleClick={() => onOpen?.(item)}
+          {...rowEvents(item)}
+          draggable={!isFolder && onDragStart ? true : undefined}
+          onPointerDown={event => {
+            blockDrag.current = event.button !== 0 || event.ctrlKey || Boolean(event.target.closest('button'));
+          }}
+          onDragStart={!isFolder && onDragStart ? event => {
+            if (blockDrag.current) event.preventDefault();
+            else onDragStart(event, item);
+          } : undefined}
+          onDoubleClick={event => {
+            if (!event.metaKey && !event.shiftKey) onOpen?.(item);
+          }}
         >
           <div className="c-name">
             {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} className="row-thumb" />}
             <span>{item.name}</span>
+            {onToggleFavorite ? (
+              <button type="button" className={`icon-button row-heart${favorited ? ' favorited' : ''}`}
+                aria-label={favorited ? '取消收藏' : '收藏'} aria-pressed={Boolean(favorited)}
+                onDoubleClick={event => event.stopPropagation()}
+                onClick={event => { event.stopPropagation(); onToggleFavorite(item); }}>
+                <HeartIcon />
+              </button>
+            ) : null}
           </div>
           {isPhotoLayer ? (
             <div className="c-num">
@@ -126,7 +166,7 @@ export default function FolderList({
         data-key={key}
         className={`row folder-row file${selectedKey === key ? ' selected' : ''}`}
         style={{ top: filesTop + (row - items.length) * ROW_HEIGHT }}
-        onClick={() => onSelect?.({ kind: 'file', key, ...file })}
+        {...rowEvents({ ...file, kind: 'file', key, relativePath: [relativePath, file.name].filter(Boolean).join('/') })}
         onDoubleClick={() => onOpenFile?.(file)}
       >
         <div className="c-name"><Icon /><span>{file.name}</span></div>
@@ -146,7 +186,7 @@ export default function FolderList({
   return (
     <div
       ref={ref}
-      className={`folder-scroll${isPhotoLayer ? ' photo-layer' : ''}`}
+      className={`folder-scroll image-selection-list${isPhotoLayer ? ' photo-layer' : ''}`}
       tabIndex={0}
       aria-label="文件列表"
       onScroll={(event) => {
