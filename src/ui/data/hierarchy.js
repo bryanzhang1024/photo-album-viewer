@@ -14,6 +14,7 @@ const ENTRANCE_KIND = {
 function cosSetParent(location) {
   const origin = location.origin || {};
   const viewKind = origin.viewKind || 'all';
+  if (viewKind === 'favorites') return { kind: 'favorites' };
   if ((viewKind === 'characters' || viewKind === 'cosers') && !origin.entityId) {
     return { kind: ENTRANCE_KIND[viewKind] };
   }

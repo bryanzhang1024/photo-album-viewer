@@ -300,7 +300,7 @@ test('Cos ignores a page in flight during deletion and retries at the shortened 
   for (let index = 1; index < 120; index += 1) fireEvent.keyDown(window, { key: 'ArrowRight' });
   fireEvent.keyDown(window, { key: 'ArrowRight' });
   expect(offsets).toEqual([0, 120]);
-  await act(async () => fireEvent.keyDown(window, { key: 'Delete' }));
+  await act(async () => fireEvent.keyDown(window, { key: 'Backspace', metaKey: true }));
   await act(async () => latePage.resolve(albumPage(available, 120, 120)));
   fireEvent.keyDown(window, { key: 'ArrowRight' });
   expect(await viewer.findByAltText(photos[120].name)).toBeInTheDocument();
@@ -337,7 +337,7 @@ test('viewer resets transforms and releases a broken right pane after deletion',
   fireEvent.keyDown(window, { key: '+' });
   fireEvent.keyDown(window, { key: 'e' });
   fireEvent.error(screen.getByAltText(photos[1].name));
-  await act(async () => fireEvent.keyDown(window, { key: 'Delete' }));
+  await act(async () => fireEvent.keyDown(window, { key: 'Backspace', metaKey: true }));
   expect(screen.getByAltText(photos[2].name)).toHaveStyle({ transform: 'translate(0px, 0px) scale(1) rotate(0deg)' });
 });
 

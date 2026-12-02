@@ -76,8 +76,6 @@ describe('复核阻断项 · 修复验证', () => {
   });
 
   test('B4 查看器内按 ⌘F 不进全屏、不关闭查看器', async () => {
-    const requestFullscreen = jest.fn();
-    document.documentElement.requestFullscreen = requestFullscreen;
     mockInvoke();
     const onClose = jest.fn();
     render(
@@ -92,7 +90,7 @@ describe('复核阻断项 · 修复验证', () => {
     );
 
     await userEvent.keyboard('{Meta>}f{/Meta}');
-    expect(requestFullscreen).not.toHaveBeenCalled();
+    expect(window.electronAPI.invoke).not.toHaveBeenCalledWith('toggle-window-fullscreen');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
@@ -110,6 +108,8 @@ describe('复核阻断项 · 修复验证', () => {
       />
     );
 
+    expect(screen.queryByRole('button', { name: '适应窗口' })).not.toBeInTheDocument();
+    await userEvent.keyboard('t');
     expect(screen.getByRole('button', { name: '适应窗口' })).toBeInTheDocument();
     // 查看器不再有底部状态栏
     expect(screen.queryByText(/Esc 关闭/)).not.toBeInTheDocument();

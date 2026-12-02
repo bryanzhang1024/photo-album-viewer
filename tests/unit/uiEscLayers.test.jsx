@@ -285,3 +285,66 @@ describe('App · Esc 分层（按页面层级，B 方案）', () => {
     expect(breadcrumbText()).not.toContain('流萤（作品A）');
   });
 });
+
+
+test('画布上按 Esc 先清搜索，回父级复用已有历史项', async () => {
+  window.innerWidth = 1440;
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  install();
+  await renderApp();
+  await enterChildFolder();
+  const input = screen.getByPlaceholderText('搜索这个文件夹');
+  await userEvent.type(input, 'b.jpg');
+  input.blur();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(input).toHaveValue('');
+  expect(breadcrumbText()).toContain('a-文件夹');
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(breadcrumbText()).not.toContain('a-文件夹');
+  fireEvent.keyDown(document.body, { key: '[', metaKey: true });
+  expect(rootsPage()).toBeTruthy();
+});
+
+
+test('从收藏进入 Cos 后 Esc 回到收藏，而不是全部作品', async () => {
+  window.innerWidth = 1440;
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  install();
+  const original = window.electronAPI.invoke.getMockImplementation();
+  window.electronAPI.invoke.mockImplementation((channel, payload) => {
+    if (channel === 'load-favorites') return Promise.resolve({
+      folders: [], images: [], albums: [{ id: 'favorite-set', path: '/300/set', name: '收藏套图', cosSetId: 's1' }]
+    });
+    if (channel === 'open-favorite-folder') return Promise.resolve({ kind: 'cos-set', setId: 's1' });
+    return original(channel, payload);
+  });
+  await renderApp();
+  await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+  await userEvent.click(await screen.findByText('收藏套图'));
+  await screen.findByText('001.jpg');
+  expect(breadcrumbText()).toContain('我的收藏');
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(await screen.findByText('收藏套图')).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
+});
+
+test('恢复旧会话时，未记录入口的收藏 Cos 套图仍回收藏', async () => {
+  window.innerWidth = 1440;
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  install();
+  window.localStorage.setItem('pav.tabs.v1', JSON.stringify({
+    activeIndex: 0,
+    tabs: [{
+      history: [{ kind: 'favorites' }, { kind: 'cos-set', setId: 's1', name: '旧会话套图', options: {} }],
+      historyIndex: 1
+    }]
+  }));
+  await renderApp();
+  await screen.findByText('001.jpg');
+  expect(breadcrumbText()).toContain('我的收藏');
+  fireEvent.keyDown(document.body, { key: 'ArrowUp', metaKey: true });
+  expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
+});

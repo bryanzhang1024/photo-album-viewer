@@ -229,17 +229,26 @@ describe('App · 标签页与照片来源', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(1);
   });
 
-  test('输入框里按快捷键不触发导航', async () => {
+  test('输入框里不触发返回导航，但 ⌘W 在最后一个标签仍关闭窗口', async () => {
     installElectronMock();
-    render(<App />);
-    await screen.findByRole('tablist');
-
+    // jsdom 的 window.close 会拆掉整个测试窗口并清除 user-event 的计时器。
+    const close = jest.spyOn(window, 'close').mockImplementation(() => {});
     const input = document.createElement('input');
-    document.body.appendChild(input);
-    input.focus();
-    await userEvent.keyboard('{Meta>}w{/Meta}');
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
-    input.remove();
+    try {
+      render(<App />);
+      await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+      const back = screen.getByRole('button', { name: '后退' });
+      expect(back).toBeEnabled();
+      document.body.appendChild(input);
+      input.focus();
+      fireEvent.keyDown(input, { key: '[', metaKey: true });
+      expect(back).toBeEnabled();
+      await userEvent.keyboard('{Meta>}w{/Meta}');
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      input.remove();
+      close.mockRestore();
+    }
   });
 
   test('搜索只有工具栏一个入口：进入文件夹后页头不再有搜索框', async () => {

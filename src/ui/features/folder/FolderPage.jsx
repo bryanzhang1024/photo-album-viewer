@@ -8,6 +8,8 @@ import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import useSettings from '../../hooks/useSettings';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
+import useMenuCapabilities from '../../hooks/useMenuCapabilities';
+import { adjacentSetStep, isPlainKey, isTrashKey } from '../../hooks/interactionKeys';
 import { handleSelectionKey, ignoreSelectionKey } from '../../hooks/selectionKeys';
 import VirtualGrid from '../../components/VirtualGrid';
 import FolderList from './FolderList';
@@ -95,6 +97,7 @@ export default function FolderPage({
   const [selectedKey, setSelectedKey] = useState('');
   const [scrollRequest, setScrollRequest] = useState(null);
   const [viewerIndex, setViewerIndex] = useState(null);
+  const [columns, setColumns] = useState(1);
   const [deletedKeys, setDeletedKeys] = useState(() => new Set());
   const batchInProgress = useRef(false);
   const [batchMessage, setBatchMessage] = useState('');
@@ -173,6 +176,11 @@ export default function FolderPage({
       })),
     [filtered, source.rootPath]
   );
+  const viewerOpen = viewerIndex !== null && viewerImages.length > 0 && status !== 'error';
+  useEffect(() => {
+    if (!viewerOpen && viewerIndex !== null) setViewerIndex(null);
+  }, [viewerOpen, viewerIndex]);
+
   const selectableImages = useMemo(() => filtered
     .filter(item => item.kind === 'image')
     .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
@@ -184,7 +192,7 @@ export default function FolderPage({
     scopeKey: gridScope,
     fallbackKey: selectedKey,
     fallbackPath: selectedFolder && albumImageAbsolutePath(source.rootPath, selectedFolder.relativePath),
-    enabled: viewerIndex === null,
+    enabled: !viewerOpen,
     copyFilesEnabled: viewMode === 'grid'
   });
 
@@ -275,6 +283,12 @@ export default function FolderPage({
   const siblingIndex = siblings ? siblings.indexOf(relativePath) : -1;
   const canPrev = siblingIndex > 0;
   const canNext = siblingIndex >= 0 && siblingIndex < siblings.length - 1;
+
+  useMenuCapabilities({
+    copyPath: ready && Boolean(multi.actionItems.length || selectedFolder),
+    previousSet: isAlbum && canPrev,
+    nextSet: isAlbum && canNext
+  });
 
   useEffect(() => {
     let alive = true;
@@ -400,98 +414,85 @@ export default function FolderPage({
     return () => window.removeEventListener('pav:refresh', onRefresh);
   }, [reload, reloadOtherFiles]);
 
-  // 键盘导航：列表/网格方向键移动选中、Enter 打开；
-  // Esc 统一由 App 的层级入口处理（先浮层/查看器/搜索框，再退一层）。
-  // 列表视图额外支持单键（C 收藏、O 在 Finder 显示、Delete 移到废纸篓）。
+  const selectRow = (key, index) => {
+    setSelectedKey(key);
+    setScrollRequest({ scope: gridScope, index, align: 'nearest' });
+  };
+
+  const closeViewer = (lastIndex) => {
+    setViewerIndex(null);
+    const viewed = viewerImages[lastIndex];
+    if (!viewed) return;
+    multi.clear();
+    selectRow(viewed.key, rowKeys.indexOf(viewed.key));
+  };
+
   useEffect(() => {
-    const openByKey = (key) => {
-      const item = filtered.find((entry) => entry.key === key);
-      if (item) {
-        handleOpen(item);
-        return;
-      }
-      const file = filteredOtherFiles.find((entry) => `file:${entry.name}` === key);
-      if (file) {
-        openExternal(albumImageAbsolutePath(albumPath, file.name))
-          .catch((reason) => window.alert(reason?.message || '打开文件失败'));
-      }
+    const switchAlbum = (step) => {
+      if (!isAlbum) return;
+      const target = siblings?.[siblingIndex + step];
+      if (target) openFolder(target);
     };
-    const selectRow = (key, index) => {
-      setSelectedKey(key);
-      setScrollRequest({ scope: gridScope, index, align: 'nearest' });
-    };
-    const switchAlbum = (step, event) => {
-      if (!isAlbum || !Array.isArray(siblings)) return false;
-      const target = siblings[siblingIndex + step];
-      if (target) {
-        event.preventDefault();
-        openFolder(target);
-      }
-      // In a folder album, left/right belong to album navigation even at the ends.
-      return true;
-    };
+    const onAdjacentSet = ({ detail }) => switchAlbum(detail.step);
     const onKey = (event) => {
-      // 查看器与输入框自己处理按键；Esc 统一由 App 的层级入口处理。
-      if (viewerIndex !== null || event.isComposing || ignoreSelectionKey(event)) return;
-      if (viewMode === 'grid' && !event.shiftKey
-        && (event.key === 'Delete' || event.key === 'Backspace') && multi.actionItems.length
-        && (!multi.selectedKeys.size || document.activeElement?.closest?.('.image-selection-grid'))
-        && !menu && !document.querySelector('[role="dialog"]')) {
-        event.preventDefault();
-        if (!event.repeat) void trashSelection();
+      if (viewerOpen || !ready || menu || ignoreSelectionKey(event)) return;
+      if (isTrashKey(event)) {
+        const canTrash = multi.actionItems.length
+          && (!multi.selectedKeys.size || document.activeElement?.closest?.('.image-selection-grid'));
+        if (canTrash) {
+          event.preventDefault();
+          if (!event.repeat) void trashSelection();
+        }
         return;
       }
 
-      // 与原导航在同一个监听器中交接，避免原生事件中途刷新监听器而漏掉导航。
-      if (handleSelectionKey(event, {
-        keys: rowKeys, selectedKey, onSelect: selectRow, onOpen: openByKey,
-        onNavigate: multi.clear, horizontalAction: switchAlbum
-      })) return;
-      // R：随机打开当前筛选结果里的一张图（网格/列表都可用）
-      if (event.key.toLowerCase() === 'r' && viewerImages.length > 0) {
+      const step = adjacentSetStep(event);
+      if (step && isAlbum) {
         event.preventDefault();
-        setViewerIndex(Math.floor(Math.random() * viewerImages.length));
+        if (!event.repeat) switchAlbum(step);
         return;
       }
-      if (viewMode !== 'list') return;
 
       const item = filtered.find((entry) => entry.key === selectedKey);
-      const file = filteredOtherFiles.find((entry) => `file:${entry.name}` === selectedKey);
-      if (!item && !file) return;
-      const lower = event.key.toLowerCase();
-      const absolutePath = item
-        ? itemAbsolutePath(item)
-        : albumImageAbsolutePath(albumPath, file.name);
+      const file = viewMode === 'list' && filteredOtherFiles.find((entry) => `file:${entry.name}` === selectedKey);
+      if (handleSelectionKey(event, {
+        keys: rowKeys, columns: viewMode === 'grid' ? columns : 1, selectedKey,
+        onSelect: selectRow, onNavigate: multi.clear,
+        onOpen: () => {
+          if (!item && !file) return;
+          event.preventDefault();
+          if (item) handleOpen(item);
+          else openExternal(albumImageAbsolutePath(albumPath, file.name))
+            .catch((reason) => window.alert(reason?.message || '打开文件失败'));
+        },
+        onPreview: () => {
+          if (item?.kind !== 'image') return;
+          event.preventDefault();
+          openImageByKey(item.key);
+        }
+      })) return;
+      if (!isPlainKey(event) || event.repeat) return;
 
-      if (lower === 'c' && item) {
+      const lower = event.key.toLowerCase();
+      if (lower === 'r' && viewerImages.length > 0) {
+        event.preventDefault();
+        setViewerIndex(Math.floor(Math.random() * viewerImages.length));
+      } else if (viewMode === 'list' && lower === 'c' && item) {
         event.preventDefault();
         toggleItemFavorite(item);
-        return;
-      }
-      if (lower === 'o') {
+      } else if (viewMode === 'list' && lower === 'o' && (item || file)) {
         event.preventDefault();
-        invoke(CHANNELS.SHOW_IN_FOLDER, absolutePath).catch(() => {});
-        return;
-      }
-      if (event.key === 'Delete' && item?.kind === 'image') {
-        event.preventDefault();
-        if (!window.confirm('把这张图片移到废纸篓？')) return;
-        invoke(CHANNELS.TRASH_IMAGE, absolutePath)
-          .then((result) => {
-            if (!result?.success) throw new Error(result?.error || '移到废纸篓失败');
-            setDeletedKeys((prev) => new Set(prev).add(item.key));
-          })
-          .catch((error) => window.alert(error?.message || '移到废纸篓失败'));
+        const path = item ? itemAbsolutePath(item) : albumImageAbsolutePath(albumPath, file.name);
+        invoke(CHANNELS.SHOW_IN_FOLDER, path).catch(() => {});
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [
-    selectedKey, viewerIndex, sorted, filtered, filteredOtherFiles, rowKeys, viewMode, viewerImages,
-    isAlbum, siblings, siblingIndex,
-    onOpenFolder, source.rootPath, albumPath, toggleItemFavorite, multi.clear, multi.selectedKeys,
-    multi.actionItems, trashSelection, menu, gridScope
-  ]);
+    window.addEventListener('pav:adjacent-set', onAdjacentSet);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pav:adjacent-set', onAdjacentSet);
+    };
+  });
 
   const controls = (
     <>
@@ -656,6 +657,7 @@ export default function FolderPage({
         {ready && filtered.length > 0 && viewMode === 'grid' ? (
           <VirtualGrid
             items={filtered}
+            onColumnsChange={setColumns}
             scrollToIndex={scrollRequest?.scope === gridScope ? scrollRequest : null}
             preservePositionScope={gridScope}
             selection={{ ...multi,
@@ -725,14 +727,14 @@ export default function FolderPage({
         onClose={() => setMenu(null)}
         items={menu ? buildMenuItems(menu.item) : []}
       />
-      {viewerIndex !== null && viewerImages.length > 0 ? (
+      {viewerOpen ? (
         <ImageViewer
           images={viewerImages}
           initialIndex={Math.min(viewerIndex, viewerImages.length - 1)}
           title={title}
           albumPath={snapshot?.locator?.absolutePath || ''}
           albumName={title}
-          onClose={() => setViewerIndex(null)}
+          onClose={closeViewer}
           onDeleted={(image) => {
             setDeletedKeys((prev) => new Set(prev).add(image.key));
           }}

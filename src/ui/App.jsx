@@ -26,6 +26,9 @@ import { invoke, CHANNELS } from './data/ipc';
 import parentLocation from './data/hierarchy';
 import { isPortableRelativePath } from '../common/path-codec';
 import { openFavoriteFolder } from './data/favorites';
+import { toggleWindowFullscreen } from './data/window';
+import { MenuCapabilitiesContext } from './hooks/useMenuCapabilities';
+import { isEditable, isHandledKey, isPlainKey, OVERLAY_SELECTOR, VIEWER_SELECTOR } from './hooks/interactionKeys';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -64,6 +67,18 @@ function titleFor(location, sources) {
   return '文件夹';
 }
 
+function sameLocation(previous, target) {
+  if (previous?.kind !== target.kind) return false;
+  if (target.kind === 'folder') {
+    return previous.sourceId === target.sourceId && (previous.relativePath || '') === (target.relativePath || '');
+  }
+  if (target.kind === 'cos-sets') {
+    return (previous.viewKind || 'all') === (target.viewKind || 'all')
+      && (previous.entity?.id || null) === (target.entity?.id || null);
+  }
+  return true;
+}
+
 export default function App({ startup = getBrowseWindowStartup(window.location) }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarManuallyToggled = useRef(false);
@@ -76,6 +91,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     searchQuery, setSearchQuery, memoryKey, scrollMemory
   } = useTabSession(startup);
   const [menu, setMenu] = useState(null);
+  const [pageCapabilities, setPageCapabilities] = useState(null);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef(null);
   const breakpoint = useBreakpoint();
@@ -409,19 +425,33 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       tryFocus();
     });
   };
+  // Pre-Phase 2 sessions did not record the origin of Cos albums opened from favorites.
+  let cosOrigin = location.origin;
+  if (location.kind === 'cos-set' && !cosOrigin) {
+    const history = activeTab.history;
+    let index = activeTab.historyIndex - 1;
+    while (index >= 0 && history[index].kind === 'cos-set') index -= 1;
+    if (history[index]?.kind === 'favorites') cosOrigin = { viewKind: 'favorites' };
+  }
+  const up = parentLocation(cosOrigin === location.origin ? location : { ...location, origin: cosOrigin });
+  const goUp = () => {
+    if (!up) return;
+    if (sameLocation(activeTab.history[activeTab.historyIndex - 1], up)) goBack();
+    else navigate(up);
+  };
+
+  const closeCurrent = () => {
+    if (document.querySelector(VIEWER_SELECTOR)) {
+      window.dispatchEvent(new CustomEvent('pav:close-viewer'));
+    } else if (tabs.length > 1) {
+      setMenu(null);
+      closeTab(activeTabId);
+    } else {
+      window.close();
+    }
+  };
+
   useEffect(() => {
-    const isEditable = (target) => {
-      if (!target) return false;
-      const tag = target.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
-    };
-    const viewerOpen = () => Boolean(document.querySelector('[role="dialog"]'));
-    // ⌘↑ 与 Esc 退层走同一个父级目标（文件夹与 Cos 各页都由 parentLocation 决定）。
-    const goUp = () => {
-      const target = parentLocation(location);
-      if (!target) return;
-      navigate(target);
-    };
     const cycleTab = (step) => {
       const index = tabs.findIndex((tab) => tab.id === activeTabId);
       if (index < 0) return;
@@ -429,97 +459,98 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       setActiveTabId(tabs[next].id);
     };
     const onKey = (event) => {
-      // Esc 分层唯一入口：浮层（Menu 在捕获阶段已拦）→ 查看器（自己处理）→ 搜索框 → 上一层。
-      // 选中态与页面级搜索词不单独占一层（B 方案）。
-      if (event.key === 'Escape') {
-        if (event.isComposing || event.defaultPrevented || event.repeat) return;
-        if (viewerOpen()) return;
-        const target = event.target;
-        if (isEditable(target)) {
+      if (isHandledKey(event)) return;
+      const key = event.key.toLowerCase();
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+      if (command && (key === 'w' || (key === ',' && !event.shiftKey))) {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (key === ',') invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
+        else if (event.shiftKey) window.close();
+        else closeCurrent();
+        return;
+      }
+      if (event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey && key === 'f') {
+        event.preventDefault();
+        if (!event.repeat) toggleWindowFullscreen();
+        return;
+      }
+      if (document.querySelector(OVERLAY_SELECTOR)) return;
+
+      if (key === 'escape' && isPlainKey(event) && !event.repeat) {
+        if (searchQuery) {
           event.preventDefault();
-          if (target.value) {
-            setSearchQuery('');
-            setSearchExpanded(false);
-            target.blur();
-            return;
-          }
-          target.blur();
+          setSearchQuery('');
+          setSearchExpanded(false);
+          if (isEditable(event.target)) event.target.blur();
+        } else if (up) {
+          event.preventDefault();
+          if (isEditable(event.target)) event.target.blur();
+          goUp();
         }
-        const up = parentLocation(location);
-        if (!up) return;
-        event.preventDefault();
-        navigate(up);
         return;
       }
-      // 查看器打开时，⌘[ ⌘] ⌘W ⌘F 等窗口级组合键不作用在背后的主窗口
-      if (viewerOpen()) return;
-      if (isEditable(event.target)) return;
-      // 主浏览界面的单键标签切换；输入法、菜单及其他处理者优先。
-      const plainKey = !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
-      const tabKey = event.key.toLowerCase();
-      if (plainKey && (tabKey === 'q' || tabKey === 'e')) {
-        if (event.isComposing || event.keyCode === 229 || event.defaultPrevented
-          || document.querySelector('[role="menu"]')) return;
+
+      if (isEditable(event.target) || isEditable(document.activeElement)) return;
+      if (isPlainKey(event) && (key === 'q' || key === 'e')) {
         event.preventDefault();
-        cycleTab(tabKey === 'q' ? -1 : 1);
+        if (!event.repeat) cycleTab(key === 'q' ? -1 : 1);
         return;
       }
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const key = event.key;
-      if (key === '{' || (key === '[' && event.shiftKey)) {
-        event.preventDefault();
-        cycleTab(-1);
-        return;
-      }
-      if (key === '}' || (key === ']' && event.shiftKey)) {
-        event.preventDefault();
-        cycleTab(1);
+      if (!command || event.repeat) return;
+      if (event.shiftKey) {
+        if (key === '{' || key === '[') {
+          event.preventDefault();
+          cycleTab(-1);
+        } else if (key === '}' || key === ']') {
+          event.preventDefault();
+          cycleTab(1);
+        }
         return;
       }
       if (key === '[') {
         event.preventDefault();
         goBack();
-        return;
-      }
-      if (key === ']') {
+      } else if (key === ']') {
         event.preventDefault();
         goForward();
-        return;
-      }
-      if (key === 'ArrowUp') {
-        if (viewerOpen()) return;
+      } else if (key === 'arrowup' && up) {
         event.preventDefault();
         goUp();
-        return;
-      }
-      if (key.toLowerCase() === 'f') {
-        if (viewerOpen()) return;
+      } else if (key === 'f' && searchable) {
         event.preventDefault();
         focusSearchInput();
-        return;
-      }
-      if (key === ',') {
-        event.preventDefault();
-        invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
-        return;
-      }
-      if (key.toLowerCase() === 'w') {
-        event.preventDefault();
-        closeTab(activeTabId);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTabId, tabs, location, activeTab.historyIndex]);
+  });
 
   // 菜单命令：通过 ref 持有最新处理器，避免 App 每次重渲染反复解绑/重绑 IPC 监听
   const menuCommandHandlerRef = useRef(null);
   menuCommandHandlerRef.current = (payload) => {
-    const viewerCommands = new Set(['copy', 'copy-path', 'zoom-in', 'zoom-out', 'zoom-reset']);
     const command = payload?.command;
-    const hasViewer = Boolean(document.querySelector('[role="dialog"]'));
-    // 查看器打开时，导航/标签/视图类菜单命令不应作用到背后窗口
-    if (hasViewer && !viewerCommands.has(command)) return;
+    if (command === 'open-settings' || command === 'open-shortcuts') {
+      if (command === 'open-shortcuts') invoke(CHANNELS.OPEN_SETTINGS_WINDOW, 'shortcuts').catch(() => {});
+      else invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
+      return;
+    }
+    if (command === 'close-window') {
+      window.close();
+      return;
+    }
+    if (command === 'close-tab') {
+      closeCurrent();
+      return;
+    }
+    const hasViewer = Boolean(document.querySelector(VIEWER_SELECTOR));
+    if (document.querySelector(OVERLAY_SELECTOR)) {
+      const viewerCommands = ['copy', 'copy-path', 'zoom-in', 'zoom-out', 'zoom-reset'];
+      if (!(hasViewer && viewerCommands.includes(command))) {
+        if (command === 'copy' && isEditable(document.activeElement)) document.execCommand?.('copy');
+        return;
+      }
+    }
     switch (command) {
       case 'new-tab':
         openNewTab();
@@ -532,23 +563,31 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           invoke(CHANNELS.CREATE_NEW_INSTANCE).catch(() => {});
         }
         break;
-      case 'close-tab':
-        closeTab(activeTabId);
+      case 'back':
+        goBack();
         break;
-      case 'close-window':
-        window.close();
+      case 'forward':
+        goForward();
         break;
-      case 'open-settings':
-        invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
+      case 'up':
+        goUp();
+        break;
+      case 'previous-set':
+      case 'next-set':
+        if (!isEditable(document.activeElement)) {
+          const step = command === 'previous-set' ? -1 : 1;
+          window.dispatchEvent(new CustomEvent('pav:adjacent-set', { detail: { step } }));
+        }
         break;
       case 'open-folder':
         requestOpenFolder(null);
         break;
       case 'refresh':
-        window.dispatchEvent(new CustomEvent('pav:refresh'));
+        if (refreshable) window.dispatchEvent(new CustomEvent('pav:refresh'));
         break;
       case 'view-grid':
       case 'view-list': {
+        if (!hasViewToggle) break;
         const mode = command === 'view-grid' ? 'grid' : 'list';
         if (location.kind === 'favorites') {
           setFavoritesViewMode(mode);
@@ -558,7 +597,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         break;
       }
       case 'focus-search':
-        focusSearchInput();
+        if (searchable) focusSearchInput();
         break;
       case 'zoom-in':
       case 'zoom-out':
@@ -566,7 +605,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         window.dispatchEvent(new CustomEvent('pav:viewer-zoom', { detail: { command } }));
         break;
       case 'copy':
-        if (document.activeElement?.isContentEditable || document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
+        if (isEditable(document.activeElement)) {
           document.execCommand?.('copy');
         } else if (hasViewer) {
           window.dispatchEvent(new CustomEvent('pav:copy-image'));
@@ -598,15 +637,61 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   }, []);
 
   const searchableKinds = ['folder', 'cos-sets', 'cos-set', 'cos-characters', 'cos-cosers'];
-  const searchable = searchableKinds.includes(location.kind);
+  const searchable = searchableKinds.includes(location.kind) && (location.kind !== 'folder' || Boolean(source));
+  const refreshable = location.kind === 'roots' || location.kind.startsWith('cos-')
+    || (location.kind === 'folder' && Boolean(source));
   const searchPlaceholder = location.kind === 'folder'
     ? '搜索这个文件夹'
     : location.kind === 'cos-set' ? '搜索这个套图' : '搜索名称、角色、作品';
 
   const isFavorites = location.kind === 'favorites';
-  const hasViewToggle = location.kind === 'folder' || isFavorites;
+  const hasViewToggle = (location.kind === 'folder' && Boolean(source)) || isFavorites;
   const toolbarViewMode = isFavorites ? favoritesViewMode : viewMode;
   const changeToolbarView = isFavorites ? setFavoritesViewMode : changeViewMode;
+
+  const lastMenuSnapshot = useRef('');
+  useEffect(() => {
+    const publish = () => {
+      const viewer = Boolean(document.querySelector(VIEWER_SELECTOR));
+      const overlay = Boolean(document.querySelector(OVERLAY_SELECTOR));
+      const editable = isEditable(document.activeElement);
+      const state = {
+        kind: location.kind,
+        viewer,
+        overlay,
+        singleTab: tabs.length === 1,
+        back: activeTab.historyIndex > 0,
+        forward: activeTab.historyIndex < activeTab.history.length - 1,
+        up: Boolean(up),
+        viewMode: hasViewToggle ? toolbarViewMode : null,
+        search: searchable,
+        refresh: refreshable,
+        copyPath: viewer || (!editable && !!pageCapabilities?.copyPath),
+        previousSet: !editable && !!pageCapabilities?.previousSet,
+        nextSet: !editable && !!pageCapabilities?.nextSet
+      };
+      const fingerprint = JSON.stringify(state);
+      if (fingerprint === lastMenuSnapshot.current) return;
+      lastMenuSnapshot.current = fingerprint;
+      invoke(CHANNELS.UPDATE_APP_MENU, state).catch(() => { lastMenuSnapshot.current = ''; });
+    };
+    publish();
+    const observer = new MutationObserver((records) => {
+      const overlayChanged = records.some(({ addedNodes, removedNodes }) =>
+        [...addedNodes, ...removedNodes].some((node) => node.nodeType === 1
+          && (node.matches(OVERLAY_SELECTOR) || node.querySelector(OVERLAY_SELECTOR))));
+      if (overlayChanged) publish();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener('focusin', publish);
+    document.addEventListener('focusout', publish);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('focusin', publish);
+      document.removeEventListener('focusout', publish);
+    };
+  }, [location.kind, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
+    hasViewToggle, toolbarViewMode, searchable, refreshable, pageCapabilities]);
 
   const menuItems = useMemo(() => {
     if (!menu) return [];
@@ -755,6 +840,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           onReorderSource={moveSource}
         />
         <main className="main">
+          <MenuCapabilitiesContext.Provider value={setPageCapabilities}>
           <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
             <FavoritesPage
@@ -763,7 +849,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
                 const target = await openFavoriteFolder(collection, item.id);
                 if (!target) throw new Error('收藏位置暂不可用，请刷新后重试');
                 if (target.kind === 'cos-set') {
-                  navigate({ kind: 'cos-set', setId: target.setId, name: item.name, options: {} });
+                  navigate({ kind: 'cos-set', setId: target.setId, name: item.name, options: {}, origin: { viewKind: 'favorites' } });
                 } else if (target.source) {
                   upsertSource(target.source);
                   navigate({
@@ -828,7 +914,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               setId={location.setId}
               setName={location.name}
               options={location.options || null}
-              origin={location.origin || null}
+              origin={cosOrigin || null}
               onNavigate={navigate}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -837,7 +923,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
                 setId: next.setId,
                 name: next.name,
                 options: next.options,
-                origin: next.origin || location.origin || null
+                origin: next.origin || cosOrigin || null
               })}
             />
           ) : location.kind === 'roots' ? (
@@ -884,6 +970,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             </div>
           )}
           </ScrollMemoryContext.Provider>
+          </MenuCapabilitiesContext.Provider>
         </main>
       </div>
       <Menu

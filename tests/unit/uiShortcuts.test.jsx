@@ -37,7 +37,7 @@ describe('快捷键单一事实源', () => {
   test('Esc 仍由上一层命令负责', () => {
     // Esc 只做「上一层」，不再单独占「取消选中」
     expect(SHORTCUTS.escapeBack.keys).toBe('Esc');
-    expect(SHORTCUTS.escapeBack.label).toBe('上一层');
+    expect(SHORTCUTS.escapeBack.label).toBe('先清搜索，再回上一层');
     expect(SHORTCUTS.clearSelection).toBeUndefined();
   });
 
@@ -95,17 +95,17 @@ describe('设置窗口 · 快捷键帮助页', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '快捷键' }));
     expect(screen.getByText('浏览与标签')).toBeInTheDocument();
-    expect(screen.getByText('文件夹列表')).toBeInTheDocument();
+    expect(screen.getByText('文件夹与 Cos 套内')).toBeInTheDocument();
     expect(screen.getByText('大图查看器')).toBeInTheDocument();
     expect(screen.getByText('⌘1')).toBeInTheDocument();
     expect(screen.getByText('Q / ⇧⌘[')).toBeInTheDocument();
     expect(screen.getByText('E / ⇧⌘]')).toBeInTheDocument();
-    expect(screen.getByText('Esc / ⌫')).toBeInTheDocument();
+    expect(screen.getByText('Esc / ⌘W / Space')).toBeInTheDocument();
     expect(screen.getByText('随机一张')).toBeInTheDocument();
     expect(screen.getByText('缩放 / 适应窗口')).toBeInTheDocument();
     expect(screen.getByText('复制路径')).toBeInTheDocument();
     // 帮助页说明 Esc 是「上一层」，不再写「取消选中」
-    expect(screen.getByText('上一层')).toBeInTheDocument();
+    expect(screen.getByText('先清搜索，再回上一层')).toBeInTheDocument();
     expect(screen.queryByText('取消选中')).not.toBeInTheDocument();
   });
 });

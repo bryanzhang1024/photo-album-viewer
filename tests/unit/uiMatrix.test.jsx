@@ -199,30 +199,29 @@ describe('能力矩阵收尾', () => {
   });
 
   test('R16 全屏按钮调用系统全屏并在再次点击时退出', async () => {
-    installMock(baseHandler);
-    const requestFullscreen = jest.fn(async () => {});
-    const exitFullscreen = jest.fn(async () => {});
-    document.documentElement.requestFullscreen = requestFullscreen;
-    document.exitFullscreen = exitFullscreen;
-
-    render(
-      <ImageViewer
-        images={[{ path: '/A/1.jpg', name: '1.jpg' }]}
-        initialIndex={0}
-        title="套图"
-        albumPath="/A"
-        albumName="套图"
-        onClose={jest.fn()}
-      />
-    );
-
-    await userEvent.click(screen.getByRole('button', { name: '全屏' }));
-    expect(requestFullscreen).toHaveBeenCalledTimes(1);
-
-    Object.defineProperty(document, 'fullscreenElement', { value: document.documentElement, configurable: true });
-    await userEvent.click(screen.getByRole('button', { name: '全屏' }));
-    expect(exitFullscreen).toHaveBeenCalledTimes(1);
-    Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+    let fullscreenChanged;
+    let fullscreen = false;
+    installMock((channel, ...args) => {
+      if (channel === 'get-window-fullscreen') return fullscreen;
+      if (channel === 'toggle-window-fullscreen') {
+        fullscreen = !fullscreen;
+        fullscreenChanged(fullscreen);
+        return undefined;
+      }
+      return baseHandler(channel, ...args);
+    });
+    window.electronAPI.on = (channel, listener) => {
+      if (channel === 'window-fullscreen-changed') fullscreenChanged = listener;
+      return () => {};
+    };
+    render(<ImageViewer images={[{ path: '/A/1.jpg', name: '1.jpg' }]} />);
+    await userEvent.keyboard('t');
+    const button = screen.getByRole('button', { name: '全屏' });
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('R26 主题、自动旋转竖图、缩放步长都按设置执行', async () => {
@@ -253,6 +252,7 @@ describe('能力矩阵收尾', () => {
     fireEvent.load(image);
     await waitFor(() => expect(image.style.transform).toContain('rotate(90deg)'));
 
+    await userEvent.keyboard('t');
     await userEvent.click(screen.getByRole('button', { name: '放大' }));
     expect(screen.getByText(/150%/)).toBeInTheDocument();
     unmount();

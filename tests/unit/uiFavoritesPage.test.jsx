@@ -107,12 +107,12 @@ describe('收藏页', () => {
       expect(viewer.getByText('/A/x')).toBeInTheDocument();
 
       await userEvent.click(viewer.getByRole('button', { name: '下一张' }));
-      await userEvent.keyboard('{Delete}');
+      await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
       await waitFor(() => expect(screen.queryByText('2.jpg')).not.toBeInTheDocument());
       expect(viewer.getByText('· 1 / 1')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '单张图片 1' })).toBeInTheDocument();
 
-      await userEvent.keyboard('{Delete}');
+      await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.getByText('还没有收藏图片。')).toBeInTheDocument();
     } finally {
@@ -288,4 +288,25 @@ describe('收藏页', () => {
     await act(async () => finishFullCheck({ items: [available] }));
     expect(screen.getByText('位置已失效')).toBeInTheDocument();
   });
+});
+
+
+test.each(['grid', 'list'])('收藏 %s 退出查看器时高亮并滚回最后浏览的图片', async (viewMode) => {
+  installMock();
+  const invoke = window.electronAPI.invoke.getMockImplementation();
+  const images = [...DATA.images, { id: 'i2', path: '/A/x/2.jpg', name: '2.jpg', addedAt: 0 }];
+  window.electronAPI.invoke.mockImplementation((channel) => (
+    channel === 'load-favorites' ? Promise.resolve({ ...DATA, images }) : invoke(channel)
+  ));
+  const { container } = render(<FavoritesPage viewMode={viewMode} />);
+  await userEvent.click(await screen.findByRole('button', { name: /单张图片/ }));
+  const first = (await screen.findByText('1.jpg')).closest('[data-key]');
+  const second = container.querySelector('[data-key="i2"]');
+  second.scrollIntoView = jest.fn();
+  if (viewMode === 'grid') await userEvent.click(first);
+  else await userEvent.dblClick(first);
+  expect(await screen.findByRole('dialog', { name: '大图查看器' })).toBeInTheDocument();
+  await userEvent.keyboard('{ArrowRight}{Escape}');
+  expect(second).toHaveClass('selected');
+  expect(second.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
 });

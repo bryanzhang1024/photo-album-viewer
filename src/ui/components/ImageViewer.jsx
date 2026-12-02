@@ -6,6 +6,8 @@ import {
 import { localImageUrl } from '../data/album';
 import { loadFavorites, subscribeFavorites, isImageFavorited, toggleImageFavorite } from '../data/favorites';
 import { invoke, CHANNELS } from '../data/ipc';
+import { isEditable, isHandledKey, isKeyboardControl, isPlainKey, isTrashKey } from '../hooks/interactionKeys';
+import { toggleWindowFullscreen } from '../data/window';
 import useSettings from '../hooks/useSettings';
 import './viewer.css';
 
@@ -54,6 +56,12 @@ export default function ImageViewer({
   const [brokenLeft, setBrokenLeft] = useState(false);
   const [brokenRight, setBrokenRight] = useState(false);
   const [barVisible, setBarVisible] = useState(false);
+  const manualBar = useRef(null);
+  const suppressBarHover = useRef(false);
+  const viewerRef = useRef(null);
+  const barRef = useRef(null);
+  const trashInProgress = useRef(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [navSide, setNavSide] = useState(null);
   const [notice, setNotice] = useState('');
   const copyGeneration = useRef(0);
@@ -166,14 +174,56 @@ export default function ImageViewer({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  // 底部工具栏默认隐藏：只有鼠标进入窗口底部区域（或悬停在工具栏本身）才出现。
+  const hasCurrent = Boolean(current);
+  useLayoutEffect(() => {
+    if (!hasCurrent) return undefined;
+    const previous = document.activeElement;
+    const viewer = viewerRef.current;
+    const focusViewer = () => viewer.focus({ preventScroll: true });
+    const keepFocus = (event) => {
+      if (!viewer.contains(event.target)) focusViewer();
+    };
+    focusViewer();
+    document.addEventListener('focusin', keepFocus);
+    return () => {
+      document.removeEventListener('focusin', keepFocus);
+      if (previous?.isConnected && (viewer.contains(document.activeElement) || document.activeElement === document.body)) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [hasCurrent]);
+
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    if (!barVisible && bar.contains(document.activeElement)) viewerRef.current?.focus({ preventScroll: true });
+    bar.inert = !barVisible;
+  }, [barVisible, hasCurrent]);
+
+  useEffect(() => {
+    let current = true;
+    let receivedEvent = false;
+    const off = window.electronAPI?.on?.(CHANNELS.WINDOW_FULLSCREEN_CHANGED, (value) => {
+      receivedEvent = true;
+      setFullscreen(value === true);
+    });
+    invoke(CHANNELS.GET_WINDOW_FULLSCREEN).then((value) => {
+      if (current && !receivedEvent) setFullscreen(value === true);
+    }).catch(() => {});
+    return () => {
+      current = false;
+      if (typeof off === 'function') off();
+      else window.electronAPI?.removeListener?.(CHANNELS.WINDOW_FULLSCREEN_CHANGED);
+    };
+  }, []);
+
   const syncBarFromPointer = (event) => {
-    // 查看器是 fixed 全屏，窗口底边就是查看器底边
-    const viewportHeight = window.innerHeight || 0;
-    setBarVisible(viewportHeight - event.clientY <= 90);
+    const nearBottom = window.innerHeight - event.clientY <= 90;
+    if (!nearBottom) suppressBarHover.current = false;
+    setBarVisible(manualBar.current === true || (nearBottom && !suppressBarHover.current));
   };
 
-  const close = useCallback(() => onClose?.(), [onClose]);
+  const close = useCallback(() => onClose?.(safeIndex), [onClose, safeIndex]);
 
   // 手动旋转使用固定的物理方向。
   const rotateBy = useCallback((steps) => {
@@ -204,14 +254,6 @@ export default function ImageViewer({
   const zoomOut = useCallback(() => {
     setZoom((value) => Math.max(0.2, value / (1 + settings.zoomStep)));
   }, [settings.zoomStep]);
-
-  const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
-  }, []);
 
   // 旧版双模：普通滚轮翻页，⌘/Ctrl+滚轮缩放。
   // Smooze 这类平滑滚动会连续发很多小 delta，所以累计到阈值再翻页，并加冷却。
@@ -339,30 +381,35 @@ export default function ImageViewer({
     };
     const onCopyCommand = () => copyCurrent('file');
     const onCopyPathCommand = () => copyCurrent('path');
+    window.addEventListener('pav:close-viewer', close);
     window.addEventListener('pav:viewer-zoom', onZoomCommand);
     window.addEventListener('pav:copy-image', onCopyCommand);
     window.addEventListener('pav:copy-image-path', onCopyPathCommand);
     return () => {
+      window.removeEventListener('pav:close-viewer', close);
       window.removeEventListener('pav:viewer-zoom', onZoomCommand);
       window.removeEventListener('pav:copy-image', onCopyCommand);
       window.removeEventListener('pav:copy-image-path', onCopyPathCommand);
     };
-  }, [copyCurrent, zoomIn, zoomOut]);
+  }, [close, copyCurrent, zoomIn, zoomOut]);
 
   const deleteCurrent = async () => {
-    if (!current) return;
-    const confirmed = window.confirm('把这张图片移到废纸篓？');
-    if (!confirmed) return;
-    const result = await invoke(CHANNELS.TRASH_IMAGE, current.path);
-    if (!result?.success) {
-      window.alert(result?.error || '移到废纸篓失败');
+    if (!current || trashInProgress.current || !window.confirm('把这张图片移到废纸篓？')) return;
+    trashInProgress.current = true;
+    try {
+      const result = await invoke(CHANNELS.TRASH_IMAGE, current.path);
+      if (!result?.success) throw new Error(result?.error || '移到废纸篓失败');
+    } catch (error) {
+      window.alert(error?.message || '移到废纸篓失败');
       return;
+    } finally {
+      trashInProgress.current = false;
     }
     const nextCandidate = images[safeIndex + 1] || images[safeIndex - 1] || null;
     pendingAdvanceRef.current = null;
     onDeleted?.(current);
     if (images.length <= 1) {
-      close();
+      if (viewerRef.current) onClose?.(-1);
       return;
     }
     setPosition((previous) => previous.path === current.path
@@ -373,7 +420,7 @@ export default function ImageViewer({
   // 查看器键位：用 ref 保持最新回调，避免拖图/移动鼠标时反复重绑 window 监听。
   const keyActionsRef = useRef(null);
   keyActionsRef.current = {
-    close, go, infoOpen, copyCurrent, toggleFullscreen, rotateBy,
+    close, go, infoOpen, copyCurrent, rotateBy, barVisible,
     zoomIn, zoomOut, toggleFavorite, revealCurrent, deleteCurrent,
     randomImage: async () => {
       const canLoad = hasMore && typeof onLoadMore === 'function';
@@ -396,78 +443,94 @@ export default function ImageViewer({
   };
 
   useEffect(() => {
-    const isPlainKey = (event) => !event.metaKey && !event.ctrlKey && !event.altKey;
     const onKey = (event) => {
+      const viewer = viewerRef.current;
+      if (!viewer || isHandledKey(event)) return;
       const actions = keyActionsRef.current;
-      const key = event.key;
-      const lower = String(key).toLowerCase();
-      // ⌥⌘C 只由原生菜单处理，避免键盘事件再写一次（macOS 也可能报告 ç）。
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && lower === 'c') {
+      const { key } = event;
+      const lower = key.toLowerCase();
+
+      if (key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const buttons = [...viewer.querySelectorAll('button:not(:disabled)')]
+          .filter((button) => !button.closest('[aria-hidden="true"]'));
+        const index = buttons.indexOf(document.activeElement);
+        const next = event.shiftKey
+          ? (index <= 0 ? buttons.length - 1 : index - 1)
+          : (index + 1) % buttons.length;
         event.preventDefault();
-        actions.copyCurrent('file');
+        (buttons[next] || viewer).focus();
         return;
       }
-      if (key === 'Escape' || key === 'Backspace') {
+      if (isEditable(event.target) || isEditable(document.activeElement)) return;
+      if (isTrashKey(event)) {
         event.preventDefault();
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
-          return;
-        }
-        if (actions.infoOpen) {
-          setInfoOpen(false);
-          return;
-        }
-        actions.close();
+        if (!event.repeat) void actions.deleteCurrent();
         return;
       }
-      if (key === 'ArrowLeft' || (isPlainKey(event) && lower === 'a')) {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        if (lower === 'w') {
+          event.preventDefault();
+          if (!event.repeat) actions.close();
+        } else if (lower === 'c') {
+          event.preventDefault();
+          actions.copyCurrent('file');
+        } else if (key === '=' || key === '-') {
+          event.preventDefault();
+          if (key === '=') actions.zoomIn();
+          else actions.zoomOut();
+        } else if (key === '0') {
+          event.preventDefault();
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+        }
+        return;
+      }
+      if (!isPlainKey(event) && !((key === '+' || key === '_') && event.shiftKey
+        && !event.metaKey && !event.ctrlKey && !event.altKey)) return;
+
+      if (key === 'Escape') {
+        if (!event.repeat) {
+          if (actions.infoOpen) setInfoOpen(false);
+          else actions.close();
+        }
+      } else if (key === ' ' && !isKeyboardControl(event.target) && !isKeyboardControl(document.activeElement)) {
+        if (!event.repeat) actions.close();
+      } else if (key === 'ArrowLeft' || lower === 'a') {
         actions.go(-1);
-        return;
-      }
-      if (key === 'ArrowRight' || (isPlainKey(event) && lower === 'd')) {
+      } else if (key === 'ArrowRight' || lower === 'd') {
         actions.go(1);
-        return;
-      }
-      if (key === '+' || key === '=') {
+      } else if (key === '+' || key === '=') {
         actions.zoomIn();
-        return;
-      }
-      if (key === '-' || key === '_') {
+      } else if (key === '-' || key === '_') {
         actions.zoomOut();
-        return;
-      }
-      if (!isPlainKey(event)) return;
-      if (lower === 'i') {
+      } else if (lower === 'i' && !event.repeat) {
         setInfoOpen((value) => !value);
-      } else if (lower === 'v') {
+      } else if (lower === 'v' && !event.repeat) {
         setDual((value) => !value);
-      } else if (lower === 'f') {
-        actions.toggleFullscreen();
+      } else if (lower === 'f' && !event.repeat) {
+        toggleWindowFullscreen();
       } else if (lower === 'e') {
         actions.rotateBy(1);
       } else if (lower === 'q') {
         actions.rotateBy(-1);
-      } else if (lower === 'r') {
+      } else if (lower === 'r' && !event.repeat) {
         actions.randomImage();
-      } else if (lower === 'c') {
+      } else if (lower === 'c' && !event.repeat) {
         actions.toggleFavorite();
-      } else if (lower === 't') {
-        setBarVisible((value) => !value);
-      } else if (lower === 'o') {
+      } else if (lower === 't' && !event.repeat) {
+        const visible = !actions.barVisible;
+        manualBar.current = visible;
+        suppressBarHover.current = !visible;
+        setBarVisible(visible);
+      } else if (lower === 'o' && !event.repeat) {
         actions.revealCurrent();
+      } else {
+        return;
       }
-    };
-    const onDeleteKey = (event) => {
-      if (event.key !== 'Delete' || !isPlainKey(event)) return;
       event.preventDefault();
-      keyActionsRef.current.deleteCurrent();
     };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('keydown', onDeleteKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('keydown', onDeleteKey);
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   if (!current) return null;
@@ -477,14 +540,20 @@ export default function ImageViewer({
     <div
       className="viewer"
       role="dialog"
+      aria-modal="true"
+      data-viewer-dialog="true"
+      tabIndex={-1}
+      ref={viewerRef}
       aria-label="大图查看器"
       onMouseMove={syncBarFromPointer}
       onMouseLeave={() => {
-        setBarVisible(false);
+        suppressBarHover.current = false;
+        setBarVisible(manualBar.current === true);
         setNavSide(null);
       }}
       onContextMenu={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         close();
       }}
     >
@@ -576,7 +645,7 @@ export default function ImageViewer({
         </aside>
       ) : null}
 
-      <div className={`viewer-bar${barVisible ? '' : ' hidden'}`}>
+      <div ref={barRef} aria-hidden={barVisible ? undefined : true} className={`viewer-bar${barVisible ? '' : ' hidden'}`}>
         <button className="icon-button" type="button" aria-label="缩小" title="缩小（- 或 ⌘滚轮）" onClick={zoomOut}>−</button>
         <span className="viewer-zoom">{Math.round(zoom * 100)}%</span>
         <button className="icon-button" type="button" aria-label="放大" title="放大（+、⌘滚轮或单击图片）" onClick={zoomIn}>＋</button>
@@ -586,13 +655,13 @@ export default function ImageViewer({
           onClick={() => setDual((value) => !value)}><DualPageIcon /></button>
         <button className="icon-button" type="button" aria-label="适应窗口" title="适应窗口：缩放到能看全整张（100%）"
           onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}><FitIcon /></button>
-        <button className="icon-button" type="button" aria-label="全屏" title="进入 / 退出全屏（F）" onClick={toggleFullscreen}><FullscreenIcon /></button>
+        <button className="icon-button" type="button" aria-label="全屏" title="进入 / 退出全屏（F）" aria-pressed={fullscreen} onClick={toggleWindowFullscreen}><FullscreenIcon /></button>
         <span className="viewer-sep" />
         <button className="icon-button" type="button" aria-label="复制文件" title="复制原始文件，可粘贴到 Finder（⌘C）" onClick={() => copyCurrent('file')}><CopyIcon /></button>
         <button className="icon-button" type="button" aria-label="复制路径" title="复制完整路径（⌥⌘C）" onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
         <button className="icon-button" type="button" aria-label="在 Finder 中显示" title="在访达中显示这张图" onClick={revealCurrent}><RevealIcon /></button>
         <span className="viewer-spacer" />
-        <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="把这张图移到废纸篓（会二次确认）" onClick={deleteCurrent}><TrashIcon /></button>
+        <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="移到废纸篓（⌘⌫，需确认）" onClick={deleteCurrent}><TrashIcon /></button>
       </div>
       {notice ? <div className="viewer-toast" role="status">{notice}</div> : null}
     </div>

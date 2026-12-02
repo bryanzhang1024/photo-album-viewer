@@ -93,7 +93,7 @@ describe('P2 列表键盘导航与单键', () => {
     await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('a-文件夹', expect.anything()));
   });
 
-  test('列表单键：C 收藏、O 在 Finder 显示、Delete 移到废纸篓', async () => {
+  test('列表单键：C 收藏、O 在 Finder 显示、⌘⌫ 移到废纸篓', async () => {
     const calls = install();
     jest.spyOn(window, 'confirm').mockReturnValue(true);
     renderList();
@@ -111,6 +111,10 @@ describe('P2 列表键盘导航与单键', () => {
     await waitFor(() => expect(calls).toContain('show-in-folder'));
 
     fireEvent.keyDown(window, { key: 'Delete' });
+    fireEvent.keyDown(window, { key: 'Backspace' });
+    fireEvent.keyDown(window, { key: 'Backspace', metaKey: true, repeat: true });
+    expect(window.confirm).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Backspace', metaKey: true });
     await waitFor(() => expect(calls).toContain('trash-image'));
   });
 
@@ -183,26 +187,25 @@ describe('P2 套图界面左右键切上一套/下一套', () => {
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     expect(first).toHaveClass('selected');
 
-    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
     await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('下一套', expect.anything()));
 
-    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
     await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('上一套', expect.anything()));
     expect(first).toHaveClass('selected');
   });
 
   test.each([
-    ['首套', ['当前套', '下一套'], 'Home', 'ArrowLeft', 'c.jpg'],
-    ['尾套', ['上一套', '当前套'], 'End', 'ArrowRight', 'b.jpg']
+    ['首套', ['当前套', '下一套'], 'End', 'ArrowLeft', 'c.jpg'],
+    ['尾套', ['上一套', '当前套'], 'Home', 'ArrowRight', 'b.jpg']
   ])('%s的外侧方向键不翻套，也不移动现有高亮', async (_edge, siblings, jump, arrow, name) => {
     install(ALBUM_SNAPSHOT);
     const onOpenFolder = jest.fn();
     renderList({ relativePath: '当前套', viewMode: 'grid', siblings, onOpenFolder });
     const other = (await screen.findByText(name)).closest('.grid-card');
     fireEvent.keyDown(window, { key: jump });
-    fireEvent.keyDown(window, { key: jump === 'Home' ? 'ArrowDown' : 'ArrowUp' });
     expect(other).toHaveClass('selected');
-    expect(fireEvent.keyDown(window, { key: arrow })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: arrow, altKey: true })).toBe(false);
     expect(other).toHaveClass('selected');
     expect(onOpenFolder).not.toHaveBeenCalled();
   });
@@ -231,4 +234,59 @@ describe('P2 网格键盘导航', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
     await waitFor(() => expect(screen.getByRole('dialog', { name: '大图查看器' })).toBeInTheDocument());
   });
+});
+
+
+test('网格 ↓ 按视觉列数移动，Space 预览，退出后高亮最后看的图片', async () => {
+  install();
+  const { container } = renderList({ viewMode: 'grid' });
+  await screen.findByText('b.jpg');
+  fireEvent.keyDown(window, { key: 'Home' });
+  fireEvent.keyDown(window, { key: 'ArrowDown' });
+  expect(container.querySelector('.grid-card.selected')).toHaveTextContent('c.jpg');
+  fireEvent.keyDown(window, { key: ' ' });
+  const viewer = screen.getByRole('dialog', { name: '大图查看器' });
+  expect(viewer).toHaveTextContent('c.jpg');
+  fireEvent.keyDown(viewer, { key: 'ArrowLeft' });
+  fireEvent.keyDown(viewer, { key: ' ' });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(container.querySelector('.grid-card.selected')).toHaveTextContent('b.jpg');
+});
+
+
+test.each(['empty', 'offline'])('外部更新变为 %s，恢复后键盘可选中、复制与预览新图片', async (change) => {
+  const single = { ...ALBUM_SNAPSHOT, directMedia: [ALBUM_SNAPSHOT.directMedia[0]] };
+  let snapshot = single;
+  install(single);
+  const invoke = window.electronAPI.invoke.getMockImplementation();
+  window.electronAPI.invoke.mockImplementation((channel) => {
+    if (channel === 'get-directory-level-v1') {
+      return snapshot ? Promise.resolve({ ok: true, data: snapshot }) : Promise.reject(new Error('位置未连接'));
+    }
+    return invoke(channel);
+  });
+  let directoryChanged;
+  window.electronAPI.on = (channel, listener) => {
+    if (channel === 'directory-changed-v1') directoryChanged = listener;
+    return () => {};
+  };
+  const { container } = renderList({ viewMode: 'grid' });
+  fireEvent.click((await screen.findByText('b.jpg')).closest('.grid-card'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('b.jpg');
+
+  snapshot = change === 'empty' ? { ...single, directMedia: [] } : null;
+  directoryChanged({ sourceId: SOURCE.sourceId, relativePath: '' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+  snapshot = { ...single, directMedia: [ALBUM_SNAPSHOT.directMedia[1]] };
+  directoryChanged({ sourceId: SOURCE.sourceId, relativePath: '' });
+  const card = (await screen.findByText('c.jpg')).closest('.grid-card');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  const grid = screen.getByLabelText('文件网格');
+  fireEvent.keyDown(grid, { key: 'Home' });
+  expect(card).toHaveClass('selected');
+  fireEvent.copy(grid);
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith('copy-images-to-clipboard', ['/A/c.jpg']);
+  fireEvent.keyDown(container.querySelector('.image-selection-grid'), { key: ' ' });
+  expect(screen.getByRole('dialog')).toHaveTextContent('c.jpg');
 });

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke, CHANNELS } from '../data/ipc';
 
-const isEditable = target => Boolean(target?.isContentEditable
-  || target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]'));
+import { isEditable, OVERLAY_SELECTOR } from './interactionKeys';
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
 export default function useImageMultiSelection({
@@ -92,7 +91,7 @@ export default function useImageMultiSelection({
   useEffect(() => {
     if (!enabled) return undefined;
     const canCopy = event => !isEditable(document.activeElement) && !isEditable(event.target)
-      && !document.querySelector('[role="dialog"]');
+      && !document.querySelector(OVERLAY_SELECTOR);
     const onCopy = event => {
       if (!copyFilesEnabled || !imagePaths.length || !canCopy(event)) return;
       event.preventDefault();

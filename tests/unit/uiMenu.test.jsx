@@ -1,8 +1,9 @@
 import React from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
+import Menu from '../../src/ui/components/Menu';
 
 const SOURCE = { sourceId: 'src_11111111-1111-4111-8111-111111111111', label: 'A-库', rootPath: '/A' };
 const SNAPSHOT = {
@@ -94,21 +95,14 @@ describe('菜单命令 → 渲染层行为', () => {
     expect(window.electronAPI.invoke).toHaveBeenCalledWith('create-new-instance');
   });
 
-  test('单标签 ⌘W 回到文件夹首页，⇧⌘W 仍关闭窗口', async () => {
+  test('单标签 ⌘W 关闭窗口，⇧⌘W 始终关闭窗口', async () => {
     const closeSpy = jest.spyOn(window, 'close').mockImplementation(() => {});
     try {
       render(<App />);
-      const sidebar = screen.getByLabelText('侧栏');
-      await userEvent.click(within(sidebar).getByRole('button', { name: '我的收藏' }));
-      expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
-
+      await screen.findByRole('tablist');
       act(() => send('close-tab'));
-      expect(closeSpy).not.toHaveBeenCalled();
-      expect(screen.getAllByRole('tab')).toHaveLength(1);
-      expect(screen.getByRole('tab', { name: '文件夹' })).toBeInTheDocument();
-
       act(() => send('close-window'));
-      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalledTimes(2);
     } finally {
       closeSpy.mockRestore();
     }
@@ -192,15 +186,86 @@ describe('菜单命令 → 渲染层行为', () => {
 
     const fakeViewer = document.createElement('div');
     fakeViewer.setAttribute('role', 'dialog');
+    fakeViewer.setAttribute('data-viewer-dialog', 'true');
+    const closeViewer = jest.fn();
+    window.addEventListener('pav:close-viewer', closeViewer);
     document.body.appendChild(fakeViewer);
     try {
       send('new-tab');
       send('close-tab');
+      expect(closeViewer).toHaveBeenCalledTimes(1);
       send('view-grid');
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(screen.getAllByRole('tab')).toHaveLength(1);
     } finally {
       fakeViewer.remove();
+      window.removeEventListener('pav:close-viewer', closeViewer);
     }
   });
+});
+
+
+test('右键菜单只在启用项之间移动，隔离按键并还原焦点', async () => {
+  const first = jest.fn();
+  const last = jest.fn();
+  const behind = jest.fn();
+  function Fixture() {
+    const [open, setOpen] = React.useState(false);
+    return <>
+      <button onClick={() => setOpen(true)}>打开菜单</button>
+      <Menu open={open} onClose={() => setOpen(false)} items={[
+        { key: 'first', label: '第一项', onSelect: first },
+        { key: 'disabled', label: '禁用项', disabled: true },
+        { key: 'last', label: '末项', onSelect: last }
+      ]} />
+    </>;
+  }
+  window.addEventListener('keydown', behind);
+  try {
+    render(<Fixture />);
+    const trigger = screen.getByRole('button', { name: '打开菜单' });
+    await userEvent.click(trigger);
+    expect(screen.getByRole('menuitem', { name: '第一项' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}q');
+    expect(screen.getByRole('menuitem', { name: '末项' })).toHaveFocus();
+    await userEvent.keyboard('{Home}{End}{Enter}');
+    expect(last).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+    expect(behind).not.toHaveBeenCalled();
+    expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    await userEvent.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+  } finally {
+    window.removeEventListener('keydown', behind);
+  }
+});
+
+
+test('实时发布当前页、选择与非查看器模态框的菜单状态', async () => {
+  window.localStorage.clear();
+  installMock();
+  render(<App />);
+  const snapshot = () => window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'update-app-menu').at(-1)?.[1];
+  expect(snapshot()).toMatchObject({ kind: 'roots', up: false, back: false, copyPath: false });
+  await userEvent.click((await screen.findByText('A-库')).closest('button'));
+  const grid = await screen.findByLabelText('文件网格');
+  fireEvent.keyDown(grid, { key: 'Home' });
+  await waitFor(() => expect(snapshot()).toMatchObject({
+    kind: 'folder', up: true, back: true, viewMode: 'grid', search: true, copyPath: true
+  }));
+
+  const modal = document.createElement('div');
+  modal.setAttribute('role', 'dialog');
+  act(() => document.body.appendChild(modal));
+  try {
+    await waitFor(() => expect(snapshot()).toMatchObject({ viewer: false, overlay: true }));
+    fireEvent.keyDown(modal, { key: 'q' });
+    fireEvent.keyDown(modal, { key: ',', metaKey: true });
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('open-settings-window');
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+  } finally {
+    modal.remove();
+  }
+  await waitFor(() => expect(snapshot()).toMatchObject({ viewer: false, overlay: false }));
 });

@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { CHANNELS, invoke } from '../../data/ipc';
+import { toggleWindowFullscreen } from '../../data/window';
+import { isHandledKey } from '../../hooks/interactionKeys';
 import {
   saveSettings, getCacheStats, clearThumbnailCache, formatBytes
 } from '../../data/settings';
@@ -48,7 +51,9 @@ function Switch({ checked, onChange }) {
 
 /** 独立的设置窗口（760×560），读写与旧界面同一份设置。 */
 export default function SettingsPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(() => (
+    new URLSearchParams(window.location.hash.split('?')[1]).get('tab') === 'shortcuts' ? 4 : 0
+  ));
   const settings = useSettings();
   const [readResult, setReadResult] = useState(null);
   const [readAttempt, setReadAttempt] = useState(0);
@@ -65,15 +70,34 @@ export default function SettingsPage() {
     const onCommand = (payload) => {
       const command = payload?.command;
       if (command === 'close-window' || command === 'close-tab') window.close();
+      if (command === 'show-shortcuts') setTab(4);
+      if (command === 'copy') document.execCommand?.('copy');
     };
-    const off = api.on('menu-command', onCommand);
+    const off = api.on(CHANNELS.MENU_COMMAND, onCommand);
+    invoke(CHANNELS.UPDATE_APP_MENU, { kind: 'settings' }).catch(() => {});
     return () => {
       if (typeof off === 'function') off();
-      else api.removeListener?.('menu-command', onCommand);
+      else api.removeListener?.(CHANNELS.MENU_COMMAND, onCommand);
     };
   }, []);
 
   useAppTheme(settings.theme);
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (isHandledKey(event) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && key === 'w') {
+        event.preventDefault();
+        if (!event.repeat) window.close();
+      } else if (event.metaKey && event.ctrlKey && !event.shiftKey && key === 'f') {
+        event.preventDefault();
+        if (!event.repeat) toggleWindowFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (tab !== 2 && tab !== 3) return undefined;

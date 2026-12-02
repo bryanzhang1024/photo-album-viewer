@@ -4,7 +4,7 @@ jest.mock('electron', () => ({
   Menu: { buildFromTemplate: jest.fn((template) => ({ template })) }
 }));
 
-const { buildAppMenu } = require('../../src/main/services/AppMenu');
+const { buildAppMenu, updateAppMenu } = require('../../src/main/services/AppMenu');
 
 function flatten(template) {
   const items = [];
@@ -30,7 +30,9 @@ describe('应用菜单', () => {
     expect(byAccel['CmdOrCtrl+1'].label).toBe('网格显示');
     expect(byAccel['CmdOrCtrl+2'].label).toBe('列表显示');
     expect(byAccel['CmdOrCtrl+R'].label).toBe('刷新当前文件夹');
-    expect(byAccel['CmdOrCtrl+F'].label).toBe('聚焦搜索');
+    expect(byAccel['CmdOrCtrl+F']).toMatchObject({ menu: '编辑', label: '查找…' });
+    expect(byAccel['CmdOrCtrl+['].menu).toBe('前往');
+    expect(items.find((item) => item.id === 'open-shortcuts').menu).toBe('帮助');
     expect(byAccel['CmdOrCtrl+='].label).toBe('放大图片');
     expect(byAccel['CmdOrCtrl+-'].label).toBe('缩小图片');
     expect(byAccel['CmdOrCtrl+0'].label).toBe('适应窗口');
@@ -63,4 +65,28 @@ describe('应用菜单', () => {
     expect(send).toHaveBeenNthCalledWith(2, 'view-grid');
     expect(send).toHaveBeenNthCalledWith(3, 'copy-path');
   });
+});
+
+
+test('聚焦窗口的能力驱动菜单可用性、勾选及刷新名称', () => {
+  const menu = buildAppMenu({ send: jest.fn() });
+  const items = menu.template.flatMap(({ submenu }) => submenu);
+  menu.getMenuItemById = (id) => items.find((item) => item.id === id);
+  const item = menu.getMenuItemById;
+  updateAppMenu(menu, { kind: 'cos-set', back: true, previousSet: true, refresh: true, search: true });
+  expect(item('refresh')).toMatchObject({ enabled: true, label: '重新读取套图' });
+  expect(item('back').enabled).toBe(true);
+  expect(item('forward').enabled).toBe(false);
+  expect(item('previous-set').enabled).toBe(true);
+  expect(item('copy-path').enabled).toBe(false);
+  updateAppMenu(menu, { kind: 'folder', viewMode: 'list', copyPath: true });
+  expect(item('view-list')).toMatchObject({ enabled: true, checked: true });
+  expect(item('view-grid').checked).toBe(false);
+  updateAppMenu(menu, { kind: 'folder', viewer: true, viewMode: 'list', copyPath: true });
+  expect(item('view-list').enabled).toBe(false);
+  expect(item('copy-path').enabled).toBe(true);
+  expect(item('close-tab').label).toBe('关闭大图');
+  updateAppMenu(menu, { kind: 'settings' });
+  expect(item('copy-path').enabled).toBe(false);
+  expect(item('refresh').enabled).toBe(false);
 });

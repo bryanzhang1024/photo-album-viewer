@@ -492,7 +492,7 @@ button {
   cursor: pointer;
 }
 
-.menu-item:hover:not(:disabled) {
+.menu-item:is(:hover, :focus):not(:disabled) {
   background: var(--accent-soft);
 }
 

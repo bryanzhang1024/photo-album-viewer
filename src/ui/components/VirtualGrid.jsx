@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isHandledKey, OVERLAY_SELECTOR } from '../hooks/interactionKeys';
 import useScrollMemory from '../hooks/useScrollMemory';
 import './card.css';
 
@@ -26,6 +27,7 @@ export default function VirtualGrid({
   selection = null,
   sectionBoundary = null,
   scrollToIndex = null,
+  onColumnsChange,
   preservePositionScope = null,
   renderItem
 }) {
@@ -58,6 +60,7 @@ export default function VirtualGrid({
 
   const innerWidth = Math.max(0, size.w - PAD_X * 2);
   const columns = Math.max(2, Math.floor((innerWidth + gapX) / (minItemWidth + gapX)));
+  useLayoutEffect(() => { onColumnsChange?.(columns); }, [columns, onColumnsChange]);
   const itemWidth = columns > 0 ? Math.max(0, (innerWidth - gapX * (columns - 1)) / columns) : minItemWidth;
   const coverHeight = (itemWidth * 4) / 3;
   const rowHeight = coverHeight + textHeight + gapY;
@@ -97,8 +100,11 @@ export default function VirtualGrid({
   const completedJump = useRef(null);
   useEffect(() => {
     const target = typeof scrollToIndex === 'object' ? scrollToIndex?.index : scrollToIndex;
-    if (!Number.isInteger(target) || target < 0 || completedJump.current === scrollToIndex || loadingMore || !size.w) return;
-    if (target >= items.length && hasMore) { onLoadMore?.(); return; }
+    if (!Number.isInteger(target) || target < 0 || completedJump.current === scrollToIndex || !size.w) return;
+    if (target >= items.length && hasMore) {
+      if (!loadingMore) onLoadMore?.();
+      return;
+    }
     if (target >= items.length && scrollToIndex?.align === 'nearest') return;
     const el = ref.current;
     if (!el) return;
@@ -113,7 +119,7 @@ export default function VirtualGrid({
     el.scrollTop = Math.max(0, Math.min(nextTop, el.scrollHeight - el.clientHeight));
     setScrollTop(el.scrollTop);
     completedJump.current = scrollToIndex;
-  }, [scrollToIndex, items.length, hasMore, loadingMore, size.w, size.h, onLoadMore]);
+  }, [scrollToIndex, items.length, hasMore, loadingMore, size.w, size.h, columns, rowHeight, boundary, onLoadMore]);
 
   const rememberScroll = useScrollMemory(ref, {
     slot: 'grid', items,
@@ -188,7 +194,8 @@ export default function VirtualGrid({
     const onKeyDown = event => {
       resetClick();
       const active = drag.current;
-      if (event.key !== 'Escape' || !active?.moved || active.cancelled) return;
+      if (event.key !== 'Escape' || !active?.moved || active.cancelled
+        || isHandledKey(event) || document.querySelector(OVERLAY_SELECTOR)) return;
       event.preventDefault();
       event.stopPropagation();
       active.cancelled = true;

@@ -270,3 +270,7 @@
   margin-top: 5px;
   color: var(--text-dimmer);
 }
+
+.fav-row.selected {
+  background: var(--selection);
+}

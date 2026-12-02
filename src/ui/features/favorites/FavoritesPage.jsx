@@ -92,6 +92,8 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const [error, setError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [viewerSelection, setViewerSelection] = useState(null);
+  const [viewedKey, setViewedKey] = useState('');
+  const photoScroll = useRef(null);
   const [inspection, setInspection] = useState(null);
   const inspectionOrder = useRef(0);
   const lastImageOpen = useRef(0);
@@ -229,8 +231,22 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     : image.path === viewerSelection?.path);
 
   useEffect(() => {
-    if (viewableImages.length === 0) setViewerSelection(null);
-  }, [viewableImages.length]);
+    if (!viewerSelection || viewableImages.length > 0) return;
+    setViewerSelection(null);
+  }, [viewerSelection, viewableImages.length]);
+
+  const closeViewer = (lastIndex) => {
+    const image = viewableImages[lastIndex];
+    setViewerSelection(null);
+    setViewedKey(image?.id || image?.path || '');
+  };
+
+  useLayoutEffect(() => {
+    if (viewerSelection || !viewedKey || !photoScroll.current) return;
+    const card = [...photoScroll.current.querySelectorAll('[data-key]')]
+      .find((element) => element.dataset.key === String(viewedKey));
+    card?.scrollIntoView?.({ block: 'nearest' });
+  }, [viewerSelection, viewedKey, viewMode]);
 
   function openRepair(target) {
     lastImageOpen.current += 1;
@@ -427,7 +443,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
                 <div className="fav-empty-hint">在图片上或大图查看器里点心形即可收藏。</div>
               </div>
             ) : viewMode === 'grid' ? (
-              <div className="fav-scroll">
+              <div className="fav-scroll" ref={photoScroll}>
                 <div className="card-grid">
                   {images.map((image) => {
                     const location = locationOf(image, 'images');
@@ -436,6 +452,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
                       <GridCard
                         key={image.id || image.path}
                         dataKey={image.id || image.path}
+                        selected={viewedKey === (image.id || image.path)}
                         name={image.name}
                         meta={image.albumName || '图片'}
                         cover={path ? <Thumb absolutePath={path} /> : <FavoriteCover samples={[]} location={location} image />}
@@ -448,7 +465,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
                 </div>
               </div>
             ) : (
-              <div className="fav-scroll">
+              <div className="fav-scroll" ref={photoScroll}>
                 <div className="fav-list">
                   <div className="fav-list-head">
                     <div>名称</div><div>类型</div><div>大小</div><div>收藏时间</div><div />
@@ -457,7 +474,8 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
                     const location = locationOf(image, 'images');
                     const path = locationBadge(location) ? null : (location?.path || image.path);
                     return (
-                      <div className="fav-row" key={image.id || image.path} onDoubleClick={() => openImage(image)}>
+                      <div className={`fav-row${viewedKey === (image.id || image.path) ? ' selected' : ''}`}
+                        key={image.id || image.path} data-key={image.id || image.path} onDoubleClick={() => openImage(image)}>
                         <div className="fav-row-name">
                           {path ? <Thumb absolutePath={path} className="fav-row-thumb" /> : <ImageIcon />}
                           <span className="fav-row-title">{image.name}</span>
@@ -484,7 +502,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
           images={viewableImages}
           initialIndex={Math.max(0, selectedImageIndex)}
           title="图片收藏"
-          onClose={() => setViewerSelection(null)}
+          onClose={closeViewer}
           onDeleted={onImageDeleted}
         />
       ) : null}

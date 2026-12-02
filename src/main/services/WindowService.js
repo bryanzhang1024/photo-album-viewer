@@ -89,7 +89,7 @@ function createWindow(launchTarget = null, options = {}) {
     ...(process.platform === 'darwin' ? {
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION,
-      ...(hashUrl !== '#/settings' ? { acceptFirstMouse: true } : {})
+      ...(!hashUrl?.startsWith('#/settings') ? { acceptFirstMouse: true } : {})
     } : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),

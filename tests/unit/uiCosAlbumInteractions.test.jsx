@@ -50,9 +50,9 @@ afterEach(() => {
 });
 
 test.each([
-  [['set-a', 'set-b'], 'Home', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '1.jpg', '上一套'],
-  [['set-b', 'set-a'], 'End', 'ArrowUp', 'ArrowRight', 'ArrowLeft', '3.jpg', '下一套']
-])('Cos 在套图边缘 %j 用外侧方向键步进高亮，并滚动已挂载的卡片', async (
+  [['set-a', 'set-b'], 'Home', 'ArrowRight', 'ArrowLeft', 'ArrowRight', '1.jpg', '上一套'],
+  [['set-b', 'set-a'], 'End', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', '3.jpg', '下一套']
+])('Cos 在套图边缘 %j 用方向键步进高亮，⌥方向键只负责切套', async (
   ids, jump, step, outer, inner, name, disabledButton
 ) => {
   const onNavigateSet = jest.fn();
@@ -61,19 +61,17 @@ test.each([
   await waitFor(() => expect(screen.getByRole('button', { name: disabledButton === '上一套' ? '下一套' : '上一套' })).toBeEnabled());
   expect(screen.getByRole('button', { name: disabledButton })).toBeDisabled();
   const edge = screen.getByText(name).closest('.grid-card');
-  edge.scrollIntoView = jest.fn();
   fireEvent.keyDown(window, { key: jump });
   fireEvent.keyDown(window, { key: step });
   expect(screen.getByText('2.jpg').closest('.grid-card')).toHaveClass('selected');
-  edge.scrollIntoView.mockClear();
   fireEvent.keyDown(window, { key: outer });
   fireEvent.keyDown(window, { key: outer });
   expect(edge).toHaveClass('selected');
-  expect(edge.scrollIntoView).toHaveBeenCalledTimes(1);
-  expect(edge.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
   expect(onNavigateSet).not.toHaveBeenCalled();
 
-  fireEvent.keyDown(window, { key: inner });
+  fireEvent.keyDown(window, { key: outer, altKey: true });
+  expect(onNavigateSet).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: inner, altKey: true });
   await waitFor(() => expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'set-b' })));
   expect(edge).toHaveClass('selected');
   fireEvent.keyDown(window, { key: 'Enter' });
@@ -95,7 +93,7 @@ test('Cos 原图拖拽发送选中的所有路径，未选照片不可拖出', a
   ]);
 });
 
-test.each(['Delete', 'Backspace', '右键菜单'])('Cos 通过 %s 确认后批量删除并更新张数和选区', async (action) => {
+test.each(['⌘⌫', '右键菜单'])('Cos 通过 %s 确认后批量删除并更新张数和选区', async (action) => {
   const photos = makeImages(3);
   const api = setup(photos);
   const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
@@ -108,9 +106,13 @@ test.each(['Delete', 'Backspace', '右键菜单'])('Cos 通过 %s 确认后批�
     } else {
       const grid = screen.getByLabelText('文件网格');
       expect(grid).toHaveFocus();
-      fireEvent.keyDown(grid, { key: action });
+      fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
     }
   };
+  const grid = screen.getByLabelText('文件网格');
+  for (const key of ['Delete', 'Backspace']) fireEvent.keyDown(grid, { key });
+  fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
+  expect(confirm).not.toHaveBeenCalled();
   trigger();
   expect(confirm).toHaveBeenCalledWith('将 2 张图片移到废纸篓？');
   expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([]);
@@ -132,7 +134,7 @@ test('Cos 批量删除只移除成功的照片，保留失败照片的选中状�
   jest.spyOn(window, 'confirm').mockReturnValue(true);
   await screen.findByText('1.jpg');
   selectPhotos('1.jpg', '2.jpg');
-  fireEvent.keyDown(screen.getByLabelText('文件网格'), { key: 'Delete' });
+  fireEvent.keyDown(screen.getByLabelText('文件网格'), { key: 'Backspace', metaKey: true });
 
   expect(await screen.findByText('已移到废纸篓 1 张 · 失败 1 张')).toBeInTheDocument();
   expect(screen.queryByText('1.jpg')).not.toBeInTheDocument();
@@ -196,4 +198,29 @@ test('Cos 大套图随机目标加载期间主动翻页，加载结束后不跳�
   await act(async () => { finishAppend(); });
   expect(viewer.getByAltText('2.jpg')).toBeInTheDocument();
   expect(viewer.queryByAltText('130.jpg')).not.toBeInTheDocument();
+});
+
+
+test('Cos End 可滚到未挂载的照片，Space 预览后恢复最后看的选中项', async () => {
+  jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
+  jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
+  jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function () {
+    return parseFloat(this.querySelector('.folder-scroll-inner')?.style.height) || 320;
+  });
+  setup(makeImages(80));
+  await screen.findByText('1.jpg');
+  expect(screen.queryByText('80.jpg')).not.toBeInTheDocument();
+  const grid = screen.getByLabelText('文件网格');
+  grid.focus();
+  fireEvent.keyDown(grid, { key: 'End' });
+  expect((await screen.findByText('80.jpg')).closest('.grid-card')).toHaveClass('selected');
+  expect(grid.scrollTop).toBeGreaterThan(0);
+
+  fireEvent.keyDown(grid, { key: ' ' });
+  const viewer = screen.getByRole('dialog', { name: '大图查看器' });
+  expect(within(viewer).getByAltText('80.jpg')).toBeInTheDocument();
+  fireEvent.keyDown(viewer, { key: 'ArrowRight' });
+  fireEvent.keyDown(viewer, { key: ' ' });
+  expect((await screen.findByText('1.jpg')).closest('.grid-card')).toHaveClass('selected');
+  expect(grid.scrollTop).toBeLessThanOrEqual(16);
 });
