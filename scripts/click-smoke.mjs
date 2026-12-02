@@ -284,6 +284,51 @@ const STEPS = [
     }
   },
   {
+    name: '原生全屏：F 进入，Space 关大图不退全屏，⌃⌘F 退出',
+    run: async (page) => {
+      const detail = await page.evaluate(`(async () => {
+        const isFullscreen = () => window.electronAPI.invoke('get-window-fullscreen');
+        const waitFor = async (predicate) => {
+          for (let i = 0; i < 80; i += 1) {
+            if (await predicate()) return true;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          return false;
+        };
+        const press = (key, modifiers = {}) => document.activeElement.dispatchEvent(
+          new KeyboardEvent('keydown', { key, ...modifiers, bubbles: true, cancelable: true })
+        );
+        const card = [...document.querySelectorAll('.grid-card')]
+          .find((el) => /KB/.test(el.querySelector('.grid-card-meta')?.textContent || ''));
+        if (!card) return { ok: false, reason: '找不到临时图片卡片' };
+        card.click();
+        const viewer = () => document.querySelector('[data-viewer-dialog="true"]');
+        if (!await waitFor(viewer)) return { ok: false, reason: '查看器未开启' };
+        press('t');
+        press('f');
+        const entered = await waitFor(async () => await isFullscreen()
+          && viewer()?.querySelector('[aria-label="全屏"]')?.getAttribute('aria-pressed') === 'true');
+        const noDomFullscreen = document.fullscreenElement === null;
+        const previous = viewer()?.querySelector('.viewer-image')?.alt;
+        press('ArrowRight');
+        const advanced = await waitFor(() => viewer()?.querySelector('.viewer-image')?.alt !== previous);
+        const viewed = viewer()?.querySelector('.viewer-image')?.alt;
+        press(' ');
+        const closed = await waitFor(() => !viewer());
+        const retained = await isFullscreen();
+        const highlighted = document.querySelector('.grid-card.selected .grid-card-name')?.textContent === viewed;
+        press('f', { ctrlKey: true, metaKey: true });
+        const exited = await waitFor(async () => !await isFullscreen());
+        return {
+          ok: entered && noDomFullscreen && advanced && closed && retained && highlighted && exited,
+          entered, noDomFullscreen, advanced, closed, retained, highlighted, exited
+        };
+      })()`);
+      assert(detail.ok, '查看器没有和窗口共用原生全屏，或退出未回到原图', detail);
+      return detail;
+    }
+  },
+  {
     name: '安全边界：未注册的根、根目录 /、未授权文件列表都被拒绝',
     run: async (page) => {
       const detail = await page.evaluate(`(async () => {

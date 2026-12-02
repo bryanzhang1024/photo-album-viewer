@@ -16,7 +16,8 @@ const setupMainProcess = ({
 
   const electron = createElectronMocks();
   electron.app.requestSingleInstanceLock = jest.fn(() => true);
-  electron.app.whenReady = jest.fn(() => new Promise(() => {}));
+  let onReady;
+  electron.app.whenReady = jest.fn(() => ({ then: (callback) => { onReady = callback; } }));
   electron.dialog = { showOpenDialog: jest.fn() };
   electron.shell = {
     showItemInFolder: jest.fn(),
@@ -129,6 +130,7 @@ const setupMainProcess = ({
   require('../../src/main/main');
   return {
     electron,
+    startApp: () => onReady(),
     fileSystemService: resolvedFileSystemService,
     directorySnapshotService: resolvedDirectorySnapshotService,
     sourceRootService: resolvedSourceRootService,

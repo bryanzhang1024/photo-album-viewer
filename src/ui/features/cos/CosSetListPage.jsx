@@ -94,7 +94,7 @@ export default function CosSetListPage({
     else onOpenSet?.(card.payload, optionsForSet);
   }, [onOpenSet, sort.field, sort.direction, sequenceId, orderInfo, viewKind, entity, searchQuery]);
 
-  const [selectedKey] = useGridSelection({
+  const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
     onOpen: (card) => openSet(card)
   });
@@ -182,8 +182,9 @@ export default function CosSetListPage({
         ) : null}
         {cards.length > 0 ? (
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
+            onColumnsChange={setColumns}
             items={cards}
-            scrollToIndex={jumpIndex}
+            scrollToIndex={scrollRequest || jumpIndex}
             sectionBoundary={hasNumbers && orderInfo.unknownCount > 0 ? { index: orderInfo.knownCount, title: `未编号 ${orderInfo.unknownCount} 套` } : null}
             textHeight={hasNumbers ? 80 : 62}
             minItemWidth={minItemWidth}

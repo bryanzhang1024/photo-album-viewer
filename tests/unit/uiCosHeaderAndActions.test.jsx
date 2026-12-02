@@ -225,7 +225,7 @@ describe('Cos 页头与操作（S2/S3）', () => {
       expect(calls.some(([channel]) => channel === 'cos-list-set-ids')).toBe(true);
     });
 
-    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
     await waitFor(() => {
       expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 's2' }));
     });

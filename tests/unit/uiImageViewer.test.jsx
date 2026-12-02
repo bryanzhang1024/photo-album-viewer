@@ -96,6 +96,7 @@ describe('查看器 · Esc 分层与输入', () => {
     ]);
     expect(await screen.findByText('已复制路径')).toHaveClass('viewer-toast');
 
+    await userEvent.keyboard('t');
     fireEvent.click(screen.getByRole('button', { name: '复制路径' }));
     await waitFor(() => expect(calls.filter(([channel]) => channel === 'copy-paths-to-clipboard')).toHaveLength(2));
     await userEvent.keyboard('i');
@@ -242,6 +243,7 @@ describe('查看器 · Esc 分层与输入', () => {
 
   test('底部按钮都有说明性 tooltip', async () => {
     renderViewer();
+    await userEvent.keyboard('t');
     expect(screen.getByRole('button', { name: '复制文件' }).getAttribute('title')).toContain('⌘C');
     expect(screen.getByRole('button', { name: '复制路径' })).toHaveAttribute('title', '复制完整路径（⌥⌘C）');
     expect(screen.getByRole('button', { name: '旋转' })).toHaveAttribute('title', '旋转 90°（E / Q）');
@@ -305,32 +307,40 @@ describe('查看器 · Esc 分层与输入', () => {
     expect(calls).toContain('show-in-folder');
   });
 
-  test('Backspace 关闭查看器（先把信息面板关掉）', async () => {
+  test('裸 Backspace/Delete 不关闭或删除，⌘⌫ 确认一次且不误关', async () => {
     const onClose = renderViewer();
-    await userEvent.click(screen.getByRole('button', { name: '图片信息' }));
-    await userEvent.keyboard('{Backspace}');
-    expect(screen.getByRole('button', { name: '图片信息' })).toHaveAttribute('aria-pressed', 'false');
-    expect(onClose).not.toHaveBeenCalled();
-
-    await userEvent.keyboard('{Backspace}');
-    expect(onClose).toHaveBeenCalledTimes(1);
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      await userEvent.keyboard('{Backspace}{Delete}');
+      fireEvent.keyDown(document.activeElement, { key: 'Backspace', metaKey: true, repeat: true });
+      expect(confirm).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
-  test('Delete 把当前图片移到废纸篓（二次确认）', async () => {
-    const calls = [];
-    window.electronAPI = {
-      platform: 'darwin',
-      invoke: jest.fn(async (channel) => {
-        calls.push(channel);
-        if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
-        return { ok: true, success: true };
-      })
-    };
-    jest.spyOn(window, 'confirm').mockReturnValue(true);
-    render(<ImageViewer images={IMAGES} initialIndex={0} title="套图" albumPath="/A/a" albumName="套图" onClose={jest.fn()} />);
+  test('Space 回传最后一张索引并恢复原焦点', async () => {
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.focus();
+    const onClose = jest.fn();
+    const { unmount } = render(<ImageViewer images={IMAGES} onClose={onClose} />);
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    await userEvent.keyboard('{ArrowRight} ');
+    expect(onClose).toHaveBeenCalledWith(1);
+    unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
 
-    await userEvent.keyboard('{Delete}');
-    await waitFor(() => expect(calls).toContain('trash-image'));
+  test('F 请求原生窗口全屏，关闭查看器不再切换全屏', async () => {
+    renderViewer();
+    await userEvent.keyboard('f{Escape}');
+    expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'toggle-window-fullscreen')).toHaveLength(1);
   });
 
   test('R 是随机看下一张（不是旋转）', async () => {
@@ -346,15 +356,27 @@ describe('查看器 · Esc 分层与输入', () => {
     Math.random.mockRestore();
   });
 
-  test('T 切换底部工具栏显示', async () => {
+  test('T 锁定底栏显示，隐藏后隔离 Tab，并允许再次靠近底边唤出', async () => {
     renderViewer();
     const viewer = screen.getByRole('dialog', { name: '大图查看器' });
-    expect(viewer.querySelector('.viewer-bar').className).toContain('hidden');
+    const bar = viewer.querySelector('.viewer-bar');
+    expect(bar.inert).toBe(true);
+    expect(screen.queryByRole('button', { name: '全屏' })).not.toBeInTheDocument();
 
     await userEvent.keyboard('t');
-    expect(viewer.querySelector('.viewer-bar').className).not.toContain('hidden');
+    fireEvent.mouseMove(viewer, { clientY: 50 });
+    expect(bar.inert).toBe(false);
+    screen.getByRole('button', { name: '全屏' }).focus();
     await userEvent.keyboard('t');
-    expect(viewer.querySelector('.viewer-bar').className).toContain('hidden');
+    expect(bar.inert).toBe(true);
+    expect(viewer).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(bar.contains(document.activeElement)).toBe(false);
+    fireEvent.mouseMove(viewer, { clientY: window.innerHeight - 10 });
+    expect(bar.inert).toBe(true);
+    fireEvent.mouseMove(viewer, { clientY: 50 });
+    fireEvent.mouseMove(viewer, { clientY: window.innerHeight - 10 });
+    expect(bar.inert).toBe(false);
   });
 });
 
@@ -427,6 +449,7 @@ describe('查看器 · 左键单击逐级放大（恢复旧版手势）', () => 
 
   test('＋/－ 按钮与单击同一档：＋ 到 120%，－ 回 100%', async () => {
     await renderSettled();
+    await userEvent.keyboard('t');
     fireEvent.click(screen.getByRole('button', { name: '放大' }));
     expect(zoomText()).toBe('120%');
     fireEvent.click(screen.getByRole('button', { name: '缩小' }));

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 
 /**
  * 通用浮层菜单。anchor 是触发元素，用来定位；点击外部或 Esc 关闭。
@@ -7,15 +7,51 @@ import React, { useEffect, useRef } from 'react';
 export default function Menu({ open, anchor, point = null, items = [], onClose, label = '菜单' }) {
   const ref = useRef(null);
 
-  useEffect(() => {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useLayoutEffect(() => {
     if (!open) return undefined;
+    const menu = ref.current;
+    const previous = document.activeElement;
+    const enabledItems = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+    (enabledItems()[0] || menu).focus({ preventScroll: true });
+
     const handlePointer = (event) => {
-      if (ref.current && !ref.current.contains(event.target)) onClose?.();
+      if (!menu.contains(event.target)) closeRef.current?.();
     };
     const handleKey = (event) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose?.();
+      // Let the application own settings and window closing, even over a menu.
+      if ((event.metaKey || event.ctrlKey) && !event.altKey
+        && (event.key.toLowerCase() === 'w' || event.key === ','
+          || (event.metaKey && event.ctrlKey && event.key.toLowerCase() === 'f'))) return;
+      event.stopPropagation();
+      if (event.isComposing) return;
+      event.preventDefault();
+      const items = enabledItems();
+      const index = items.indexOf(document.activeElement);
+      switch (event.key) {
+        case 'Escape':
+          closeRef.current?.();
+          break;
+        case 'ArrowDown':
+          items[(index + 1) % items.length]?.focus();
+          break;
+        case 'ArrowUp':
+          items[(index <= 0 ? items.length : index) - 1]?.focus();
+          break;
+        case 'Home':
+          items[0]?.focus();
+          break;
+        case 'End':
+          items[items.length - 1]?.focus();
+          break;
+        case 'Enter':
+        case ' ':
+          if (!event.repeat) items[index]?.click();
+          break;
+        default:
+          break;
       }
     };
     document.addEventListener('mousedown', handlePointer, true);
@@ -23,8 +59,12 @@ export default function Menu({ open, anchor, point = null, items = [], onClose, 
     return () => {
       document.removeEventListener('mousedown', handlePointer, true);
       document.removeEventListener('keydown', handleKey, true);
+      const target = anchor?.isConnected && anchor.matches('button, a[href], [tabindex]') ? anchor : previous;
+      if (target?.isConnected && (menu.contains(document.activeElement) || document.activeElement === document.body)) {
+        target.focus({ preventScroll: true });
+      }
     };
-  }, [open, onClose]);
+  }, [open, anchor]);
 
   if (!open) return null;
 
@@ -41,6 +81,7 @@ export default function Menu({ open, anchor, point = null, items = [], onClose, 
       ref={ref}
       className="menu"
       role="menu"
+      tabIndex={-1}
       aria-label={label}
       style={{ left, top, width }}
     >
@@ -50,6 +91,7 @@ export default function Menu({ open, anchor, point = null, items = [], onClose, 
           className={`menu-item${item.danger ? ' danger' : ''}`}
           type="button"
           role="menuitem"
+          tabIndex={-1}
           disabled={item.disabled}
           onClick={() => {
             onClose?.();

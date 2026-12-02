@@ -1,14 +1,19 @@
+import { isEditable, isHandledKey, isKeyboardControl, isPlainKey, OVERLAY_SELECTOR } from './interactionKeys';
+
 export function ignoreSelectionKey(event) {
-  const target = event.target;
-  return event.metaKey || event.ctrlKey || event.altKey
-    || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
+  return isHandledKey(event) || isEditable(event.target) || isEditable(document.activeElement)
+    || Boolean(document.querySelector(OVERLAY_SELECTOR));
 }
 
-/** Handle keys shared by list/grid pages; the page owns opening, scrolling and album changes. */
-export function handleSelectionKey(event, { keys, selectedKey, onSelect, onOpen, onNavigate, horizontalAction }) {
+/** The page owns opening and scrolling; vertical moves use the rendered column count. */
+export function handleSelectionKey(event, { keys, columns = 1, selectedKey, onSelect, onOpen, onPreview, onNavigate }) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
   const { key } = event;
-  if (key === 'Enter') {
-    if (selectedKey) onOpen(selectedKey);
+  if (key === 'Enter' || key === ' ') {
+    if (!isPlainKey(event) || !selectedKey || event.repeat
+      || isKeyboardControl(event.target) || isKeyboardControl(document.activeElement)) return false;
+    if (key === 'Enter') onOpen(selectedKey);
+    else if (onPreview) onPreview(selectedKey);
     return true;
   }
 
@@ -19,17 +24,14 @@ export function handleSelectionKey(event, { keys, selectedKey, onSelect, onOpen,
   if (!horizontal && !up && !home && !end && key !== 'ArrowDown') return false;
 
   onNavigate?.();
-  const step = up || key === 'ArrowLeft' ? -1 : 1;
-  if (horizontal && horizontalAction?.(step, event)) return true;
-
+  const step = (up || key === 'ArrowLeft' ? -1 : 1) * (horizontal ? 1 : columns);
   event.preventDefault();
   const last = keys.length - 1;
   if (last < 0) return true;
   let next = end ? last : 0;
   if (!home && !end) {
     const current = keys.indexOf(selectedKey);
-    const firstStep = step > 0 ? 0 : last;
-    next = current < 0 ? firstStep : Math.min(last, Math.max(0, current + step));
+    next = current < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, current + step));
   }
   onSelect(keys[next], next);
   return true;

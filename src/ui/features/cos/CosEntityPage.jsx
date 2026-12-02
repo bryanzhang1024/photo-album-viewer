@@ -52,7 +52,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
     else onOpenEntity?.(card.payload);
   }, [onOpenEntity]);
 
-  const [selectedKey] = useGridSelection({
+  const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
     onOpen: (card) => openEntity(card)
   });
@@ -106,6 +106,8 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
         ) : null}
         {cards.length > 0 ? (
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
+            onColumnsChange={setColumns}
+            scrollToIndex={scrollRequest}
             items={cards}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}

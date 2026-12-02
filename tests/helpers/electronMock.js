@@ -10,6 +10,10 @@ const createBrowserWindowStub = () => {
     maximize: jest.fn(),
     restore: jest.fn(),
     isVisible: jest.fn(() => true),
+    isMinimized: jest.fn(() => false),
+    isDestroyed: jest.fn(() => false),
+    isFullScreen: jest.fn(() => false),
+    setFullScreen: jest.fn(),
     webContents: {
       send: jest.fn(),
       isDestroyed: jest.fn(() => false),
@@ -92,6 +96,10 @@ const createElectronMocks = () => {
     return instance;
   });
 
+  BrowserWindow.getFocusedWindow = jest.fn(() => null);
+  BrowserWindow.fromWebContents = jest.fn((contents) =>
+    BrowserWindow._instances.find((instance) => instance.webContents === contents) || null
+  );
   BrowserWindow.getAllWindows = jest.fn(() => BrowserWindow._instances);
   BrowserWindow.fromId = jest.fn((id) =>
     BrowserWindow._instances.find((instance) => instance.id === id) || null
@@ -101,7 +109,10 @@ const createElectronMocks = () => {
     app,
     Menu: {
       setApplicationMenu: jest.fn(),
-      buildFromTemplate: jest.fn((template) => ({ template }))
+      buildFromTemplate: jest.fn((template) => ({
+        template,
+        getMenuItemById: (id) => template.flatMap(({ submenu }) => submenu).find((item) => item?.id === id)
+      }))
     },
     BrowserWindow,
     ipcMain,

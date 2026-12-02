@@ -53,7 +53,7 @@ describe('能力矩阵证据补齐', () => {
   });
 
   test('R18 删除图片：确认后调用 trash-image，取消则不调用', async () => {
-    const calls = installMock();
+    const calls = installMock(imageSnapshot(), { 'trash-image': () => ({ success: true }) });
     const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
     render(
       <ImageViewer
@@ -66,6 +66,7 @@ describe('能力矩阵证据补齐', () => {
       />
     );
 
+    await userEvent.keyboard('t');
     await userEvent.click(screen.getByRole('button', { name: '移到废纸篓' }));
     expect(calls.some(([channel]) => channel === 'trash-image')).toBe(false);
 

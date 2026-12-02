@@ -7,11 +7,16 @@ const { Menu } = require('electron');
  * 导致查看器的关标签、刷新、图片缩放、复制文件全部收不到事件。这里显式换成应用自己的菜单，
  * 自定义项统一通过 menu-command 发回聚焦窗口，由渲染层按上下文处理。
  */
-function buildAppMenu({ send }) {
+function buildAppMenu({ send, toggleFullscreen }) {
   const command = (label, accelerator, name, extra = {}) => ({
+    id: name,
     label,
     accelerator,
-    click: () => send(name),
+    click: (item) => {
+      // Electron flips checkbox state before invoking click. Only the active page can change it.
+      if (extra.type === 'checkbox' && item) item.checked = !item.checked;
+      send(name);
+    },
     ...extra
   });
 
@@ -52,23 +57,35 @@ function buildAppMenu({ send }) {
         command('复制', 'CmdOrCtrl+C', 'copy'),
         command('复制路径', 'Alt+CmdOrCtrl+C', 'copy-path'),
         { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' }
+        { role: 'selectAll', label: '全选' },
+        { type: 'separator' },
+        command('查找…', 'CmdOrCtrl+F', 'focus-search')
       ]
     },
     {
       label: '显示',
       submenu: [
-        command('网格显示', 'CmdOrCtrl+1', 'view-grid'),
-        command('列表显示', 'CmdOrCtrl+2', 'view-list'),
+        command('网格显示', 'CmdOrCtrl+1', 'view-grid', { type: 'checkbox' }),
+        command('列表显示', 'CmdOrCtrl+2', 'view-list', { type: 'checkbox' }),
         { type: 'separator' },
         command('刷新当前文件夹', 'CmdOrCtrl+R', 'refresh'),
-        command('聚焦搜索', 'CmdOrCtrl+F', 'focus-search'),
         { type: 'separator' },
         command('放大图片', 'CmdOrCtrl+=', 'zoom-in'),
         command('缩小图片', 'CmdOrCtrl+-', 'zoom-out'),
         command('适应窗口', 'CmdOrCtrl+0', 'zoom-reset'),
         { type: 'separator' },
-        { role: 'togglefullscreen', label: '切换全屏' }
+        { id: 'fullscreen', label: '进入全屏', accelerator: 'Control+Command+F', click: toggleFullscreen }
+      ]
+    },
+    {
+      label: '前往',
+      submenu: [
+        command('后退', 'CmdOrCtrl+[', 'back'),
+        command('前进', 'CmdOrCtrl+]', 'forward'),
+        command('上一级', 'CmdOrCtrl+Up', 'up'),
+        { type: 'separator' },
+        command('上一套', 'Alt+Left', 'previous-set'),
+        command('下一套', 'Alt+Right', 'next-set')
       ]
     },
     {
@@ -79,10 +96,48 @@ function buildAppMenu({ send }) {
         { type: 'separator' },
         { role: 'front', label: '前置全部窗口' }
       ]
+    },
+    {
+      role: 'help',
+      label: '帮助',
+      submenu: [command('键盘快捷键', undefined, 'open-shortcuts')]
     }
   ];
 
   return Menu.buildFromTemplate(template);
 }
 
-module.exports = { buildAppMenu };
+function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = false } = {}) {
+  const { kind, viewer, overlay, viewMode, singleTab } = snapshot;
+  const browse = hasWindow && Boolean(kind) && kind !== 'settings' && !viewer && !overlay;
+  const apply = (id, values) => {
+    const item = menu.getMenuItemById(id);
+    if (item) Object.assign(item, values);
+  };
+  const enable = (id, enabled) => apply(id, { enabled: Boolean(enabled) });
+
+  for (const id of ['new-tab', 'new-window', 'open-folder']) enable(id, browse);
+  for (const id of ['close-window', 'close-tab']) enable(id, hasWindow);
+  for (const id of ['zoom-in', 'zoom-out', 'zoom-reset']) enable(id, hasWindow && viewer);
+  for (const [id, capability] of Object.entries({
+    back: 'back', forward: 'forward', up: 'up', 'focus-search': 'search',
+    'previous-set': 'previousSet', 'next-set': 'nextSet'
+  })) enable(id, browse && snapshot[capability] === true);
+  const supportsViewMode = kind === 'folder' || kind === 'favorites';
+  for (const mode of ['grid', 'list']) apply(`view-${mode}`, {
+    enabled: browse && supportsViewMode && Boolean(viewMode),
+    checked: supportsViewMode && viewMode === mode
+  });
+
+  let refreshLabel = '刷新';
+  if (kind === 'folder') refreshLabel = '刷新当前文件夹';
+  else if (kind === 'roots') refreshLabel = '刷新文件夹主页';
+  else if (kind === 'cos-set') refreshLabel = '重新读取套图';
+  else if (typeof kind === 'string' && kind.startsWith('cos-')) refreshLabel = '刷新图库索引';
+  apply('refresh', { enabled: browse && snapshot.refresh === true, label: refreshLabel });
+  apply('close-tab', { label: viewer ? '关闭大图' : singleTab || kind === 'settings' ? '关闭当前窗口' : '关闭标签页' });
+  enable('copy-path', hasWindow && (browse || viewer) && snapshot.copyPath === true);
+  apply('fullscreen', { enabled: hasWindow, label: fullscreen ? '退出全屏' : '进入全屏' });
+}
+
+module.exports = { buildAppMenu, updateAppMenu };

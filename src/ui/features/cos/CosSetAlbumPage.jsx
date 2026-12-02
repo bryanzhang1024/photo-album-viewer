@@ -16,6 +16,9 @@ import {
   getSet, getSetImages, listSetIds, listRandomSetIds
 } from '../../data/cos';
 import { photoCardItems, setFavoriteEntry } from './cardItems';
+import useMenuCapabilities from '../../hooks/useMenuCapabilities';
+import { ignoreSelectionKey } from '../../hooks/selectionKeys';
+import { isTrashKey } from '../../hooks/interactionKeys';
 import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
 import useCosAutoRefresh from './useCosAutoRefresh';
@@ -36,9 +39,6 @@ const ENTRANCE = {
   characters: { label: '按角色', kind: 'cos-characters' },
   cosers: { label: '按署名', kind: 'cos-cosers' }
 };
-
-const isEditable = (target) => target?.isContentEditable
-  || target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
 
 /** 套内照片：网格 + 查看器；页头与文件夹照片层一致（上一套/下一套、收藏、完整显示、排序、密度）。 */
 export default function CosSetAlbumPage({
@@ -107,7 +107,12 @@ export default function CosSetAlbumPage({
       const record = await getSet(setId).catch(() => null);
       if (generationRef.current === generation) setSet(record);
     } catch (reason) {
-      if (generationRef.current === generation) setError(reason?.message || '读取失败');
+      if (generationRef.current === generation) {
+        setImages([]);
+        setTotal(0);
+        setHasMore(false);
+        setError(reason?.message || '读取失败');
+      }
     } finally {
       if (manualRefreshRef.current === generation) manualRefreshRef.current = null;
       if (generationRef.current === generation) setLoading(false);
@@ -157,7 +162,7 @@ export default function CosSetAlbumPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setId, JSON.stringify(options)]);
 
-  const navigateTo = async (targetId) => {
+  const navigateTo = useCallback(async (targetId) => {
     if (!targetId) return;
     const record = await getSet(targetId).catch(() => null);
     onNavigateSet?.({
@@ -166,13 +171,13 @@ export default function CosSetAlbumPage({
       options,
       origin
     });
-  };
+  }, [onNavigateSet, options, origin]);
 
-  const goRelative = (offset) => {
+  const goRelative = useCallback((offset) => {
     if (position < 0) return;
     const target = setIds[position + offset];
     if (target) navigateTo(target);
-  };
+  }, [position, setIds, navigateTo]);
 
   const openRandom = async () => {
     const pool = await listRandomSetIds(options || {}).catch(() => []);
@@ -229,11 +234,10 @@ export default function CosSetAlbumPage({
     : `${Number(total).toLocaleString('zh-CN')} 张照片`;
   const cards = useMemo(() => photoCardItems(images), [images]);
   const selectableImages = useMemo(() => cards.map(card => ({ key: card.key, path: card.payload.image.path })), [cards]);
-  const multi = useImageMultiSelection({
-    items: selectableImages,
-    scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
-    enabled: viewerIndex === null || images.length === 0
-  });
+  const viewerOpen = viewerIndex !== null && images.length > 0;
+  useEffect(() => {
+    if (!viewerOpen && viewerIndex !== null) setViewerIndex(null);
+  }, [viewerOpen, viewerIndex]);
   const viewerImages = useMemo(() => images.map((image) => ({
     path: image.path,
     name: image.name,
@@ -249,20 +253,39 @@ export default function CosSetAlbumPage({
   const albumPath = albumEntry?.path || '';
 
   const openPhoto = useCallback((card) => setViewerIndex(card.payload.index), []);
-  // 套图界面与文件夹相簿一致：←/→ 切上一套/下一套，只有 ↑↓ 移动选中
-  const switchSet = useCallback((step) => {
-    if (position < 0) return false;
-    const target = setIds[position + step];
-    if (!target) return false;
-    navigateTo(target);
-    return true;
-  }, [position, setIds, navigateTo]);
-  const [selectedKey, setSelectedKey] = useGridSelection({
+  const { selectedKey, setSelectedKey, select, setColumns, scrollRequest } = useGridSelection({
     items: cards,
+    enabled: !viewerOpen && !menu && !error,
     onOpen: openPhoto,
-    onNavigate: multi.clear,
-    horizontalAction: switchSet
+    onPreview: openPhoto,
+    onRandom: () => setViewerIndex(Math.floor(Math.random() * images.length)),
+    onNavigate: () => multi.clear(),
+    switchSet: goRelative
   });
+  const multi = useImageMultiSelection({
+    items: selectableImages,
+    scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
+    fallbackKey: selectedKey,
+    enabled: !viewerOpen
+  });
+  useMenuCapabilities({
+    copyPath: Boolean(multi.actionItems.length),
+    previousSet: canPrev,
+    nextSet: canNext
+  });
+
+  useEffect(() => {
+    const onAdjacentSet = ({ detail }) => goRelative(detail.step);
+    window.addEventListener('pav:adjacent-set', onAdjacentSet);
+    return () => window.removeEventListener('pav:adjacent-set', onAdjacentSet);
+  }, [goRelative]);
+
+  const closeViewer = (lastIndex) => {
+    setViewerIndex(null);
+    if (!cards[lastIndex]) return;
+    multi.clear();
+    select(cards[lastIndex].key, lastIndex);
+  };
 
   const latestRead = useRef(null);
   useLayoutEffect(() => {
@@ -280,8 +303,7 @@ export default function CosSetAlbumPage({
     setLoading(false);
   }, []);
 
-  const keyboardPhoto = selectedKey && selectableImages.find((item) => item.key === selectedKey);
-  const selectedPhotos = keyboardPhoto && !multi.selectedKeys.size ? [keyboardPhoto] : multi.actionItems;
+  const selectedPhotos = multi.actionItems;
   const trashPhotos = async (photos) => {
     if (batchInProgress.current || !photos.length) return;
     const paths = [...new Set(photos.map((photo) => photo.path))];
@@ -321,30 +343,26 @@ export default function CosSetAlbumPage({
   };
 
   useEffect(() => {
-    if (viewerIndex !== null || menu || selectedPhotos.length === 0) return undefined;
+    if (viewerOpen || menu || selectedPhotos.length === 0) return undefined;
     const onKey = (event) => {
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing
-        || isEditable(event.target) || isEditable(document.activeElement)
-        || document.querySelector('[role="dialog"]')) return;
+      if (!isTrashKey(event) || ignoreSelectionKey(event)) return;
       if (multi.selectedKeys.size && !document.activeElement?.closest?.('.image-selection-grid')) return;
       event.preventDefault();
       if (!event.repeat) void trashPhotos(selectedPhotos);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menu, multi.selectedKeys.size, selectedPhotos, trashPhotos, viewerIndex]);
+  }, [menu, multi.selectedKeys.size, selectedPhotos, trashPhotos, viewerOpen]);
 
-  // 面包屑与 Esc 的父级一致：全部作品入口补「全部作品」一段，其余入口用入口页一段。
   const viewKind = origin?.viewKind || 'all';
+  const fromFavorites = viewKind === 'favorites';
   const entrance = ENTRANCE[viewKind] || null;
-  const crumbs = [{ label: 'Cos 图库', clickable: true }];
-  if (entrance) crumbs.push({ label: entrance.label, clickable: true });
-  else crumbs.push({ label: '全部作品', clickable: true });
+  const crumbs = [{ label: fromFavorites ? '我的收藏' : 'Cos 图库', clickable: true }];
+  if (!fromFavorites) crumbs.push({ label: entrance?.label || '全部作品', clickable: true });
   if (origin?.entityName) crumbs.push({ label: origin.entityName, clickable: true });
   const handleCrumbClick = (index) => {
     if (index === 0) {
-      onNavigate?.({ kind: 'cos-home' });
+      onNavigate?.({ kind: fromFavorites ? 'favorites' : 'cos-home' });
       return;
     }
     if (index === 1) {
@@ -462,6 +480,8 @@ export default function CosSetAlbumPage({
         {cards.length > 0 ? (
           <VirtualGrid
             items={cards}
+            onColumnsChange={setColumns}
+            scrollToIndex={scrollRequest}
             selection={{ ...multi, clear: () => { multi.clear(); setSelectedKey(''); } }}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
@@ -516,7 +536,7 @@ export default function CosSetAlbumPage({
         items={menuItems}
         onClose={() => setMenu(null)}
       />
-      {viewerIndex !== null ? (
+      {viewerOpen ? (
         <ImageViewer
           images={viewerImages}
           initialIndex={viewerIndex}
@@ -526,7 +546,7 @@ export default function CosSetAlbumPage({
           title={title}
           albumPath={albumPath}
           albumName={title}
-          onClose={() => setViewerIndex(null)}
+          onClose={closeViewer}
           onDeleted={(image) => removeDeletedImages([image.path])}
         />
       ) : null}

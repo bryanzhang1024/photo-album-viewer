@@ -14,7 +14,7 @@ const { getFavoriteCosSetId } = require('../common/favorite-locator');
 const { createSourceRootService } = require('./services/SourceRootService');
 const { createFolderCoverService } = require('./services/FolderCoverService');
 const { createPathApprovalService, isFilesystemRootPath } = require('./services/PathApprovalService');
-const { buildAppMenu } = require('./services/AppMenu');
+const { buildAppMenu, updateAppMenu } = require('./services/AppMenu');
 const { createDirectoryWatchService } = require('./services/DirectoryWatchService');
 const { CosLibraryService } = require('./services/CosLibraryService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
@@ -292,14 +292,60 @@ const handleCommandLine = () => {
   return albumPath;
 };
 
+let appMenu;
+const windowMenuSnapshots = new WeakMap();
+
+function refreshAppMenu(win = BrowserWindow.getFocusedWindow()) {
+  if (!appMenu) return;
+  const snapshot = win ? windowMenuSnapshots.get(win) : null;
+  updateAppMenu(appMenu, snapshot || {}, {
+    hasWindow: Boolean(win),
+    fullscreen: win?.isFullScreen() ?? false
+  });
+}
+
+function toggleFullscreen(win) {
+  if (win && !win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
+}
+
+ipcMain.handle(CHANNELS.GET_WINDOW_FULLSCREEN, (event) => (
+  BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false
+));
+ipcMain.handle(CHANNELS.TOGGLE_WINDOW_FULLSCREEN, (event) => {
+  toggleFullscreen(BrowserWindow.fromWebContents(event.sender));
+});
+ipcMain.handle(CHANNELS.UPDATE_APP_MENU, (event, snapshot) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !snapshot || typeof snapshot !== 'object') return;
+  windowMenuSnapshots.set(win, snapshot);
+  if (win === BrowserWindow.getFocusedWindow()) refreshAppMenu(win);
+  if (win === settingsWindow && pendingSettingsShortcuts) sendSettingsShortcuts(win);
+});
+
 app.whenReady().then(async () => {
-  // 先换掉 Electron 默认菜单，避免 ⌘W/⌘R/⌘+/⌘C 被系统菜单抢走
-  Menu.setApplicationMenu(buildAppMenu({
+  appMenu = buildAppMenu({
     send: (command) => {
-      const focused = BrowserWindow.getFocusedWindow() || getMainWindow();
-      focused?.webContents?.send(CHANNELS.MENU_COMMAND, { command });
-    }
-  }));
+      if (command === 'open-settings' || command === 'open-shortcuts') {
+        void openSettingsWindow(command === 'open-shortcuts' ? 'shortcuts' : undefined);
+        return;
+      }
+      BrowserWindow.getFocusedWindow()?.webContents.send(CHANNELS.MENU_COMMAND, { command });
+    },
+    toggleFullscreen: () => toggleFullscreen(BrowserWindow.getFocusedWindow())
+  });
+  Menu.setApplicationMenu(appMenu);
+  refreshAppMenu();
+  app.on('browser-window-focus', (_event, win) => refreshAppMenu(win));
+  app.on('browser-window-blur', () => refreshAppMenu());
+  app.on('browser-window-created', (_event, win) => {
+    const publishFullscreen = () => {
+      win.webContents.send(CHANNELS.WINDOW_FULLSCREEN_CHANGED, win.isFullScreen());
+      if (win === BrowserWindow.getFocusedWindow()) refreshAppMenu(win);
+    };
+    win.on('enter-full-screen', publishFullscreen);
+    win.on('leave-full-screen', publishFullscreen);
+    win.once('closed', () => refreshAppMenu());
+  });
 
   const cleanup = await resetLegacyNavigationFiles(app.getPath('userData'));
   for (const { fileName, error } of cleanup.failed) {
@@ -1134,11 +1180,22 @@ async function resolveWindowLaunchTarget(payload) {
 }
 
 let settingsWindow = null;
-ipcMain.handle(CHANNELS.OPEN_SETTINGS_WINDOW, async () => {
+let pendingSettingsShortcuts = false;
+
+function sendSettingsShortcuts(win) {
+  pendingSettingsShortcuts = false;
+  win.webContents.send(CHANNELS.MENU_COMMAND, { command: 'show-shortcuts' });
+}
+
+async function openSettingsWindow(tab) {
   try {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       if (settingsWindow.isMinimized()) settingsWindow.restore();
       settingsWindow.focus();
+      if (tab === 'shortcuts') {
+        if (windowMenuSnapshots.has(settingsWindow)) sendSettingsShortcuts(settingsWindow);
+        else pendingSettingsShortcuts = true;
+      }
       return { success: true, windowId: settingsWindow.id };
     }
 
@@ -1147,15 +1204,20 @@ ipcMain.handle(CHANNELS.OPEN_SETTINGS_WINDOW, async () => {
       height: 560,
       minWidth: 720,
       minHeight: 480,
-      hashUrl: '#/settings'
+      hashUrl: tab === 'shortcuts' ? '#/settings?tab=shortcuts' : '#/settings'
     });
-    settingsWindow.once('closed', () => { settingsWindow = null; });
+    settingsWindow.once('closed', () => {
+      settingsWindow = null;
+      pendingSettingsShortcuts = false;
+    });
     return { success: true, windowId: settingsWindow.id };
   } catch (error) {
     console.error('打开设置窗口失败:', error);
     return { success: false, error: error.message };
   }
-});
+}
+
+ipcMain.handle(CHANNELS.OPEN_SETTINGS_WINDOW, (_event, tab) => openSettingsWindow(tab));
 
 ipcMain.handle(CHANNELS.CREATE_NEW_INSTANCE, async (_event, payload) => {
   try {

@@ -185,6 +185,8 @@ describe('长目录的键盘导航', () => {
     await screen.findByText(images[0]);
     expect(screen.queryByText(lastName)).not.toBeInTheDocument();
     const scroll = screen.getByLabelText(viewMode === 'grid' ? '文件网格' : '文件列表');
+    const columns = viewMode === 'grid' ? scroll.querySelector('.vg-row').childElementCount : 1;
+    expect(columns).toBeGreaterThan(viewMode === 'grid' ? 1 : 0);
     scroll.focus();
     fireEvent.keyDown(scroll, { key: 'End' });
     expect((await screen.findByText(lastName)).closest('[data-key]')).toHaveClass('selected');
@@ -198,7 +200,7 @@ describe('长目录的键盘导航', () => {
       fireEvent.keyDown(scroll, { key: 'Enter' });
       expect(calls).toContainEqual(['open-path-external', '/A/last.pdf']);
     }
-    const previousName = images.at(viewMode === 'grid' ? -2 : -1);
+    const previousName = images.at(viewMode === 'grid' ? -(columns + 1) : -1);
     fireEvent.keyDown(scroll, { key: 'ArrowUp' });
     expect((await screen.findByText(previousName)).closest('[data-key]')).toHaveClass('selected');
     expect(scroll.scrollTop).toBeGreaterThan(0);
@@ -320,7 +322,7 @@ describe('容器文件夹封面（按需向下取图）', () => {
 describe('文件夹网格 · 多选文件操作', () => {
   beforeEach(() => window.localStorage.clear());
 
-  test.each(['Backspace', 'Delete', 'context menu'])('方向键选中的照片可以复制并通过 %s 移到废纸篓', async (action) => {
+  test.each(['⌘⌫', 'context menu'])('方向键选中的照片可以复制并通过 %s 移到废纸篓', async (action) => {
     const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg'] }) });
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
     try {
@@ -337,7 +339,11 @@ describe('文件夹网格 · 多选文件操作', () => {
         fireEvent.contextMenu(card);
         await userEvent.click(screen.getByRole('menuitem', { name: '移到废纸篓' }));
       } else {
-        fireEvent.keyDown(grid, { key: action });
+        fireEvent.keyDown(grid, { key: 'Delete' });
+        fireEvent.keyDown(grid, { key: 'Backspace' });
+        fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
+        expect(confirm).not.toHaveBeenCalled();
+        fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
       }
       await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
       expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([['trash-image', '/A/1.jpg']]);
@@ -346,7 +352,7 @@ describe('文件夹网格 · 多选文件操作', () => {
     }
   });
 
-  test('Delete 只把所选图片移到废纸篓，部分失败后仍可重试', async () => {
+  test('⌘⌫ 只把所选图片移到废纸篓，部分失败后仍可重试', async () => {
     const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg', '3.jpg'] }) });
     const original = window.electronAPI.invoke;
     window.electronAPI.invoke = (channel, payload) => {
@@ -363,7 +369,7 @@ describe('文件夹网格 · 多选文件操作', () => {
       fireEvent.click(screen.getByText('2.jpg').closest('article'), { metaKey: true });
       const grid = screen.getByLabelText('文件网格');
       grid.focus();
-      fireEvent.keyDown(grid, { key: 'Delete' });
+      fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
       await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
       expect(confirm).toHaveBeenCalledTimes(1);
       expect(confirm.mock.calls[0][0]).toContain('2 张');

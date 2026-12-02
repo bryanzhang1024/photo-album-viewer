@@ -183,7 +183,7 @@ test('人物套图返回恢复同一页面身份，并定位最后看的套图�
     return visibleCard;
   });
   fireEvent.click(card);
-  await screen.findByRole('button', { name: '下一套' }); await ready();fireEvent.keyDown(window, { key: 'ArrowRight' });await act(async () => {});
+  await screen.findByRole('button', { name: '下一套' }); await ready();fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });await act(async () => {});
   fireEvent.keyDown(window, { key: 'Escape' });await ready();
   await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
   expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-set-ids' && o?.includeUnavailable === true)).toBe(true);
@@ -294,21 +294,34 @@ test('滚动期间会保存位置，无须依赖退出事件；写入失败仍�
 });
 
 test('连续切标签合并保存，落盘的是最终标签与各标签最后位置', async () => {
-  installMock([folder(), folder('B')]);
-  const view = render(<App />); await ready();
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
-  const writer = jest.spyOn(window.localStorage, 'setItem');
-  const sessionWrites = () => writer.mock.calls.filter(([key]) => key === 'pav.tabs.v1');
-  scroll(1600);
-  await switchTab(1); scroll(2800);
-  await switchTab(0);
-  await switchTab(1);
-  expect(sessionWrites()).toHaveLength(0);
-  await waitFor(() => expect(sessionWrites()).toHaveLength(1));
-  const saved = JSON.parse(sessionWrites()[0][1]);
-  expect(saved.activeIndex).toBe(1);
-  expect(saved.tabs.map(tab => tab.browsing.memories[0][2].grid.top)).toEqual([1600, 2800]);
-  view.unmount();
+  jest.useFakeTimers();
+  try {
+    installMock([folder(), folder('B')]);
+    const view = render(<App />);
+    await ready();
+    act(() => jest.advanceTimersByTime(300));
+    const writer = jest.spyOn(window.localStorage, 'setItem');
+    const sessionWrites = () => writer.mock.calls.filter(([key]) => key === 'pav.tabs.v1');
+    const clickTab = (index) => act(async () => {
+      fireEvent.click(screen.getAllByRole('tab')[index]);
+    });
+
+    scroll(1600);
+    await clickTab(1);
+    scroll(2800);
+    await clickTab(0);
+    await clickTab(1);
+    act(() => jest.advanceTimersByTime(249));
+    expect(sessionWrites()).toHaveLength(0);
+    act(() => jest.advanceTimersByTime(1));
+    expect(sessionWrites()).toHaveLength(1);
+    const saved = JSON.parse(sessionWrites()[0][1]);
+    expect(saved.activeIndex).toBe(1);
+    expect(saved.tabs.map(tab => tab.browsing.memories[0][2].grid.top)).toEqual([1600, 2800]);
+    view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('合并保存尚未执行就退出时，仍保存最新搜索、标签和真实滚动位置', async () => {

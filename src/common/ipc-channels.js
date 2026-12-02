@@ -53,5 +53,9 @@ module.exports = {
     COS_INDEX_PROGRESS: 'cos-index-progress',
     COS_LIBRARY_UPDATED: 'cos-library-updated',
     OPEN_SETTINGS_WINDOW: 'open-settings-window',
-    MENU_COMMAND: 'menu-command'
+    MENU_COMMAND: 'menu-command',
+    UPDATE_APP_MENU: 'update-app-menu',
+    GET_WINDOW_FULLSCREEN: 'get-window-fullscreen',
+    TOGGLE_WINDOW_FULLSCREEN: 'toggle-window-fullscreen',
+    WINDOW_FULLSCREEN_CHANGED: 'window-fullscreen-changed'
 };
