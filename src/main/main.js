@@ -313,6 +313,20 @@ ipcMain.handle(CHANNELS.GET_WINDOW_FULLSCREEN, (event) => (
 ipcMain.handle(CHANNELS.TOGGLE_WINDOW_FULLSCREEN, (event) => {
   toggleFullscreen(BrowserWindow.fromWebContents(event.sender));
 });
+ipcMain.handle(CHANNELS.CONFIRM_DIALOG, async (event, request) => {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  if (!senderWindow || senderWindow.isDestroyed() || typeof request?.message !== 'string') return false;
+  const { response } = await dialog.showMessageBox(senderWindow, {
+    type: 'warning',
+    message: request.message,
+    detail: typeof request.detail === 'string' ? request.detail : '',
+    buttons: ['取消', typeof request.confirmLabel === 'string' ? request.confirmLabel : '确认'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  });
+  return response === 1;
+});
 ipcMain.handle(CHANNELS.UPDATE_APP_MENU, (event, snapshot) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || !snapshot || typeof snapshot !== 'object') return;
@@ -380,11 +394,7 @@ app.whenReady().then(async () => {
   }
   // Cos 图库根目录同样要进白名单（它可能不在任何照片来源之下）
   try {
-    const cosRootsFile = path.join(app.getPath('userData'), 'cos-library-roots-v1.json');
-    const raw = await fs.promises.readFile(cosRootsFile, 'utf8');
-    const parsed = JSON.parse(raw);
-    startupCosRoots = (Array.isArray(parsed?.roots) ? parsed.roots : [])
-      .filter((root) => typeof root?.path === 'string');
+    startupCosRoots = await cosLibraryService.readRootConfig();
     for (const root of startupCosRoots) {
       await registerApprovedRoot(root.path, { persist: false });
     }
@@ -906,32 +916,6 @@ ipcMain.handle(CHANNELS.CANCEL_THUMBNAILS, async (event, imagePaths) => {
 });
 
 
-
-ipcMain.handle(CHANNELS.GET_ALBUM_IMAGES, async (event, albumPath, options) => {
-    const isAllowed = await assertApprovedPath(albumPath);
-    if (!isAllowed) {
-      if (options && typeof options === 'object') {
-        return {
-          success: false,
-          albumPath,
-          images: [],
-          totalCount: 0,
-          offset: 0,
-          limit: FileSystemService.DEFAULT_ALBUM_PAGE_SIZE,
-          hasMore: false,
-          globalIndex: null,
-          error: 'Path not approved'
-        };
-      }
-      return [];
-    }
-
-    if (options && typeof options === 'object') {
-      return FileSystemService.getAlbumImagesPage(albumPath, options);
-    }
-
-    return FileSystemService.getAlbumImages(albumPath);
-});
 
 ipcMain.handle(CHANNELS.GET_FOLDER_COVER_V1, async (event, request) => {
   const rootPath = request && typeof request.rootPath === 'string' ? request.rootPath : '';

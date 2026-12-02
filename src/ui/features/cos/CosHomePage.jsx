@@ -5,7 +5,8 @@ import CosThumb from '../../components/CosThumb';
 import GridCard from '../../components/GridCard';
 import { getStatus, listSets, listCharacters, listCosers, refresh, selectRoot, removeRoot } from '../../data/cos';
 import { setCardItems, setFavoriteEntry } from './cardItems';
-import { CHANNELS } from '../../data/ipc';
+import { CHANNELS, subscribe } from '../../data/ipc';
+import { confirmAction } from '../../data/dialog';
 import useCosFavorites from './useCosFavorites';
 import { RotateIcon } from '../../icons';
 import './cos.css';
@@ -127,38 +128,29 @@ export default function CosHomePage({ onNavigate }) {
     setProgress({ pending: true });
     try {
       await refresh();
-      await loadStatus();
     } catch (reason) {
+      setProgress(null);
       setRefreshError(reason?.message || '无法刷新图库');
     } finally {
-      setProgress(null);
       setBusy(false);
       actionInFlight.current = false;
     }
-  }, [loadStatus]);
+  }, []);
 
   useEffect(() => {
     loadStatus();
-    const api = window.electronAPI;
-    const onProgress = (payload) => {
-      setProgress(payload?.done ? null : payload);
-      if (payload?.done) loadStatus();
-    };
-    const onLibraryUpdated = (payload) => {
-      if (payload?.refreshing) return;
+    const offProgress = subscribe(CHANNELS.COS_INDEX_PROGRESS, setProgress);
+    const offUpdated = subscribe(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
+      if (payload?.refreshing !== false) return;
       setProgress(null);
       loadStatus();
-    };
-    const offProgress = api?.on?.(CHANNELS.COS_INDEX_PROGRESS, onProgress);
-    const offUpdated = api?.on?.(CHANNELS.COS_LIBRARY_UPDATED, onLibraryUpdated);
+    });
     window.addEventListener('pav:refresh', runRefresh);
     return () => {
       statusRequest.current += 1;
       window.removeEventListener('pav:refresh', runRefresh);
-      if (typeof offProgress === 'function') offProgress();
-      else api?.removeListener?.(CHANNELS.COS_INDEX_PROGRESS, onProgress);
-      if (typeof offUpdated === 'function') offUpdated();
-      else api?.removeListener?.(CHANNELS.COS_LIBRARY_UPDATED, onLibraryUpdated);
+      offProgress();
+      offUpdated();
     };
   }, [loadStatus, runRefresh]);
 
@@ -210,12 +202,7 @@ export default function CosHomePage({ onNavigate }) {
     setBusy(true);
     setActionError('');
     try {
-      const next = await update();
-      if (next) {
-        statusRequest.current += 1;
-        setStatus(next);
-        setError('');
-      }
+      await update();
     } catch {
       setActionError(failure);
     } finally {
@@ -225,8 +212,12 @@ export default function CosHomePage({ onNavigate }) {
   }
 
   function dropRoot(root) {
-    if (!window.confirm(`从 Cos 图库移除「${root.label}」？磁盘文件不会被修改。`)) return;
-    changeRoots(() => removeRoot(root.id), '未能移除图库位置，请重试。');
+    changeRoots(async () => {
+      if (await confirmAction(`从 Cos 图库移除「${root.label}」？`, {
+        detail: '磁盘文件不会被修改。',
+        confirmLabel: '移除'
+      })) await removeRoot(root.id);
+    }, '未能移除图库位置，请重试。');
   }
 
   function addRoot() {

@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState, useContext } from 'react';
 import PageHeader from '../../shell/PageHeader';
+import StatusBar from '../../shell/StatusBar';
 import useBreakpoint from '../../hooks/useBreakpoint';
 import CosThumb from '../../components/CosThumb';
 import GridCard from '../../components/GridCard';
@@ -44,7 +45,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const options = { sortBy: 'name', ...(kind === 'cosers' ? { likedOnly } : {}) };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
-  const refreshIndex = useCosIndexAutoRefresh(reload);
+  const { refreshIndex, refreshError } = useCosIndexAutoRefresh(reload);
   const cards = useMemo(() => entityCardItems(items), [items]);
 
   const openEntity = useCallback((card, navigateOptions) => {
@@ -72,7 +73,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
     <CosHeaderControls
       density={density}
       onDensityChange={setDensity}
-      extra={kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} reload={people.reload} /> : null}
+      extra={kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} /> : null}
     />
     </>
   );
@@ -139,6 +140,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
           /></ScrollMemoryContext.Provider>
         ) : null}
       </div>
+      <StatusBar>{refreshError}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

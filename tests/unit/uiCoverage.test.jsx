@@ -1,5 +1,6 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
@@ -54,7 +55,10 @@ describe('能力矩阵证据补齐', () => {
 
   test('R18 删除图片：确认后调用 trash-image，取消则不调用', async () => {
     const calls = installMock(imageSnapshot(), { 'trash-image': () => ({ success: true }) });
-    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    let resolveConfirmation;
+    const confirmSpy = mockConfirmDialog().mockImplementation(() => new Promise(resolve => {
+      resolveConfirmation = resolve;
+    }));
     render(
       <ImageViewer
         images={[{ path: '/A/1.jpg', name: '1.jpg' }]}
@@ -68,9 +72,12 @@ describe('能力矩阵证据补齐', () => {
 
     await userEvent.keyboard('t');
     await userEvent.click(screen.getByRole('button', { name: '移到废纸篓' }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(calls.some(([channel]) => channel === 'trash-image')).toBe(false);
+    await act(async () => resolveConfirmation(false));
     expect(calls.some(([channel]) => channel === 'trash-image')).toBe(false);
 
-    confirmSpy.mockReturnValue(true);
+    confirmSpy.mockResolvedValue(true);
     await userEvent.click(screen.getByRole('button', { name: '移到废纸篓' }));
     await waitFor(() => expect(calls.some(([channel]) => channel === 'trash-image')).toBe(true));
   });

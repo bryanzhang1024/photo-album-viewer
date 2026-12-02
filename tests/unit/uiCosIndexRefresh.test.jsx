@@ -11,11 +11,12 @@ function installApi(handler) {
     platform: 'darwin',
     invoke: jest.fn(async (channel, ...args) => handler(channel, ...args)),
     on: (channel, listener) => {
-      listeners.set(channel, listener);
-      return () => listeners.delete(channel);
+      if (!listeners.has(channel)) listeners.set(channel, new Set());
+      listeners.get(channel).add(listener);
+      return () => listeners.get(channel).delete(listener);
     }
   };
-  return (channel, payload) => listeners.get(channel)?.(payload);
+  return (channel, payload) => listeners.get(channel)?.forEach(listener => listener(payload));
 }
 
 const root = { id: 'root-1', label: '图库', status: 'online' };
@@ -50,11 +51,14 @@ test('the Cos home clears background progress and reloads totals and recent sets
 
 test('the Cos home shows a configured root read failure and can retry it', async () => {
   let failed = true;
-  installApi(channel => {
+  const emit = installApi(channel => {
     if (channel === CHANNELS.COS_GET_STATUS) return failed
       ? homeStatus(0, { state: 'partial', errors: [{ rootId: root.id, relativePath: '', code: 'EACCES', message: '权限被拒绝' }] })
       : homeStatus(1);
-    if (channel === CHANNELS.COS_REFRESH) failed = false;
+    if (channel === CHANNELS.COS_REFRESH) {
+      failed = false;
+      emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false });
+    }
     return { items: [] };
   });
   render(<CosHomePage />);
@@ -73,8 +77,11 @@ test.each([
   ['角色列表', <CosEntityPage kind="characters" />, CHANNELS.COS_LIST_CHARACTERS]
 ])('%s 的手动刷新先重建索引，再读取新条目', async (_page, component, listChannel) => {
   let rebuilt = false;
-  installApi(channel => {
-    if (channel === CHANNELS.COS_REFRESH) rebuilt = true;
+  const emit = installApi(channel => {
+    if (channel === CHANNELS.COS_REFRESH) {
+      rebuilt = true;
+      emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false });
+    }
     if (channel === CHANNELS.COS_GET_STATUS) return homeStatus(1);
     if (channel === listChannel) {
       const name = rebuilt ? '新条目' : '旧条目';
@@ -138,4 +145,77 @@ test('最近添加使用真正的收藏心形，不再重复显示「新」角�
   expect(await screen.findByRole('button', { name: '取消收藏' })).toBeVisible();
   expect(favorites.albums).toEqual([expect.objectContaining({ path: '/fixture/cos/recent', cosSetId: 'recent' })]);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+test('one manual refresh reloads exactly once in both the initiating and observing home', async () => {
+  let emit;
+  let finished = false;
+  const ipcMain = { handle: jest.fn() };
+  const { CosLibraryService } = require('../../src/main/services/CosLibraryService');
+  const { registerCosLibraryIpcHandlers } = require('../../src/main/services/CosLibraryIpc');
+  const service = new CosLibraryService({ configPath: '/unused/config', cachePath: '/unused/cache' });
+  service.initialized = true;
+  service.getStatus = () => homeStatus(finished ? 2 : 1, { refreshing: Boolean(service.refreshing) });
+  const progress = { processed: 1, total: 2 };
+  service.refreshOnce = async (options) => {
+    await Promise.resolve();
+    options?.onProgress?.(progress);
+    service.publish('progress', progress);
+    finished = true;
+    return homeStatus(2);
+  };
+  const received = [jest.fn(), jest.fn()];
+  const sender = { send: received[0] };
+  registerCosLibraryIpcHandlers({
+    ipcMain, service,
+    broadcast(channel, payload) {
+      for (const receive of received) receive(channel, payload);
+      emit(channel, payload);
+    }
+  });
+  const refresh = ipcMain.handle.mock.calls.find(([channel]) => channel === CHANNELS.COS_REFRESH)[1];
+  emit = installApi(channel => {
+    if (channel === CHANNELS.COS_GET_STATUS) return service.getStatus();
+    if (channel === CHANNELS.COS_REFRESH) return refresh({ sender });
+    return { items: [] };
+  });
+  render(<><CosHomePage /><CosHomePage /></>);
+  const buttons = await screen.findAllByRole('button', { name: '刷新图库' });
+  window.electronAPI.invoke.mockClear();
+
+  await act(async () => fireEvent.click(buttons[0]));
+  for (const receive of received) {
+    expect(receive.mock.calls.filter(([channel]) => channel === CHANNELS.COS_INDEX_PROGRESS))
+      .toEqual([[CHANNELS.COS_INDEX_PROGRESS, progress]]);
+    expect(receive.mock.calls.filter(([channel, payload]) => channel === CHANNELS.COS_LIBRARY_UPDATED && !payload.refreshing))
+      .toHaveLength(1);
+  }
+  expect(screen.getAllByText('2 套 · 2 张图片')).toHaveLength(2);
+  expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.COS_GET_STATUS)).toHaveLength(2);
+  expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.COS_LIST_SETS)).toHaveLength(2);
+});
+
+test('removing a Cos root waits for native confirmation and respects cancellation', async () => {
+  let resolveConfirmation;
+  const emit = installApi(channel => {
+    if (channel === CHANNELS.COS_GET_STATUS) return homeStatus(1);
+    if (channel === CHANNELS.CONFIRM_DIALOG) return new Promise(resolve => { resolveConfirmation = resolve; });
+    if (channel === CHANNELS.COS_REMOVE_ROOT) {
+      const status = homeStatus(0, { roots: [], refreshing: false });
+      emit(CHANNELS.COS_LIBRARY_UPDATED, status);
+      return status;
+    }
+    return { items: [] };
+  });
+  render(<CosHomePage />);
+  fireEvent.click(await screen.findByRole('button', { name: '管理图库位置' }));
+  const remove = screen.getByRole('button', { name: '移除 图库' });
+  const invoke = window.electronAPI.invoke;
+  fireEvent.click(remove);
+  expect(invoke).not.toHaveBeenCalledWith(CHANNELS.COS_REMOVE_ROOT, root.id);
+  await act(async () => resolveConfirmation(false));
+  expect(invoke).not.toHaveBeenCalledWith(CHANNELS.COS_REMOVE_ROOT, root.id);
+  fireEvent.click(remove);
+  await act(async () => resolveConfirmation(true));
+  expect(invoke).toHaveBeenCalledWith(CHANNELS.COS_REMOVE_ROOT, root.id);
 });

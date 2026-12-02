@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -66,11 +67,11 @@ function install({ images = [photo(0), photo(1)], nativeInvoke } = {}) {
   window.electronAPI = {
     platform: 'darwin',
     invoke,
-    on: (channel, listener) => {
+    on: jest.fn((channel, listener) => {
       if (!listeners.has(channel)) listeners.set(channel, new Set());
       listeners.get(channel).add(listener);
       return () => listeners.get(channel).delete(listener);
-    }
+    })
   };
   return {
     invoke,
@@ -91,7 +92,7 @@ afterEach(() => jest.restoreAllMocks());
 
 test('网格里只有 ⌘⌫ 删除，裸退格、Delete 和按住重复都不触发', async () => {
   const { invoke } = install();
-  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const confirm = mockConfirmDialog().mockResolvedValue(true);
   await openLibrary();
   key('Home');
   key('Backspace');
@@ -111,7 +112,7 @@ test('网格里只有 ⌘⌫ 删除，裸退格、Delete 和按住重复都不�
 
 test('大图 ⌘⌫ 删除当前图片但不误关查看器；右键直接关闭', async () => {
   const { invoke } = install();
-  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const confirm = mockConfirmDialog().mockResolvedValue(true);
   await openLibrary();
   const viewer = showFirstPhoto();
   key('Backspace');
@@ -263,4 +264,23 @@ test('F 请求原生全屏，系统全屏事件同时更新菜单标签和大图
     windowMock.emit('leave-full-screen');
   });
   expect(menu.getMenuItemById('fullscreen').label).toBe('进入全屏');
+});
+
+
+test('folder and viewer share one favorites load and subscription and ignore older updates', async () => {
+  const { emit, invoke } = install();
+  await openLibrary();
+  const card = viewport().querySelector('.grid-card');
+  fireEvent.click(within(card).getByText(photo(0).name));
+  const viewerFavorite = within(dialog()).getByRole('button', { name: '收藏' });
+  expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.LOAD_FAVORITES)).toHaveLength(1);
+  expect(window.electronAPI.on.mock.calls.filter(([channel]) => channel === CHANNELS.FAVORITES_UPDATED)).toHaveLength(1);
+
+  await act(async () => emit(CHANNELS.FAVORITES_UPDATED, {
+    version: 2, images: [{ path: '/photos/' + photo(0).name }]
+  }));
+  expect(within(card).getByRole('button', { name: '取消收藏' })).toHaveAttribute('aria-pressed', 'true');
+  expect(viewerFavorite).toHaveClass('favorited');
+  await act(async () => emit(CHANNELS.FAVORITES_UPDATED, { version: 1, images: [] }));
+  expect(viewerFavorite).toHaveClass('favorited');
 });

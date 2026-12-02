@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -324,32 +325,28 @@ describe('文件夹网格 · 多选文件操作', () => {
 
   test.each(['⌘⌫', 'context menu'])('方向键选中的照片可以复制并通过 %s 移到废纸篓', async (action) => {
     const { calls } = installMock({ data: snapshot({ images: ['1.jpg', '2.jpg'] }) });
-    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
-    try {
-      renderPage();
-      const card = (await screen.findByText('1.jpg')).closest('article');
-      const grid = screen.getByLabelText('文件网格');
-      grid.focus();
-      fireEvent.keyDown(grid, { key: 'ArrowDown' });
-      expect(card).toHaveClass('selected');
-      fireEvent.copy(grid);
-      expect(calls).toContainEqual(['copy-images-to-clipboard', ['/A/1.jpg']]);
+    const confirm = mockConfirmDialog().mockResolvedValue(true);
+    renderPage();
+    const card = (await screen.findByText('1.jpg')).closest('article');
+    const grid = screen.getByLabelText('文件网格');
+    grid.focus();
+    fireEvent.keyDown(grid, { key: 'ArrowDown' });
+    expect(card).toHaveClass('selected');
+    fireEvent.copy(grid);
+    expect(calls).toContainEqual(['copy-images-to-clipboard', ['/A/1.jpg']]);
 
-      if (action === 'context menu') {
-        fireEvent.contextMenu(card);
-        await userEvent.click(screen.getByRole('menuitem', { name: '移到废纸篓' }));
-      } else {
-        fireEvent.keyDown(grid, { key: 'Delete' });
-        fireEvent.keyDown(grid, { key: 'Backspace' });
-        fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
-        expect(confirm).not.toHaveBeenCalled();
-        fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
-      }
-      await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
-      expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([['trash-image', '/A/1.jpg']]);
-    } finally {
-      confirm.mockRestore();
+    if (action === 'context menu') {
+      fireEvent.contextMenu(card);
+      await userEvent.click(screen.getByRole('menuitem', { name: '移到废纸篓' }));
+    } else {
+      fireEvent.keyDown(grid, { key: 'Delete' });
+      fireEvent.keyDown(grid, { key: 'Backspace' });
+      fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
+      expect(confirm).not.toHaveBeenCalled();
+      fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
     }
+    await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
+    expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([['trash-image', '/A/1.jpg']]);
   });
 
   test('⌘⌫ 只把所选图片移到废纸篓，部分失败后仍可重试', async () => {
@@ -362,26 +359,22 @@ describe('文件夹网格 · 多选文件操作', () => {
       }
       return original(channel, payload);
     };
-    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
-    try {
-      renderPage();
-      fireEvent.click((await screen.findByText('1.jpg')).closest('article'), { metaKey: true });
-      fireEvent.click(screen.getByText('2.jpg').closest('article'), { metaKey: true });
-      const grid = screen.getByLabelText('文件网格');
-      grid.focus();
-      fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
-      await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(confirm.mock.calls[0][0]).toContain('2 张');
-      expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([
-        ['trash-image', '/A/1.jpg'], ['trash-image', '/A/2.jpg']
-      ]);
-      expect(screen.getByText('2.jpg').closest('article')).toHaveClass('selected');
-      expect(screen.getByText('3.jpg').closest('article')).not.toHaveClass('selected');
-      expect(screen.getByRole('status')).toHaveTextContent('失败 1 张');
-    } finally {
-      confirm.mockRestore();
-    }
+    const confirm = mockConfirmDialog().mockResolvedValue(true);
+    renderPage();
+    fireEvent.click((await screen.findByText('1.jpg')).closest('article'), { metaKey: true });
+    fireEvent.click(screen.getByText('2.jpg').closest('article'), { metaKey: true });
+    const grid = screen.getByLabelText('文件网格');
+    grid.focus();
+    fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
+    await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0].message).toContain('2 张');
+    expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([
+      ['trash-image', '/A/1.jpg'], ['trash-image', '/A/2.jpg']
+    ]);
+    expect(screen.getByText('2.jpg').closest('article')).toHaveClass('selected');
+    expect(screen.getByText('3.jpg').closest('article')).not.toHaveClass('selected');
+    expect(screen.getByRole('status')).toHaveTextContent('失败 1 张');
   });
 
   test('从已选缩略图拖出整批，未选缩略图只拖出自己', async () => {

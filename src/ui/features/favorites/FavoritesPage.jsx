@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import Thumb from '../../components/Thumb';
@@ -12,7 +12,7 @@ import useMenuCapabilities from '../../hooks/useMenuCapabilities';
 import { formatFileSize } from '../../data/files';
 import ImageViewer from '../../components/ImageViewer';
 import { HeartIcon, FolderIcon, ImageIcon } from '../../icons';
-import { inspectFavorites, loadFavorites, subscribeFavorites, undoFavoriteRepair } from '../../data/favorites';
+import { applyFavorites, inspectFavorites, persistFavorites, reloadFavorites, undoFavoriteRepair, useFavoritesSnapshot } from '../../data/favorites';
 import { invoke, CHANNELS } from '../../data/ipc';
 import FavoriteRepairDialog, { favoriteKey, RepairResult } from './FavoriteRepairDialog';
 import './favorites.css';
@@ -92,12 +92,10 @@ function withAlbumDetails(image) {
 export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const breakpoint = useBreakpoint();
   const compactHeader = isNarrowBreakpoint(breakpoint);
-  const [data, setData] = useState(null);
+  const { data, error } = useFavoritesSnapshot();
   const [tab, setTab] = useState('folders');
   const [sortKey, setSortKey] = useState(() => window.localStorage.getItem('pav.favsort.field') || 'addedAt');
   const [sortDir, setSortDir] = useState(() => window.localStorage.getItem('pav.favsort.dir') || 'desc');
-  const [error, setError] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
   const [viewerSelection, setViewerSelection] = useState(null);
   const [viewedKey, setViewedKey] = useState('');
   const [jump, setJump] = useState(null);
@@ -115,25 +113,6 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     window.localStorage.setItem('pav.favsort.field', sortKey);
     window.localStorage.setItem('pav.favsort.dir', sortDir);
   }, [sortKey, sortDir]);
-
-  const applyFavorites = useCallback((next) => {
-    setData((current) => (next && (next.version ?? 0) >= (current?.version ?? 0) ? next : current));
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    loadFavorites()
-      .then((value) => {
-        if (!value) throw new Error('Missing favorites response');
-        if (alive) applyFavorites(value);
-      })
-      .catch(() => { if (alive) setError(true); });
-    const unsubscribe = subscribeFavorites(applyFavorites);
-    return () => {
-      alive = false;
-      unsubscribe();
-    };
-  }, [applyFavorites, loadAttempt]);
 
   const version = data ? (data.version ?? 0) : null;
   useLayoutEffect(() => { latestVersion.current = version; }, [version]);
@@ -205,27 +184,15 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
           images: (snapshot.images || []).filter(keep)
         };
         if (['folders', 'albums', 'images'].every((key) => (next[key]?.length || 0) === (snapshot[key]?.length || 0))) return;
-        const result = await invoke(CHANNELS.SAVE_FAVORITES, next, snapshot.version);
-        if (result?.success) {
-          applyFavorites(await loadFavorites());
-          return;
-        }
+        const result = await persistFavorites(next, snapshot.version);
+        if (result?.success) return;
         if (!result?.conflict) throw new Error(result?.error || '取消收藏失败');
-        snapshot = await loadFavorites();
-        applyFavorites(snapshot);
+        snapshot = await reloadFavorites();
       }
       setLocationNotice('收藏已更新，请重试取消收藏');
     } catch (reason) {
       setLocationNotice(reason?.message || '取消收藏失败');
     }
-  };
-
-  const onImageDeleted = ({ id, path }) => {
-    const matches = (image) => (id != null && image.id === id) || image.path === path;
-    setData((current) => {
-      if (!current?.images?.some(matches)) return current;
-      return { ...current, images: current.images.filter((image) => !matches(image)) };
-    });
   };
 
   const imageRows = useMemo(() => images.map(item => ({
@@ -324,7 +291,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     if (response.data) {
       applyFavorites(response.data);
     } else {
-      loadFavorites().then(applyFavorites).catch(() => setLocationNotice('未能重新读取收藏，请重试。'));
+      reloadFavorites().catch(() => setLocationNotice('未能重新读取收藏，请重试。'));
     }
   }
 
@@ -465,10 +432,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         {!data ? (
           error ? <div className="folder-state error" role="alert">
             <div>读取收藏失败</div>
-            <button type="button" className="btn-primary" onClick={() => {
-              setError(false);
-              setLoadAttempt(attempt => attempt + 1);
-            }}>重试</button>
+            <button type="button" className="btn-primary" onClick={() => reloadFavorites().catch(() => {})}>重试</button>
           </div> : <div className="folder-state" role="status">读取中…</div>
         ) : <>
           <div className="fav-tabs">
@@ -518,7 +482,6 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
           initialIndex={Math.max(0, selectedImageIndex)}
           title="图片收藏"
           onClose={closeViewer}
-          onDeleted={onImageDeleted}
         />
       ) : null}
       {repairTarget ? (

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import HeaderPopover from '../../components/HeaderPopover';
 
-export default function PersonSyncStatus({ problem, refresh, reload }) {
+export default function PersonSyncStatus({ problem, refresh }) {
   const [retrying, setRetrying] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
   if (!problem) return null;
@@ -17,7 +17,6 @@ export default function PersonSyncStatus({ problem, refresh, reload }) {
     setRetryFailed(false);
     try {
       await refresh();
-      if (await reload() === false) setRetryFailed(true);
     } catch {
       setRetryFailed(true);
     } finally {

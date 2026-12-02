@@ -11,7 +11,7 @@ module.exports = {
     GET_THUMBNAIL: 'get-thumbnail',
     CANCEL_THUMBNAILS: 'cancel-thumbnails',
     GET_IMAGE_METADATA: 'get-image-metadata',
-    GET_ALBUM_IMAGES: 'get-album-images',
+    CONFIRM_DIALOG: 'confirm-dialog',
     LIST_DIRECTORY_FILES_V1: 'list-directory-files-v1',
     GET_FOLDER_COVER_V1: 'get-folder-cover-v1',
     OPEN_PATH_EXTERNAL: 'open-path-external',

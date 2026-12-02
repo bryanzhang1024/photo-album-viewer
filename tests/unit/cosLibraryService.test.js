@@ -36,6 +36,41 @@ describe('CosLibraryService', () => {
     fs.rmSync(fixturePath, { recursive: true, force: true });
   });
 
+  test('reads normalized root configuration without booting or opening the catalog', async () => {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ roots: [{ id: 'test', path: rootPath }] }));
+    const readFile = jest.fn((...args) => fs.promises.readFile(...args));
+    const service = new CosLibraryService({ configPath, cachePath, fs: { ...fs.promises, readFile } });
+
+    await expect(service.readRootConfig()).resolves.toEqual([
+      { id: 'test', path: rootPath, label: 'library', kind: 'sets' }
+    ]);
+    expect(service.initialized).toBe(false);
+    expect(readFile.mock.calls).toEqual([[configPath, 'utf8']]);
+    await service.initialize();
+    await service.backgroundRefresh;
+    expect(readFile.mock.calls.filter(([file]) => file === configPath)).toHaveLength(1);
+  });
+
+  test('publishes exactly one completion for startup indexing and for removing the last root', async () => {
+    const seeded = new CosLibraryService({ configPath, cachePath });
+    await seeded.initialize();
+    await seeded.addRoot(rootPath);
+    const service = new CosLibraryService({ configPath, cachePath });
+    const updates = [];
+    service.subscribe(({ type, payload }) => {
+      if (type === 'status' && !payload.refreshing) updates.push(payload);
+    });
+
+    await service.initialize();
+    await service.backgroundRefresh;
+    expect(updates).toHaveLength(1);
+    const [root] = updates[0].roots;
+    await service.removeRoot(root.id);
+    expect(updates).toHaveLength(2);
+    expect(updates[1]).toMatchObject({ state: 'empty', roots: [] });
+  });
+
   test('sorts confirmed first intake separately from changes and retains the last valid ledger', async () => {
     const intakePath = path.join(fixturePath, 'intake.json');
     const first = path.join(rootPath, 'set-one');

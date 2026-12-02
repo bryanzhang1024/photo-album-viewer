@@ -42,10 +42,7 @@ const setupMainProcess = ({
   configureElectron?.(electron);
 
   const resolvedFileSystemService = {
-    getAlbumImages: jest.fn(),
-    getAlbumImagesPage: jest.fn(),
     clearAlbumImageMetadataCache: jest.fn(),
-    DEFAULT_ALBUM_PAGE_SIZE: 200,
     SUPPORTED_FORMATS: jest.requireActual('../../src/main/services/FileSystemService').SUPPORTED_FORMATS,
     ...fileSystemService
   };

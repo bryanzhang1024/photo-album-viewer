@@ -10,15 +10,27 @@ const entity = { id: 'person:baiye', name: '白烨' };
 
 function installCos(readError, knownCount = 0) {
   const failure = { error: readError, readAt };
-  window.electronAPI = { invoke: jest.fn(async (channel) => {
-    if (channel === 'cos-get-person-state') return failure;
-    if (channel === 'cos-list-sets') return {
-      items: [{ id: 'set:1', displayName: '未知套图' }], total: 1,
-      orderInfo: { knownCount, unknownCount: 1, sources: [], ...failure }
-    };
-    if (channel === 'cos-refresh') { failure.error = null; return {}; }
-    return {};
-  }) };
+  const listeners = new Set();
+  window.electronAPI = {
+    on(channel, listener) {
+      if (channel !== 'cos-library-updated') return undefined;
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    invoke: jest.fn(async (channel) => {
+      if (channel === 'cos-get-person-state') return failure;
+      if (channel === 'cos-list-sets') return {
+        items: [{ id: 'set:1', displayName: '未知套图' }], total: 1,
+        orderInfo: { knownCount, unknownCount: 1, sources: [], ...failure }
+      };
+      if (channel === 'cos-refresh') {
+        failure.error = null;
+        listeners.forEach(listener => listener({ refreshing: false }));
+        return {};
+      }
+      return {};
+    })
+  };
 }
 
 beforeEach(() => window.localStorage.clear());
@@ -40,9 +52,11 @@ test('署名页只显示一个资料入口，技术详情默认折叠，重试�
   fireEvent.click(screen.getByText('查看技术详情'));
   expect(screen.getByText(reason)).toBeVisible();
   expect(screen.getByText(readAt)).toBeVisible();
+  window.electronAPI.invoke.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '立即重试' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '顺序资料未更新' })).not.toBeInTheDocument());
   expect(window.electronAPI.invoke).toHaveBeenCalledWith('cos-refresh');
+  expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'cos-get-person-state')).toHaveLength(1);
 });
 
 test.each(['all', 'characters'])('%s 列表不显示署名同步错误', async (viewKind) => {

@@ -27,4 +27,4 @@ npm run start:ui        # 新界面开发模式
 npm run build:webpack:ui # 只验证打包
 ```
 
-默认的 `npm start` / `npm run build` 仍然走旧界面，直到 S7 切换。
+默认的 `npm start` / `npm run build` 使用本目录中的界面。

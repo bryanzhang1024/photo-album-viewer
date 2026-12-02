@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -291,7 +292,7 @@ test('Cos ignores a page in flight during deletion and retries at the shortened 
       return { success: true };
     }
   });
-  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  mockConfirmDialog().mockResolvedValue(true);
   const { container } = render(<CosSetAlbumPage setId="set-a" />);
   await screen.findByText(photos[0].name);
   fireEvent.click(container.querySelector('.grid-card'));
@@ -327,7 +328,7 @@ test('viewer stays where the user navigated while a page was loading', async () 
 
 test('viewer resets transforms and releases a broken right pane after deletion', async () => {
   installIpc((channel) => channel === CHANNELS.TRASH_IMAGE ? { success: true } : undefined);
-  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  mockConfirmDialog().mockResolvedValue(true);
   function Viewer() {
     const [images, setImages] = React.useState(photos.slice(0, 3));
     return <ImageViewer images={images} onDeleted={(deleted) => setImages(images.filter((image) => image !== deleted))} />;

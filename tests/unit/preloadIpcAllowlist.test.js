@@ -55,20 +55,22 @@ function rendererIpcCalls() {
       'CallExpression|OptionalCallExpression'(call) {
         const callee = call.get('callee');
         const binding = callee.isIdentifier() ? call.scope.getBinding(callee.node.name) : undefined;
-        const method = binding?.path.isImportSpecifier()
-          && binding.path.node.imported.name === 'invoke'
+        const ipcImport = binding?.path.isImportSpecifier()
           && resolveSource(files, file, binding.path.parent.source.value) === IPC_MODULE
-          ? 'invoke'
-          : memberName(callee.node);
+          ? binding.path.node.imported.name
+          : undefined;
+        const method = ipcImport === 'invoke' ? 'invoke'
+          : ipcImport === 'subscribe' ? 'on'
+            : memberName(callee.node);
         if (!METHODS.includes(method)) return;
         if (callee.isMemberExpression() || callee.isOptionalMemberExpression()) {
           if (!isElectronApi(callee.get('object'))) return;
-          // The sole generic forwarder is checked at each imported call site instead.
-          if (file === IPC_MODULE && method === 'invoke' && call.node.arguments[0]?.name === 'channel') return;
+          // Generic forwarders are checked at their imported call sites.
+          if (file === IPC_MODULE && call.node.arguments[0]?.name === 'channel') return;
         }
 
         for (const channel of channelValues(call.get('arguments')[0] ?? {})) {
-          calls.push({ method, channel, location: `${file}:${call.node.loc.start.line}` });
+          calls.push({ method, throughSubscribe: ipcImport === 'subscribe', channel, location: `${file}:${call.node.loc.start.line}` });
         }
       }
     });
@@ -163,13 +165,13 @@ test('preload requires the shared channel module instead of starting with anothe
 test('every renderer IPC call reaches Electron through the matching preload allowlist', async () => {
   const { api, ipcRenderer } = loadPreload();
   global.window = { electronAPI: api };
-  const { invoke } = require('../../src/ui/data/ipc');
+  const { invoke, subscribe } = require('../../src/ui/data/ipc');
   const payload = { contractVersion: 1 };
   const extra = 'second IPC argument';
   const rejected = [];
   const calls = rendererIpcCalls();
   expect(calls.map(({ method }) => method)).toEqual(expect.arrayContaining(['invoke', 'send', 'on']));
-  for (const { method, channel, location } of calls) {
+  for (const { method, throughSubscribe, channel, location } of calls) {
     ipcRenderer[method].mockClear();
     try {
       if (method === 'invoke') {
@@ -177,6 +179,8 @@ test('every renderer IPC call reaches Electron through the matching preload allo
         ipcRenderer.invoke.mockResolvedValueOnce(sentinel);
         const result = await invoke(channel, payload, extra);
         expect({ location, result }).toEqual({ location, result: sentinel });
+      } else if (throughSubscribe) {
+        subscribe(channel, () => {})();
       } else {
         api[method](channel, () => {});
       }
