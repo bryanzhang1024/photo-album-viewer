@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -98,7 +99,7 @@ test('Cos 原图拖拽发送选中的所有路径，未选照片只拖出自己'
 test.each(['⌘⌫', '右键菜单'])('Cos 通过 %s 确认后批量删除并更新张数和选区', async (action) => {
   const photos = makeImages(3);
   const api = setup(photos);
-  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const confirm = mockConfirmDialog().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await screen.findByText('1.jpg');
   selectPhotos('1.jpg', '2.jpg');
   const trigger = () => {
@@ -116,7 +117,8 @@ test.each(['⌘⌫', '右键菜单'])('Cos 通过 %s 确认后批量删除并更
   fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true, repeat: true });
   expect(confirm).not.toHaveBeenCalled();
   trigger();
-  expect(confirm).toHaveBeenCalledWith('将 2 张图片移到废纸篓？');
+  await act(async () => {});
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: '将 2 张图片移到废纸篓？' }));
   expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([]);
 
   trigger();
@@ -133,7 +135,7 @@ test.each(['⌘⌫', '右键菜单'])('Cos 通过 %s 确认后批量删除并更
 test('Cos 批量删除只移除成功的照片，保留失败照片的选中状态', async () => {
   const photos = makeImages(3, 'partial-trash');
   setup(photos, { 'trash-image': (path) => ({ success: path !== photos[1].path }) });
-  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  mockConfirmDialog().mockResolvedValue(true);
   await screen.findByText('1.jpg');
   selectPhotos('1.jpg', '2.jpg');
   fireEvent.keyDown(screen.getByLabelText('文件网格'), { key: 'Backspace', metaKey: true });

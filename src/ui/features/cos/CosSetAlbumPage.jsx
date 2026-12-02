@@ -11,6 +11,8 @@ import ImageViewer from '../../components/ImageViewer';
 import {
   ChevronLeftIcon, ChevronRightIcon, ShuffleIcon, HeartIcon, FitIcon
 } from '../../icons';
+import { confirmAction } from '../../data/dialog';
+import { revealInFinder } from '../../data/files';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import {
   getSet, getSetImages, listSetIds, listRandomSetIds
@@ -307,23 +309,26 @@ export default function CosSetAlbumPage({
   const trashPhotos = async (photos) => {
     if (batchInProgress.current || !photos.length) return;
     const paths = [...new Set(photos.map((photo) => photo.path))];
-    if (!window.confirm(`将 ${paths.length} 张图片移到废纸篓？`)) return;
-
     batchInProgress.current = true;
-    // Cancel an in-flight append before the server's offsets begin changing.
-    if (loadingMoreRef.current) {
-      generationRef.current += 1;
-      loadingMoreRef.current = null;
-    }
-    const generation = generationRef.current;
-    setLoading(true);
-    setBatchMessage('正在移到废纸篓…');
+    let generation;
     const deleted = [];
     try {
+      if (!await confirmAction(`将 ${paths.length} 张图片移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
+      // Cancel an in-flight append before the server's offsets begin changing.
+      if (loadingMoreRef.current) {
+        generationRef.current += 1;
+        loadingMoreRef.current = null;
+      }
+      generation = generationRef.current;
+      setLoading(true);
+      setBatchMessage('正在移到废纸篓…');
       for (const path of paths) {
         const result = await invoke(CHANNELS.TRASH_IMAGE, path).catch(() => null);
         if (result?.success) deleted.push(path);
       }
+    } catch (error) {
+      setBatchMessage(error?.message || '移到废纸篓失败');
+      return;
     } finally {
       batchInProgress.current = false;
     }
@@ -451,7 +456,7 @@ export default function CosSetAlbumPage({
       {
         key: 'reveal',
         label: '在 Finder 中显示',
-        onSelect: () => invoke(CHANNELS.SHOW_IN_FOLDER, image.path).catch(() => {})
+        onSelect: () => revealInFinder(image.path).catch(reason => setBatchMessage(reason.message))
       },
       {
         key: 'trash',

@@ -124,16 +124,27 @@ class CosLibraryService {
     this.catalog.clearSetListCache();
   }
 
+  readRootConfig() {
+    // Startup path authorization and lazy catalog initialization share one read.
+    this.startupRootConfig ??= readJson(this.fs, this.configPath).then(config => (
+      Array.isArray(config?.roots)
+        ? config.roots
+          .filter((root) => root && typeof root.id === 'string' && typeof root.path === 'string')
+          .map((root) => ({ id: root.id, path: path.resolve(root.path), label: root.label || path.basename(root.path),
+            kind: root.kind || (path.basename(root.path).startsWith('400') ? 'collections' : 'sets') }))
+        : []
+    )).catch(error => {
+      this.startupRootConfig = null;
+      throw error;
+    });
+    return this.startupRootConfig;
+  }
+
   async initializeOnce() {
     await this.people?.initialize();
     if (this.people) this.catalog.setPersonData(this.people.getData());
-    const config = await readJson(this.fs, this.configPath).catch(() => null);
-    this.roots = Array.isArray(config?.roots)
-      ? config.roots
-        .filter((root) => root && typeof root.id === 'string' && typeof root.path === 'string')
-        .map((root) => ({ id: root.id, path: path.resolve(root.path), label: root.label || path.basename(root.path),
-          kind: root.kind || (path.basename(root.path).startsWith('400') ? 'collections' : 'sets') }))
-      : [];
+    this.roots = await this.readRootConfig().catch(() => []);
+    this.startupRootConfig = null;
     await this.updateRootStatuses();
 
     const cache = await readJson(this.fs, this.cachePath).catch(() => null);
@@ -167,11 +178,8 @@ class CosLibraryService {
     }
     this.initialized = true;
     if (this.roots.some(root => root.status === 'online')) {
-      this.backgroundRefresh = this.refresh().catch(error => {
-        this.refreshError = error?.message || '无法更新 Cos 索引';
-      }).finally(() => {
+      this.backgroundRefresh = this.refresh().catch(() => {}).finally(() => {
         this.backgroundRefresh = null;
-        this.publish('status', this.getStatus());
       });
     }
     return this.getStatus();
@@ -238,7 +246,9 @@ class CosLibraryService {
         this.lastIndexedAt = null;
         this.cached = false;
         await this.saveCache();
-        return this.getStatus();
+        const status = this.getStatus();
+        this.publish('status', status);
+        return status;
       }
       await this.refresh();
       return this.getStatus();
@@ -251,7 +261,12 @@ class CosLibraryService {
     this.refreshing = this.refreshOnce(options);
     this.refreshError = null;
     this.publish('status', this.getStatus());
-    try { return await this.refreshing; } finally {
+    try {
+      return await this.refreshing;
+    } catch (error) {
+      this.refreshError = error?.message || '无法更新 Cos 索引';
+      throw error;
+    } finally {
       this.refreshing = null;
       this.refreshDeletes = null;
       this.publish('status', this.getStatus());

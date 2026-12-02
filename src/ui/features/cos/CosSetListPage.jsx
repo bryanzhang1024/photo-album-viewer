@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState, useContext, useEffect } from 'react';
 import PageHeader from '../../shell/PageHeader';
+import StatusBar from '../../shell/StatusBar';
 import useBreakpoint from '../../hooks/useBreakpoint';
 import CosThumb from '../../components/CosThumb';
 import GridCard from '../../components/GridCard';
@@ -71,7 +72,8 @@ export default function CosSetListPage({
     return () => { alive = false; };
   }, [returnSetId, returnToken, pageMemory, JSON.stringify(options)]);
 
-  const refreshIndex = useCosIndexAutoRefresh(reload);
+  const { refreshIndex, refreshError } = useCosIndexAutoRefresh(reload);
+  const [revealError, setRevealError] = useState('');
   const bySource = Boolean(personPage && sort.field === 'sourceOrder');
   const hasNumbers = bySource && orderInfo?.knownCount > 0;
   const liked = personPage && people.isLiked(entity.id, entity.liked);
@@ -123,7 +125,7 @@ export default function CosSetListPage({
       onDensityChange={setDensity}
       extra={personPage ? (
         <>
-          <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} reload={people.reload} />
+          <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} />
           <div className="person-pin-action">
             <button className="icon-button person-like-toggle" type="button" disabled={people.busy}
               aria-label={liked ? '已置顶' : '置顶人物'} title={liked ? '已置顶（点击取消）' : '置顶人物'}
@@ -158,7 +160,15 @@ export default function CosSetListPage({
     result.push({
       key: 'reveal',
       label: '在 Finder 中显示',
-      onSelect: () => showSetInFolder(card.payload.id).catch(() => {})
+      onSelect: async () => {
+        setRevealError('');
+        try {
+          const result = await showSetInFolder(card.payload.id);
+          if (!result?.success) setRevealError(result?.error || '无法在 Finder 中显示');
+        } catch {
+          setRevealError('无法在 Finder 中显示');
+        }
+      }
     });
     return result;
   })();
@@ -219,6 +229,7 @@ export default function CosSetListPage({
           /></ScrollMemoryContext.Provider>
         ) : null}
       </div>
+      <StatusBar>{revealError || refreshError}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

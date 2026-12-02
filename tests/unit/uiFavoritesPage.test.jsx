@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -87,37 +88,44 @@ describe('收藏页', () => {
       { ...DATA.images[0], albumName: '第一套', albumPath: '/old/x', addedAt: 2 },
       { id: 'i2', path: '/B/y/2.jpg', name: '2.jpg', addedAt: 1 }
     ];
-    window.electronAPI.invoke.mockImplementation(async (channel) => {
-      if (channel === 'load-favorites') return { ...DATA, images };
-      if (channel === 'trash-image') return { success: true };
+    let favorites = { ...DATA, images, version: 1 };
+    let onFavorites;
+    window.electronAPI.on = (channel, listener) => {
+      if (channel === 'favorites-updated') onFavorites = listener;
+    };
+    window.electronAPI.invoke.mockImplementation(async (channel, path) => {
+      if (channel === 'load-favorites') return favorites;
+      if (channel === 'trash-image') {
+        favorites = {
+          ...favorites, images: favorites.images.filter(image => image.path !== path), version: favorites.version + 1
+        };
+        onFavorites(favorites);
+        return { success: true };
+      }
       return { ok: true };
     });
-    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
-    try {
-      render(<FavoritesPage />);
-      await userEvent.click(await screen.findByRole('button', { name: '单张图片 2' }));
-      await userEvent.click(screen.getByText('2.jpg'));
-      const viewer = within(screen.getByRole('dialog', { name: '大图查看器' }));
-      await userEvent.keyboard('i');
-      expect(viewer.getByText('y', { exact: true })).toBeInTheDocument();
-      expect(viewer.getByText('/B/y')).toBeInTheDocument();
+    mockConfirmDialog().mockResolvedValue(true);
+    render(<FavoritesPage />);
+    await userEvent.click(await screen.findByRole('button', { name: '单张图片 2' }));
+    await userEvent.click(screen.getByText('2.jpg'));
+    const viewer = within(screen.getByRole('dialog', { name: '大图查看器' }));
+    await userEvent.keyboard('i');
+    expect(viewer.getByText('y', { exact: true })).toBeInTheDocument();
+    expect(viewer.getByText('/B/y')).toBeInTheDocument();
 
-      await userEvent.click(viewer.getByRole('button', { name: '上一张' }));
-      expect(viewer.getByText('第一套')).toBeInTheDocument();
-      expect(viewer.getByText('/A/x')).toBeInTheDocument();
+    await userEvent.click(viewer.getByRole('button', { name: '上一张' }));
+    expect(viewer.getByText('第一套')).toBeInTheDocument();
+    expect(viewer.getByText('/A/x')).toBeInTheDocument();
 
-      await userEvent.click(viewer.getByRole('button', { name: '下一张' }));
-      await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
-      await waitFor(() => expect(screen.queryByText('2.jpg')).not.toBeInTheDocument());
-      expect(viewer.getByText('· 1 / 1')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '单张图片 1' })).toBeInTheDocument();
+    await userEvent.click(viewer.getByRole('button', { name: '下一张' }));
+    await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
+    await waitFor(() => expect(screen.queryByText('2.jpg')).not.toBeInTheDocument());
+    expect(viewer.getByText('· 1 / 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '单张图片 1' })).toBeInTheDocument();
 
-      await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(screen.getByText('还没有收藏图片。')).toBeInTheDocument();
-    } finally {
-      confirm.mockRestore();
-    }
+    await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('还没有收藏图片。')).toBeInTheDocument();
   });
 
   test('网格卡片与文件夹页共用同一套卡片（S4）', async () => {

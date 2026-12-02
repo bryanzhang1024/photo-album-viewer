@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
@@ -138,27 +139,25 @@ test('查看器实际像素缩放和拖拽受旋转后边界约束', async () =>
 test('双页右图活动时，收藏、复制、信息、Finder 与废纸篓都作用于右图', async () => {
   const api = install();
   const onDeleted = jest.fn();
-  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
-  try {
-    render(<ImageViewer images={images} onDeleted={onDeleted} />);
-    key('v');
-    fireEvent.click(screen.getByAltText(images[1].name));
-    key('c');
-    key('c', { metaKey: true });
-    act(() => window.dispatchEvent(new Event('pav:copy-image-path')));
-    key('i');
-    key('o');
-    key('Backspace', { metaKey: true });
-    expect(api.invoke).toHaveBeenCalledWith('copy-image-to-clipboard', images[1].path, 'file');
-    expect(api.invoke).toHaveBeenCalledWith('copy-paths-to-clipboard', [images[1].path]);
-    expect(api.invoke).toHaveBeenCalledWith('get-image-metadata', images[1].path);
-    expect(api.invoke).toHaveBeenCalledWith('show-in-folder', images[1].path);
-    expect(api.invoke).toHaveBeenCalledWith('trash-image', images[1].path);
-    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(images[1]));
-    await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
-      images: expect.arrayContaining([expect.objectContaining({ path: images[1].path })])
-    }), undefined));
-  } finally { confirm.mockRestore(); }
+  mockConfirmDialog().mockResolvedValue(true);
+  render(<ImageViewer images={images} onDeleted={onDeleted} />);
+  key('v');
+  fireEvent.click(screen.getByAltText(images[1].name));
+  key('c');
+  key('c', { metaKey: true });
+  act(() => window.dispatchEvent(new Event('pav:copy-image-path')));
+  key('i');
+  key('o');
+  key('Backspace', { metaKey: true });
+  expect(api.invoke).toHaveBeenCalledWith('copy-image-to-clipboard', images[1].path, 'file');
+  expect(api.invoke).toHaveBeenCalledWith('copy-paths-to-clipboard', [images[1].path]);
+  expect(api.invoke).toHaveBeenCalledWith('get-image-metadata', images[1].path);
+  expect(api.invoke).toHaveBeenCalledWith('show-in-folder', images[1].path);
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('trash-image', images[1].path));
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(images[1]));
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
+    images: expect.arrayContaining([expect.objectContaining({ path: images[1].path })])
+  }), undefined));
 });
 
 test('收藏列表与网格共用图片选区、列头排序与批量取消收藏', async () => {
@@ -198,7 +197,7 @@ test('列表全选只选照片，裸退格不会删除，⌘⌫ 也不包含文�
     } };
     return response;
   });
-  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const confirm = mockConfirmDialog().mockResolvedValue(true);
   const listHeight = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(340);
   try {
     const { container } = render(page('list'));
@@ -217,7 +216,6 @@ test('列表全选只选照片，裸退格不会删除，⌘⌫ 也不包含文�
     const trashed = api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image').map(([, path]) => path);
     expect(trashed.sort()).toEqual(images.map(image => image.path).sort());
   } finally {
-    confirm.mockRestore();
     listHeight.mockRestore();
   }
 });

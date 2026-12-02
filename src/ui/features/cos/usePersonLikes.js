@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPersonState, setPersonLiked } from '../../data/cos';
-import { CHANNELS } from '../../data/ipc';
+import { CHANNELS, subscribe } from '../../data/ipc';
 
 export default function usePersonLikes(enabled) {
   const [state, setState] = useState(null);
@@ -16,22 +16,20 @@ export default function usePersonLikes(enabled) {
       if (current !== request.current) return;
       setState(value);
       setReadError('');
-      return value?.metadataError === undefined ? !value?.error : !value.metadataError;
     } catch (error) {
       if (current === request.current) setReadError(error.message);
-      return false;
     }
   }, []);
 
   useEffect(() => {
     if (!enabled) return undefined;
     reload();
-    const off = window.electronAPI?.on?.(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
-      if (!payload?.refreshing) reload();
+    const off = subscribe(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
+      if (payload?.refreshing === false) reload();
     });
     return () => {
       request.current += 1;
-      if (typeof off === 'function') off();
+      off();
     };
   }, [enabled, reload]);
 
@@ -56,7 +54,7 @@ export default function usePersonLikes(enabled) {
   // current sort does not request source-order metadata.
   const reason = readError || (state?.metadataError === undefined ? state?.error : state.metadataError);
   return {
-    isLiked, toggle, busy, reload, actionFailure,
+    isLiked, toggle, busy, actionFailure,
     syncProblem: reason ? { reason, readAt: state?.readAt } : null,
     count: Array.isArray(state?.likedIds) ? state.likedIds.length : null
   };

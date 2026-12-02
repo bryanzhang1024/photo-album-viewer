@@ -1,4 +1,5 @@
-import { invoke, CHANNELS } from './ipc';
+import { useSyncExternalStore } from 'react';
+import { invoke, CHANNELS, subscribe } from './ipc';
 import { getFavoriteCosSetId } from '../../common/favorite-locator';
 
 /** 文件夹与相簿共用路径去重；保留胜出记录的原始集合和身份，用于按 ID 修复。 */
@@ -44,9 +45,15 @@ export async function loadFavorites() {
   return mergeFolderCollections(await invoke(CHANNELS.LOAD_FAVORITES));
 }
 
-export async function saveFavorites(data, expectedVersion = data?.version) {
+export async function persistFavorites(data, expectedVersion = data?.version) {
+  const store = getFavoritesStore();
+  const before = store.getSnapshot();
   const result = await invoke(CHANNELS.SAVE_FAVORITES, data, expectedVersion);
-  return Boolean(result?.success);
+  if (result?.success) {
+    if (result.data) store.apply(mergeFolderCollections(result.data), before);
+    else await store.reload().catch(() => {});
+  }
+  return result;
 }
 
 export function inspectFavorites(options) {
@@ -75,24 +82,7 @@ export function openFavoriteFolder(collection, id) {
   return invoke(CHANNELS.OPEN_FAVORITE_FOLDER, { collection, id });
 }
 
-/** 订阅主进程推送的收藏变更（跨窗口、查看器与列表实时同步）。 */
-export function subscribeFavorites(listener) {
-  const api = typeof window !== 'undefined' ? window.electronAPI : null;
-  if (typeof api?.on !== 'function' || typeof listener !== 'function') {
-    return () => {};
-  }
-  const onUpdate = (payload) => {
-    if (!payload || typeof payload !== 'object') return;
-    listener(mergeFolderCollections(payload));
-  };
-  const off = api.on(CHANNELS.FAVORITES_UPDATED, onUpdate);
-  return () => {
-    if (typeof off === 'function') off();
-    else api.removeListener?.(CHANNELS.FAVORITES_UPDATED, onUpdate);
-  };
-}
-
-export function createFavoritesLookup(favorites) {
+function createFavoritesLookup(favorites) {
   const imagePaths = new Set((favorites?.images || []).map((item) => item?.path).filter(Boolean));
   const folderPaths = new Set([
     ...(favorites?.folders || []).map((item) => item?.path),
@@ -101,19 +91,94 @@ export function createFavoritesLookup(favorites) {
   return { imagePaths, folderPaths };
 }
 
+function createFavoritesStore(bridge) {
+  let snapshot = { data: null, lookup: createFavoritesLookup(null), error: false };
+  let pendingRead;
+  let unsubscribe;
+  const listeners = new Set();
+
+  const publish = (next) => {
+    snapshot = next;
+    listeners.forEach(listener => listener());
+  };
+  const apply = (data, before = snapshot) => {
+    if (!data || typeof data !== 'object') return;
+    const version = data.version ?? 0;
+    const currentVersion = snapshot.data?.version ?? 0;
+    if (version < currentVersion || (before !== snapshot && snapshot.data && version === currentVersion)) return;
+    publish({ data, lookup: createFavoritesLookup(data), error: false });
+  };
+  const reload = () => {
+    if (pendingRead) return pendingRead;
+    if (snapshot.error) publish({ ...snapshot, error: false });
+    const before = snapshot;
+    pendingRead = loadFavorites().then((data) => {
+      if (!data) throw new Error('读取收藏失败');
+      apply(data, before);
+      return snapshot.data;
+    }).catch((error) => {
+      if (snapshot === before && !snapshot.data) publish({ ...snapshot, error: true });
+      throw error;
+    }).finally(() => { pendingRead = null; });
+    return pendingRead;
+  };
+
+  return {
+    bridge,
+    dispose: () => unsubscribe?.(),
+    getSnapshot: () => snapshot,
+    apply,
+    reload,
+    subscribe(listener) {
+      listeners.add(listener);
+      if (!unsubscribe) {
+        // Keep listening for this renderer's lifetime, even between mounts or tab changes.
+        unsubscribe = subscribe(CHANNELS.FAVORITES_UPDATED, (data) => apply(mergeFolderCollections(data)));
+        if (!snapshot.data) reload().catch(() => {});
+      }
+      return () => listeners.delete(listener);
+    }
+  };
+}
+
+let favoritesStore;
+function getFavoritesStore() {
+  const bridge = window.electronAPI;
+  if (!favoritesStore || favoritesStore.bridge !== bridge) {
+    favoritesStore?.dispose();
+    favoritesStore = createFavoritesStore(bridge);
+  }
+  return favoritesStore;
+}
+
+export function useFavoritesSnapshot() {
+  const store = getFavoritesStore();
+  return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+export function reloadFavorites() {
+  return getFavoritesStore().reload();
+}
+
+export function applyFavorites(data) {
+  getFavoritesStore().apply(data);
+}
+
 export function isImageFavorited(favorites, imagePath) {
   return Boolean(favorites?.images?.some((item) => item.path === imagePath));
 }
 
 async function saveWithRetry(buildNext, maxRetries = 3) {
+  let favorites = getFavoritesStore().getSnapshot().data;
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
-    const favorites = await loadFavorites();
+    favorites ??= await reloadFavorites();
     const { next, outcome } = buildNext(favorites);
-    const result = await invoke(CHANNELS.SAVE_FAVORITES, next, favorites?.version);
+    const result = await persistFavorites(next, favorites?.version);
     if (result?.success) {
       return outcome;
     }
     if (result?.conflict || result?.currentVersion !== undefined) {
+      favorites = null;
       continue;
     }
     throw new Error(result?.error || '收藏保存失败');
@@ -147,7 +212,7 @@ export async function toggleImageFavorite(image, albumPath, albumName) {
 }
 
 /** 在 folders 与 albums 两个数组里按路径查找，二者视为同一身份。 */
-export function findFolderFavorite(favorites, folderPath) {
+function findFolderFavorite(favorites, folderPath) {
   if (!folderPath) return null;
   const inAlbums = (favorites?.albums || []).find((item) => item.path === folderPath);
   if (inAlbums) return inAlbums;
@@ -157,9 +222,6 @@ export function findFolderFavorite(favorites, folderPath) {
 export function isFolderFavorited(favorites, folderPath) {
   return Boolean(findFolderFavorite(favorites, folderPath));
 }
-
-// 旧名字保留，行为改为跨两数组判断
-export const isAlbumFavorited = isFolderFavorited;
 
 export function findCosAlbumFavorite(favorites, albumPath, cosSetId) {
   return findFolderFavorite(favorites, albumPath) || (cosSetId
@@ -207,5 +269,3 @@ export async function toggleFolderFavorite(entry, { matchCosSetId = false } = {}
     return { next, outcome: true };
   });
 }
-
-export const toggleAlbumFavorite = toggleFolderFavorite;

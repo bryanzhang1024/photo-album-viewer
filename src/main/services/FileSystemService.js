@@ -193,15 +193,6 @@ async function getAlbumImagesPage(albumPath, options = {}, suppliedMetadata = nu
   }
 }
 
-async function getAlbumImages(albumPath) {
-  try {
-    return await buildAlbumImageMetadata(albumPath);
-  } catch (error) {
-    console.error('Error getting album images:', error);
-    return [];
-  }
-}
-
 const FILE_KIND_TABLE = [
   ['video', ['.mp4', '.mkv', '.mov', '.avi', '.webm', '.wmv', '.flv', '.m4v', '.mpg', '.mpeg']],
   ['archive', ['.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz']],
@@ -248,10 +239,8 @@ async function listDirectoryFiles(directoryPath) {
 }
 
 module.exports = {
-    getAlbumImages,
     getAlbumImagesPage,
     listDirectoryFiles,
     clearAlbumImageMetadataCache,
-    DEFAULT_ALBUM_PAGE_SIZE,
     SUPPORTED_FORMATS
 };

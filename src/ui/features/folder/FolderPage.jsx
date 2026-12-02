@@ -17,14 +17,15 @@ import FolderList from './FolderList';
 import GridCard from './GridCard';
 import ImageViewer from '../../components/ImageViewer';
 import Menu from '../../components/Menu';
+import { confirmAction } from '../../data/dialog';
 import { albumImageAbsolutePath } from '../../data/album';
 import {
-  loadFavorites, subscribeFavorites, createFavoritesLookup,
+  useFavoritesSnapshot,
   toggleFolderFavorite, toggleImageFavorite
 } from '../../data/favorites';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
-import { fileKindLabel, openExternal } from '../../data/files';
+import { fileKindLabel, openExternal, revealInFinder } from '../../data/files';
 import {
   DENSITY_LEVELS as DENSITIES,
   getFolderSort, setFolderSort, defaultSortDirection, getFolderDensity, setFolderDensity
@@ -105,10 +106,7 @@ export default function FolderPage({
   const [fitMode, setFitMode] = useState(() => (
     window.localStorage.getItem(fitStorageKey(source.sourceId, relativePath)) === '1'
   ));
-  const [favorites, setFavorites] = useState(null);
-  const applyFavorites = useCallback((next) => {
-    setFavorites((current) => (next?.version ?? 0) < (current?.version ?? 0) ? current : next);
-  }, []);
+  const { lookup: favoritesLookup } = useFavoritesSnapshot();
   const [menu, setMenu] = useState(null);
 
   // 排序：文件夹层与照片层各用自己可用的字段；文件夹始终置顶；缺失值排最后。
@@ -295,31 +293,15 @@ export default function FolderPage({
     nextSet: isAlbum && canNext
   });
 
-  useEffect(() => {
-    let alive = true;
-    loadFavorites()
-      .then((data) => {
-        if (alive) applyFavorites(data);
-      })
-      .catch(() => {});
-    const off = subscribeFavorites((next) => {
-      if (alive) applyFavorites(next);
-    });
-    return () => {
-      alive = false;
-      off();
-    };
-  }, [applyFavorites]);
-
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
   const trashSelection = async (selected = multi.actionItems) => {
-    if (batchInProgress.current) return;
-    if (!selected.length || !window.confirm(`将 ${selected.length} 张图片移到废纸篓？`)) return;
+    if (batchInProgress.current || !selected.length) return;
 
     batchInProgress.current = true;
-    setBatchMessage('正在移到废纸篓…');
-    const deleted = [];
     try {
+      if (!await confirmAction(`将 ${selected.length} 张图片移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
+      setBatchMessage('正在移到废纸篓…');
+      const deleted = [];
       for (const item of selected) {
         const result = await invoke(CHANNELS.TRASH_IMAGE, item.path).catch(() => null);
         if (result?.success) deleted.push(item.key);
@@ -328,6 +310,8 @@ export default function FolderPage({
       const failed = selected.length - deleted.length;
       setBatchMessage(`已移到废纸篓 ${deleted.length} 张${failed ? ` · 失败 ${failed} 张` : ''}`);
       if (deleted.length) reload();
+    } catch (error) {
+      setBatchMessage(error?.message || '移到废纸篓失败');
     } finally {
       batchInProgress.current = false;
     }
@@ -350,7 +334,6 @@ export default function FolderPage({
     previewImages: images.slice(0, 4).map((image) => ({ path: image.path, name: image.name })),
     previewImagePath: images[0]?.path || ''
   };
-  const favoritesLookup = useMemo(() => createFavoritesLookup(favorites), [favorites]);
   const favorited = favoritesLookup.folderPaths.has(albumPath);
   const isItemFavorited = (item) => (
     item.kind === 'image'
@@ -360,7 +343,6 @@ export default function FolderPage({
   const toggleFavorite = async () => {
     try {
       await toggleFolderFavorite(folderEntry);
-      applyFavorites(await loadFavorites());
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -383,7 +365,6 @@ export default function FolderPage({
           previewImagePath: item.coverSamples?.[0] || ''
         });
       }
-      applyFavorites(await loadFavorites());
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -489,7 +470,7 @@ export default function FolderPage({
           event.preventDefault();
           if (item) handleOpen(item);
           else openExternal(albumImageAbsolutePath(albumPath, file.name))
-            .catch((reason) => window.alert(reason?.message || '打开文件失败'));
+            .catch((reason) => setBatchMessage(reason?.message || '打开文件失败'));
         },
         onPreview: () => {
           if (item?.kind !== 'image') return;
@@ -509,7 +490,7 @@ export default function FolderPage({
       } else if (viewMode === 'list' && lower === 'o' && (item || file)) {
         event.preventDefault();
         const path = item ? itemAbsolutePath(item) : albumImageAbsolutePath(albumPath, file.name);
-        invoke(CHANNELS.SHOW_IN_FOLDER, path).catch(() => {});
+        revealInFinder(path).catch(reason => setBatchMessage(reason.message));
       }
     };
     window.addEventListener('keydown', onKey);
@@ -598,7 +579,7 @@ export default function FolderPage({
     const favoritedNow = isItemFavorited(item);
     const items = [
       { key: 'open', label: '打开', onSelect: () => {
-        if (item.kind === 'file') openExternal(absolutePath).catch(reason => window.alert(reason.message));
+        if (item.kind === 'file') openExternal(absolutePath).catch(reason => setBatchMessage(reason?.message || '打开文件失败'));
         else handleOpen(item);
       } }
     ];
@@ -639,7 +620,7 @@ export default function FolderPage({
         key: 'reveal',
         label: '在 Finder 中显示',
         onSelect: () => {
-          invoke(CHANNELS.SHOW_IN_FOLDER, absolutePath).catch(() => {});
+          revealInFinder(absolutePath).catch(reason => setBatchMessage(reason.message));
         }
       }
     );
@@ -757,7 +738,7 @@ export default function FolderPage({
             onOpen={handleOpen}
             onOpenFile={(file) => {
               openExternal(albumImageAbsolutePath(albumPath, file.name))
-                .catch((reason) => window.alert(reason?.message || '打开文件失败'));
+                .catch((reason) => setBatchMessage(reason?.message || '打开文件失败'));
             }}
           />
         ) : null}

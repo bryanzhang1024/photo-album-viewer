@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -309,18 +310,14 @@ describe('查看器 · Esc 分层与输入', () => {
 
   test('裸 Backspace/Delete 不关闭或删除，⌘⌫ 确认一次且不误关', async () => {
     const onClose = renderViewer();
-    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
-    try {
-      await userEvent.keyboard('{Backspace}{Delete}');
-      fireEvent.keyDown(document.activeElement, { key: 'Backspace', metaKey: true, repeat: true });
-      expect(confirm).not.toHaveBeenCalled();
-      expect(onClose).not.toHaveBeenCalled();
-      await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(onClose).not.toHaveBeenCalled();
-    } finally {
-      confirm.mockRestore();
-    }
+    const confirm = mockConfirmDialog().mockResolvedValue(false);
+    await userEvent.keyboard('{Backspace}{Delete}');
+    fireEvent.keyDown(document.activeElement, { key: 'Backspace', metaKey: true, repeat: true });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   test('Space 回传最后一张索引并恢复原焦点', async () => {

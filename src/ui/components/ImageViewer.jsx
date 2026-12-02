@@ -3,8 +3,10 @@ import {
   ChevronLeftIcon, ChevronRightIcon, InfoIcon, RotateIcon, FullscreenIcon, FitIcon,
   DualPageIcon, TrashIcon, HeartIcon, CopyIcon, CopyPathIcon, RevealIcon
 } from '../icons';
+import { confirmAction } from '../data/dialog';
+import { revealInFinder } from '../data/files';
 import { localImageUrl } from '../data/album';
-import { loadFavorites, subscribeFavorites, isImageFavorited, toggleImageFavorite } from '../data/favorites';
+import { useFavoritesSnapshot, toggleImageFavorite } from '../data/favorites';
 import { invoke, CHANNELS } from '../data/ipc';
 import { isEditable, isHandledKey, isKeyboardControl, isPlainKey, isTrashKey } from '../hooks/interactionKeys';
 import { toggleWindowFullscreen } from '../data/window';
@@ -80,7 +82,7 @@ export default function ImageViewer({
   const copyGeneration = useRef(0);
   const wheelRef = useRef({ delta: 0, lastFlip: 0 });
   const wheelHandler = useRef(null);
-  const [favorites, setFavorites] = useState(null);
+  const { lookup } = useFavoritesSnapshot();
   const dragRef = useRef(null);
   const clickRef = useRef(null);
   const pendingAdvanceRef = useRef(null);
@@ -172,24 +174,6 @@ export default function ImageViewer({
     document.body.classList.add('viewer-open');
     return () => document.body.classList.remove('viewer-open');
   }, []);
-
-  const applyFavorites = useCallback((nextFavorites) => {
-    setFavorites((currentFavorites) => (
-      nextFavorites && (nextFavorites.version ?? 0) >= (currentFavorites?.version ?? 0)
-        ? nextFavorites
-        : currentFavorites
-    ));
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    loadFavorites().then((data) => { if (alive) applyFavorites(data); }).catch(() => {});
-    const off = subscribeFavorites(applyFavorites);
-    return () => {
-      alive = false;
-      off();
-    };
-  }, [applyFavorites]);
 
   const go = delta => {
     const total = images.length;
@@ -449,13 +433,11 @@ export default function ImageViewer({
     return Boolean(selection && !selection.isCollapsed && infoRef.current?.contains(selection.anchorNode));
   };
 
-  const favorited = current ? isImageFavorited(favorites, current.path) : false;
+  const favorited = Boolean(current && lookup.imagePaths.has(current.path));
   const toggleFavorite = async () => {
     if (!current) return;
     try {
       await toggleImageFavorite(current, currentAlbumPath, currentAlbumName);
-      const fresh = await loadFavorites();
-      applyFavorites(fresh);
     } catch (error) {
       console.warn('收藏失败:', error.message);
     }
@@ -478,10 +460,9 @@ export default function ImageViewer({
   const revealCurrent = useCallback(async () => {
     if (!current) return;
     try {
-      const result = await invoke(CHANNELS.SHOW_IN_FOLDER, current.path);
-      if (!result?.success) throw new Error(result?.error || '无法在 Finder 中显示');
+      await revealInFinder(current.path);
     } catch (error) {
-      window.alert(error?.message || '无法在 Finder 中显示');
+      setNotice(error?.message || '无法在 Finder 中显示');
     }
   }, [current]);
 
@@ -518,13 +499,14 @@ export default function ImageViewer({
   }, [close]);
 
   const deleteCurrent = async () => {
-    if (!current || trashInProgress.current || !window.confirm('把这张图片移到废纸篓？')) return;
+    if (!current || trashInProgress.current) return;
     trashInProgress.current = true;
     try {
+      if (!await confirmAction('把这张图片移到废纸篓？', { confirmLabel: '移到废纸篓' })) return;
       const result = await invoke(CHANNELS.TRASH_IMAGE, current.path);
       if (!result?.success) throw new Error(result?.error || '移到废纸篓失败');
     } catch (error) {
-      window.alert(error?.message || '移到废纸篓失败');
+      setNotice(error?.message || '移到废纸篓失败');
       return;
     } finally {
       trashInProgress.current = false;

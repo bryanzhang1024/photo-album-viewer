@@ -3,6 +3,7 @@
 const CHANNELS = require('../../src/common/ipc-channels');
 const { registerCosLibraryIpcHandlers } = require('../../src/main/services/CosLibraryIpc');
 const { CosLibraryService } = require('../../src/main/services/CosLibraryService');
+const { setupMainProcess } = require('../helpers/mainProcessHarness');
 
 function createIpcMain() {
   const handlers = new Map();
@@ -99,19 +100,11 @@ describe('CosLibraryIpc', () => {
     expect(thumbnail).toBe('thumbnail-protocol://cover.webp');
   });
 
-  test('selects roots in the main process and reports refresh progress', async () => {
+  test('selects and approves roots in the main process before adding them to the library', async () => {
     const ipcMain = createIpcMain();
-    const sender = { isDestroyed: jest.fn(() => false), send: jest.fn() };
     const service = {
       initialize: jest.fn().mockResolvedValue(),
-      addRoot: jest.fn(async (_rootPath, { onProgress }) => {
-        onProgress({ processed: 1, total: 2 });
-        return { state: 'ready' };
-      }),
-      refresh: jest.fn(async ({ onProgress }) => {
-        onProgress({ processed: 1, total: 2 });
-        return { state: 'ready', ok: true };
-      })
+      addRoot: jest.fn().mockResolvedValue({ state: 'ready' })
     };
     const registerApprovedRoot = jest.fn().mockResolvedValue(true);
 
@@ -119,20 +112,13 @@ describe('CosLibraryIpc', () => {
       ipcMain,
       service,
       dialog: { showOpenDialog: jest.fn().mockResolvedValue({ canceled: false, filePaths: ['/library'] }) },
-      shell: { showItemInFolder: jest.fn() },
-      thumbnailService: { generateThumbnail: jest.fn() },
       registerApprovedRoot,
       getMainWindow: jest.fn()
     });
 
-    await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)({ sender })).resolves.toEqual({ state: 'ready' });
+    await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)()).resolves.toEqual({ state: 'ready' });
     expect(registerApprovedRoot).toHaveBeenCalledWith('/library');
-    expect(service.addRoot).toHaveBeenCalledWith('/library', { onProgress: expect.any(Function) });
-    expect(sender.send).toHaveBeenCalledWith(CHANNELS.COS_INDEX_PROGRESS, { processed: 1, total: 2 });
-
-    sender.send.mockClear();
-    await ipcMain.handlers.get(CHANNELS.COS_REFRESH)({ sender });
-    expect(sender.send).toHaveBeenCalledWith(CHANNELS.COS_INDEX_PROGRESS, { processed: 1, total: 2 });
+    expect(service.addRoot).toHaveBeenCalledWith('/library');
   });
 
   test('reveals the set album in Finder', async () => {
@@ -176,4 +162,11 @@ test('person preference IPC uses the library service and broadcasts the saved st
   expect(await ipcMain.handlers.get('cos-get-person-state')(null)).toEqual({ likedIds: ['person:a'] });
   expect(await ipcMain.handlers.get('cos-set-person-liked')(null, 'person:a', false)).toEqual({ likedIds: [] });
   expect(service.setPersonLiked).toHaveBeenCalledWith('person:a', false);
+});
+
+test('the main process wires the live Cos IPC adapter', () => {
+  const { electron } = setupMainProcess();
+  expect(electron.ipcMain._handlers.has(CHANNELS.COS_GET_STATUS)).toBe(true);
+  expect(electron.ipcMain._handlers.has(CHANNELS.COS_LIST_SETS)).toBe(true);
+  expect(electron.ipcMain._handlers.has(CHANNELS.COS_SHOW_SET_IN_FOLDER)).toBe(true);
 });

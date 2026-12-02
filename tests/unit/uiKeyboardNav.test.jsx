@@ -1,3 +1,4 @@
+import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
@@ -95,7 +96,7 @@ describe('P2 列表键盘导航与单键', () => {
 
   test('列表单键：C 收藏、O 在 Finder 显示、⌘⌫ 移到废纸篓', async () => {
     const calls = install();
-    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = mockConfirmDialog().mockResolvedValue(true);
     renderList();
     await screen.findByText('a-文件夹');
 
@@ -113,7 +114,7 @@ describe('P2 列表键盘导航与单键', () => {
     fireEvent.keyDown(window, { key: 'Delete' });
     fireEvent.keyDown(window, { key: 'Backspace' });
     fireEvent.keyDown(window, { key: 'Backspace', metaKey: true, repeat: true });
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'Backspace', metaKey: true });
     await waitFor(() => expect(calls).toContain('trash-image'));
   });

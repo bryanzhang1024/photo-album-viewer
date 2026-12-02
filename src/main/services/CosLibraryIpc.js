@@ -20,12 +20,6 @@ function registerCosLibraryIpcHandlers({
     if (!service.initialized || service.initializing) await service.initialize();
     return handler(...args);
   };
-  const progressSender = (event) => (payload) => {
-    if (!event?.sender?.isDestroyed?.()) {
-      event?.sender?.send?.(CHANNELS.COS_INDEX_PROGRESS, payload);
-    }
-  };
-
   ipcMain.handle(CHANNELS.COS_GET_PERSON_STATE, withService(async () => service.getPersonState()));
   ipcMain.handle(CHANNELS.COS_SET_PERSON_LIKED, withService(async (_event, id, liked) => service.setPersonLiked(id, liked)));
 
@@ -33,7 +27,7 @@ function registerCosLibraryIpcHandlers({
     options?.includeRootPaths === true ? service.getStatus({ includeRootPaths: true }) : service.getStatus()
   )));
 
-  ipcMain.handle(CHANNELS.COS_SELECT_ROOT, withService(async (event) => {
+  ipcMain.handle(CHANNELS.COS_SELECT_ROOT, withService(async () => {
     const result = await dialog.showOpenDialog(getMainWindow(), {
       title: '选择 Cos 套图库根目录',
       properties: ['openDirectory']
@@ -42,22 +36,14 @@ function registerCosLibraryIpcHandlers({
     const rootPath = result.filePaths[0];
     const approved = await registerApprovedRoot(rootPath);
     if (!approved) throw new Error('无法授权访问所选 Cos 图库目录');
-    const sendProgress = progressSender(event);
-    const status = await service.addRoot(rootPath, { onProgress: sendProgress });
-    sendProgress({ done: true });
-    return status;
+    return service.addRoot(rootPath);
   }));
 
   ipcMain.handle(CHANNELS.COS_REMOVE_ROOT, withService(async (_event, rootId) => (
     service.removeRoot(rootId)
   )));
 
-  ipcMain.handle(CHANNELS.COS_REFRESH, withService(async (event) => {
-    const sendProgress = progressSender(event);
-    const result = await service.refresh({ onProgress: sendProgress });
-    sendProgress({ done: true });
-    return result;
-  }));
+  ipcMain.handle(CHANNELS.COS_REFRESH, withService(() => service.refresh()));
 
   ipcMain.handle(CHANNELS.COS_LIST_CHARACTERS, withService(async (_event, options) => (
     service.listCharacters(options)

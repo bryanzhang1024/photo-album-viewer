@@ -151,13 +151,18 @@ describe('Cos 页头与操作（S2/S3）', () => {
 
   test('⌘R（pav:refresh）后重新取列表', async () => {
     let listCalls = 0;
+    let onUpdated;
     installMock((channel) => {
+      if (channel === 'cos-refresh') onUpdated({ refreshing: false });
       if (channel === 'cos-list-sets') {
         listCalls += 1;
         return { items: [SET], total: 1 };
       }
       return base(channel);
     });
+    window.electronAPI.on = (channel, listener) => {
+      if (channel === 'cos-library-updated') onUpdated = listener;
+    };
     render(<CosSetListPage viewKind="all" onOpenSet={jest.fn()} onSearchChange={jest.fn()} />);
     await screen.findByText('流萤');
     expect(listCalls).toBe(1);

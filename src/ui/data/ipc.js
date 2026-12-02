@@ -14,4 +14,10 @@ export function startImageDrag(paths) {
   window.electronAPI?.send?.(CHANNELS.DRAG_IMAGES, paths);
 }
 
+export function subscribe(channel, listener) {
+  const api = window.electronAPI;
+  const off = api?.on?.(channel, listener);
+  return typeof off === 'function' ? off : () => api?.removeListener?.(channel, listener);
+}
+
 export { CHANNELS };
