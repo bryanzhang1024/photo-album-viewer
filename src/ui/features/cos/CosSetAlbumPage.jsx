@@ -268,6 +268,7 @@ export default function CosSetAlbumPage({
     items: selectableImages,
     scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
     fallbackKey: selectedKey,
+    setFallbackKey: setSelectedKey,
     enabled: !viewerOpen && !menu && !error
   });
   useMenuCapabilities({

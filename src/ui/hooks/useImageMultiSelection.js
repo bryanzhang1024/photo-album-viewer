@@ -5,7 +5,7 @@ import { isEditable, OVERLAY_SELECTOR } from './interactionKeys';
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
 export default function useImageMultiSelection({
-  items, scopeKey, fallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true, selectAll = false
+  items, scopeKey, fallbackKey, setFallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true, selectAll = false
 }) {
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [message, setMessage] = useState('');
@@ -57,18 +57,34 @@ export default function useImageMultiSelection({
     return true;
   }, [enabled, fallbackKey, items, selectableKeys]);
 
-  const setBoxSelection = useCallback(keys => {
-    const valid = keys.filter(key => selectableKeys.has(key));
-    setSelectedKeys(new Set(valid));
-    anchor.current = valid[0] ?? null;
+  const setBoxSelection = useCallback((keys, snapshot) => {
+    const next = new Set(keys.filter(key => selectableKeys.has(key)));
+    const toggleBase = snapshot?.toggleBase;
+    if (toggleBase) {
+      // 每次都和起框选区比较；移出选框时，原来选中的项自然恢复。
+      for (const key of toggleBase) {
+        if (selectableKeys.has(key) && !next.delete(key)) next.add(key);
+      }
+      // 反选为零张时，调用方不能再用单图高亮填补空选区。
+      if (fallbackKey) setFallbackKey?.('');
+    }
+    setSelectedKeys(next);
+    anchor.current = toggleBase && next.has(snapshot.anchor) ? snapshot.anchor : (next.values().next().value ?? null);
     copyGeneration.current++;
     setMessage('');
-  }, [selectableKeys]);
+  }, [fallbackKey, selectableKeys, setFallbackKey]);
 
-  const captureBoxSelection = () => ({ keys: selectedKeys, anchor: anchor.current });
+  const captureBoxSelection = toggle => {
+    const snapshot = { keys: selectedKeys, anchor: anchor.current };
+    if (!toggle) return snapshot;
+    const toggleBase = selectedKeys.size === 0 && selectableKeys.has(fallbackKey)
+      ? new Set([fallbackKey]) : selectedKeys;
+    return { ...snapshot, fallbackKey, toggleBase };
+  };
   const restoreBoxSelection = snapshot => {
     setSelectedKeys(new Set([...snapshot.keys].filter(key => selectableKeys.has(key))));
     anchor.current = selectableKeys.has(snapshot.anchor) ? snapshot.anchor : null;
+    if (snapshot.toggleBase) setFallbackKey?.(snapshot.fallbackKey);
   };
 
   const copyToClipboard = useCallback(async (paths, asText) => {

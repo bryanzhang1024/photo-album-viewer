@@ -194,6 +194,7 @@ export default function FolderPage({
     items: selectableImages,
     scopeKey: gridScope,
     fallbackKey: selectedKey,
+    setFallbackKey: setSelectedKey,
     fallbackPath,
     enabled: !viewerOpen && ready,
     selectAll: viewMode === 'list'
@@ -678,7 +679,7 @@ export default function FolderPage({
             preservePositionScope={gridScope}
             selection={{ ...multi,
               clear: () => { multi.clear(); setSelectedKey(''); setBatchMessage(''); },
-              setBoxSelection: (keys) => { multi.setBoxSelection(keys); setBatchMessage(''); }
+              setBoxSelection: (keys, snapshot) => { multi.setBoxSelection(keys, snapshot); setBatchMessage(''); }
             }}
             minItemWidth={windowWidth < 760
               ? Math.max(200, DENSITIES[density].minWidth)

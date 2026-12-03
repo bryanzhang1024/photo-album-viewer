@@ -84,7 +84,7 @@ const pointer = (target, type, x, y, options = {}) => fireEvent(target, new Mous
   bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...options
 }));
 
-function renderGrid() {
+function renderGrid({ initialFallbackKey = '', draggableImages = false } = {}) {
   const gridItems = [{ key: 'folder' }, ...items];
   jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
   jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
@@ -93,25 +93,31 @@ function renderGrid() {
   const onFavorite = jest.fn();
   const onDrag = jest.fn();
   function Grid() {
-    const selection = useImageMultiSelection({ items, scopeKey: 'one' });
+    const [fallbackKey, setFallbackKey] = React.useState(initialFallbackKey);
+    const selection = useImageMultiSelection({ items, scopeKey: 'one', fallbackKey, setFallbackKey });
     return (
       <>
         <input aria-label="搜索" />
-        <VirtualGrid items={gridItems} selection={selection} renderItem={(item, width, coverHeight) => (
+        <VirtualGrid items={gridItems} selection={{ ...selection, clear: () => {
+          selection.clear();
+          setFallbackKey('');
+        } }} renderItem={(item, width, coverHeight) => (
           <GridCard
             key={item.key}
             dataKey={item.key}
-            selected={selection.selectedKeys.has(item.key)}
+            selected={selection.selectedKeys.size ? selection.selectedKeys.has(item.key) : fallbackKey === item.key}
             name={item.key}
             width={width}
             coverHeight={coverHeight}
             onClick={event => {
-              if (!selection.handleClick(item.key, event)) onOpen(item.key);
+              if (selection.handleClick(item.key, event)) setFallbackKey('');
+              else onOpen(item.key);
             }}
-            onDragStart={selection.selectedKeys.has(item.key) ? onDrag : undefined}
+            onDragStart={selection.selectedKeys.has(item.key) || (draggableImages && item.path) ? onDrag : undefined}
             onToggleFavorite={onFavorite}
           />
         )} />
+        <output aria-label="多选项">{[...selection.selectedKeys].sort().join(',')}</output>
       </>
     );
   }
@@ -121,6 +127,7 @@ function renderGrid() {
   return {
     grid, card, onOpen, onFavorite, onDrag,
     box: () => container.querySelector('.grid-selection-box'),
+    multiKeys: () => screen.getByLabelText('多选项').textContent,
     selected: () => Array.from(container.querySelectorAll('.grid-card.selected'), node => node.dataset.key)
   };
 }
@@ -242,6 +249,170 @@ test('Esc 仅在框选中拦截并恢复原选区和 Shift 锚点', () => {
   } finally {
     window.removeEventListener('keydown', appEsc);
   }
+});
+
+test('⌘框选可从未选的可拖出封面起框，连续框选不相邻的照片', () => {
+  const { card, grid, selected, onDrag, onOpen } = renderGrid({ draggableImages: true });
+  const cover = card('a').querySelector('.grid-card-cover');
+  pointer(cover, 'pointerdown', 280, 100, { metaKey: true });
+  pointer(window, 'pointermove', 480, 150, { metaKey: true });
+  fireEvent.dragStart(cover);
+  expect(onDrag).not.toHaveBeenCalled();
+  pointer(window, 'pointerup', 480, 150);
+  fireEvent.click(cover);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(selected()).toEqual(['a']);
+
+  pointer(grid, 'pointerdown', 40, 420, { metaKey: true });
+  pointer(window, 'pointermove', 150, 450, { metaKey: true });
+  pointer(window, 'pointerup', 150, 450, { metaKey: true });
+  expect(selected()).toEqual(['a', 'b']);
+});
+
+test('⌘框选从同一份起框选区反选，移出已选照片时恢复', () => {
+  const { grid, card, selected } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  pointer(grid, 'pointerdown', 15, 25, { metaKey: true });
+  pointer(window, 'pointermove', 480, 450, { metaKey: true });
+  expect(selected()).toEqual(['b', 'c']);
+  pointer(window, 'pointermove', 150, 450, { metaKey: true });
+  expect(selected()).toEqual(['a', 'b']);
+  pointer(window, 'pointerup', 150, 450, { metaKey: true });
+});
+
+test('⌘框选以单图高亮为基线，框入取消高亮，框到别处则保留原图', () => {
+  const { grid, selected, multiKeys } = renderGrid({ initialFallbackKey: 'a' });
+  expect(selected()).toEqual(['a']);
+  expect(multiKeys()).toBe('');
+  pointer(grid, 'pointerdown', 509, 25, { metaKey: true });
+  pointer(window, 'pointermove', 280, 150, { metaKey: true });
+  expect(selected()).toEqual([]);
+  expect(requestCopy().defaultPrevented).toBe(false);
+  pointer(window, 'pointermove', 280, 450, { metaKey: true });
+  expect(selected()).toEqual(['c']);
+  pointer(window, 'pointermove', 505, 450, { metaKey: true });
+  expect(selected()).toEqual(['a']);
+  pointer(window, 'pointerup', 505, 450, { metaKey: true });
+});
+
+test.each([
+  ['有效', 'a', ['a', 'b']],
+  ['不在可选范围内', 'folder', ['b']]
+])('单图高亮 %s 时 ⌘框选另一片', (label, initialFallbackKey, expected) => {
+  const { grid, selected } = renderGrid({ initialFallbackKey });
+  pointer(grid, 'pointerdown', 40, 420, { metaKey: true });
+  pointer(window, 'pointermove', 150, 450, { metaKey: true });
+  pointer(window, 'pointerup', 150, 450, { metaKey: true });
+  expect(selected()).toEqual(expected);
+});
+
+test('⌘框选按 Esc 恢复原选区与 Shift 锚点，松手不清空或打开', () => {
+  const { grid, card, box, selected, onOpen } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  fireEvent.click(card('c'), { metaKey: true });
+  pointer(grid, 'pointerdown', 509, 25, { metaKey: true });
+  pointer(window, 'pointermove', 280, 450, { metaKey: true });
+  expect(selected()).toEqual([]);
+  expect(fireEvent.keyDown(grid, { key: 'Escape' })).toBe(false);
+  expect(selected()).toEqual(['a', 'c']);
+  expect(box()).not.toBeInTheDocument();
+  pointer(window, 'pointermove', 150, 450);
+  pointer(window, 'pointerup', 150, 450);
+  fireEvent.click(grid);
+  expect(selected()).toEqual(['a', 'c']);
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(card('d'), { shiftKey: true });
+  expect(selected()).toEqual(['c', 'd']);
+});
+
+test('只有单图高亮时，Esc 恢复高亮而不把它变成多选项', () => {
+  const { grid, card, selected, multiKeys } = renderGrid({ initialFallbackKey: 'a' });
+  pointer(grid, 'pointerdown', 509, 25, { metaKey: true });
+  pointer(window, 'pointermove', 280, 150, { metaKey: true });
+  expect(selected()).toEqual([]);
+  fireEvent.keyDown(grid, { key: 'Escape' });
+  pointer(window, 'pointerup', 280, 150);
+  expect(multiKeys()).toBe('');
+  expect(selected()).toEqual(['a']);
+  pointer(card('c'), 'pointerdown', 280, 420, { shiftKey: true });
+  pointer(card('c'), 'pointerup', 280, 420, { shiftKey: true });
+  fireEvent.click(card('c'), { shiftKey: true });
+  expect(selected()).toEqual(['a', 'b', 'c']);
+});
+
+test('⌘在起框时锁定，松开后继续拖曳和滚动仍按起框选区反选', () => {
+  const { grid, card, box, selected } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  fireEvent.click(card('b'), { metaKey: true });
+  pointer(grid, 'pointerdown', 280, 100, { metaKey: true });
+  pointer(window, 'pointermove', 480, 150, { metaKey: true });
+  expect(selected()).toEqual(['b']);
+  pointer(window, 'pointermove', 480, 200);
+  expect(selected()).toEqual(['b']);
+  grid.scrollTop = 350;
+  fireEvent.scroll(grid);
+  expect(box()).toHaveStyle({ top: '80px', height: '450px' });
+  expect(selected()).toEqual(['b', 'c']);
+  pointer(window, 'pointerup', 480, 200);
+});
+
+test('空白处 ⌘/Shift 单击保留选区，普通单击仍清空', () => {
+  const { grid, card, box, selected } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  for (const options of [{ metaKey: true }, { shiftKey: true }, {}]) {
+    pointer(grid, 'pointerdown', 15, 25, options);
+    pointer(grid, 'pointermove', 19, 25, options);
+    expect(box()).not.toBeInTheDocument();
+    pointer(grid, 'pointerup', 19, 25, options);
+    fireEvent.click(grid, options);
+    expect(selected()).toEqual(options.metaKey || options.shiftKey ? ['a'] : []);
+  }
+});
+
+test.each([
+  [{ metaKey: true }, 'b', 40, ['a']],
+  [{ shiftKey: true }, 'c', 280, ['a', 'b', 'c']]
+])('⌘框选后，卡片移动 4px 仍走修饰键单击（%j）', (options, key, x, expected) => {
+  const { grid, card, box, selected, onOpen } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  pointer(grid, 'pointerdown', 40, 420, { metaKey: true });
+  pointer(window, 'pointermove', 150, 450);
+  pointer(window, 'pointerup', 150, 450);
+  expect(selected()).toEqual(['a', 'b']);
+
+  const cover = card(key).querySelector('.grid-card-cover');
+  pointer(cover, 'pointerdown', x, 420, options);
+  pointer(cover, 'pointermove', x + 4, 420, options);
+  expect(box()).not.toBeInTheDocument();
+  pointer(cover, 'pointerup', x + 4, 420, options);
+  fireEvent.click(cover, options);
+  expect(selected()).toEqual(expected);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test('⌘从已选封面拖动仍保留原生导出，不开启选框', () => {
+  const { card, box, selected, onDrag } = renderGrid({ draggableImages: true });
+  fireEvent.click(card('a'), { metaKey: true });
+  const cover = card('a').querySelector('.grid-card-cover');
+  pointer(cover, 'pointerdown', 280, 100, { metaKey: true });
+  pointer(window, 'pointermove', 480, 450, { metaKey: true });
+  fireEvent.dragStart(cover);
+  expect(onDrag).toHaveBeenCalledTimes(1);
+  expect(box()).not.toBeInTheDocument();
+  expect(selected()).toEqual(['a']);
+});
+
+test('⌘框选取消最后一张图后，Shift 单击不再沿用旧锚点', () => {
+  const { grid, card, selected } = renderGrid();
+  fireEvent.click(card('a'), { metaKey: true });
+  pointer(grid, 'pointerdown', 509, 25, { metaKey: true });
+  pointer(window, 'pointermove', 280, 150, { metaKey: true });
+  pointer(window, 'pointerup', 280, 150, { metaKey: true });
+  expect(selected()).toEqual([]);
+  pointer(card('c'), 'pointerdown', 280, 420, { shiftKey: true });
+  pointer(card('c'), 'pointerup', 280, 420, { shiftKey: true });
+  fireEvent.click(card('c'), { shiftKey: true });
+  expect(selected()).toEqual(['c']);
 });
 
 test('复制路径使用所选顺序，显示进度，新的原图复制覆盖旧反馈', async () => {
