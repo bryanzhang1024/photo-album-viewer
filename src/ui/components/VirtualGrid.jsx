@@ -157,7 +157,7 @@ export default function VirtualGrid({
           && top < box.top + box.height && top + rowHeight - gapY > box.top) keys.push(item.key);
       }
     }
-    selection.setBoxSelection(keys);
+    selection.setBoxSelection(keys, active.previousSelection);
   };
 
   const gestureActions = useRef(null);
@@ -291,14 +291,16 @@ export default function VirtualGrid({
         const el = event.currentTarget;
         el.focus({ preventScroll: true });
         const cover = target.closest?.('.grid-card-cover');
-        if (cover?.draggable || (cover && selection.selectedKeys.has(cover.closest('.grid-card')?.dataset.key))) return;
+        const card = cover?.closest('.grid-card');
+        if (cover?.draggable && (!event.metaKey || card?.classList.contains('selected'))) return;
+        if (cover && selection.selectedKeys.has(card?.dataset.key)) return;
         event.preventDefault();
         const bounds = el.getBoundingClientRect();
         drag.current = {
           pointerId: event.pointerId,
           downX: event.clientX, downY: event.clientY,
           startX: event.clientX - bounds.left, startY: event.clientY - bounds.top + el.scrollTop,
-          previousSelection: selection.captureBoxSelection(),
+          previousSelection: selection.captureBoxSelection(event.metaKey),
           moved: false,
           cancelled: false
         };
@@ -310,7 +312,7 @@ export default function VirtualGrid({
         }
       }}
       onClickCapture={event => {
-        if (!event.target.closest?.('.grid-card')) selection?.clear();
+        if (!event.metaKey && !event.shiftKey && !event.target.closest?.('.grid-card')) selection?.clear();
       }}
       onScroll={(event) => {
         updateSelectionBox();
