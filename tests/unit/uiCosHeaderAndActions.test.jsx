@@ -151,9 +151,11 @@ describe('Cos 页头与操作（S2/S3）', () => {
 
   test('⌘R（pav:refresh）后重新取列表', async () => {
     let listCalls = 0;
-    let onUpdated;
+    const updates = new Set();
     installMock((channel) => {
-      if (channel === 'cos-refresh') onUpdated({ refreshing: false });
+      if (channel === 'cos-refresh') {
+        for (const listener of [...updates]) listener({ type: 'index-ready', refreshing: false });
+      }
       if (channel === 'cos-list-sets') {
         listCalls += 1;
         return { items: [SET], total: 1 };
@@ -161,7 +163,9 @@ describe('Cos 页头与操作（S2/S3）', () => {
       return base(channel);
     });
     window.electronAPI.on = (channel, listener) => {
-      if (channel === 'cos-library-updated') onUpdated = listener;
+      if (channel !== 'cos-library-updated') return undefined;
+      updates.add(listener);
+      return () => updates.delete(listener);
     };
     render(<CosSetListPage viewKind="all" onOpenSet={jest.fn()} onSearchChange={jest.fn()} />);
     await screen.findByText('流萤');

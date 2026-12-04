@@ -25,7 +25,10 @@ describe('ComputerRootNavigationService', () => {
     const registerApprovedRoot = jest.fn().mockResolvedValue(true);
     await expect(createFolderLaunchTarget(folder, { sourceRootService, registerApprovedRoot }))
       .resolves.toMatchObject({ sourceId: SOURCE_ID, relativePath: '', viewMode: 'browse' });
-    expect(registerApprovedRoot.mock.calls).toEqual([[folder, { directoryOnly: true }]]);
+    expect(registerApprovedRoot.mock.calls).toEqual([
+      [folder, { directoryOnly: true, validateOnly: true }],
+      [folder, { directoryOnly: true, owner: `source:${SOURCE_ID}` }]
+    ]);
     expect(sourceRootService.saveSourceRoot.mock.calls)
       .toEqual([[{ sourceId: null, rootPath: folder, label: null }]]);
   });

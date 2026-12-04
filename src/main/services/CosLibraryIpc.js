@@ -1,3 +1,4 @@
+const fs = require('fs/promises');
 const CHANNELS = require('../../common/ipc-channels');
 
 function registerCosLibraryIpcHandlers({
@@ -6,13 +7,19 @@ function registerCosLibraryIpcHandlers({
   dialog,
   shell,
   thumbnailService,
-  registerApprovedRoot,
-  getMainWindow,
+  getDialogWindow = () => null,
+  assertAllowedPath = () => true,
+  withThumbnailLease = (_sender, _path, request) => request(() => true),
   thumbnailResolution = () => 600,
   broadcast = () => {}
 }) {
   service.subscribe?.(({ type, payload }) => {
-    broadcast(type === 'progress' ? CHANNELS.COS_INDEX_PROGRESS : CHANNELS.COS_LIBRARY_UPDATED, payload);
+    if (type === 'progress') broadcast(CHANNELS.COS_INDEX_PROGRESS, payload);
+    if (type === 'set') broadcast(CHANNELS.COS_SET_UPDATED, payload);
+    if (type === 'people') broadcast(CHANNELS.COS_PERSON_STATE_UPDATED, payload);
+    if (type === 'status') {
+      broadcast(CHANNELS.COS_LIBRARY_UPDATED, { ...payload, type: payload.refreshing ? 'index-status' : 'index-ready' });
+    }
   });
   const withService = (handler) => async (...args) => {
     // initialize() returns a full status summary even when already ready.
@@ -27,17 +34,13 @@ function registerCosLibraryIpcHandlers({
     options?.includeRootPaths === true ? service.getStatus({ includeRootPaths: true }) : service.getStatus()
   )));
 
-  ipcMain.handle(CHANNELS.COS_SELECT_ROOT, withService(async () => {
+  ipcMain.handle(CHANNELS.COS_SELECT_ROOT, withService(async (event) => {
     service.assertRootConfigAvailable();
-    const result = await dialog.showOpenDialog(getMainWindow(), {
-      title: '选择 Cos 套图库根目录',
-      properties: ['openDirectory']
-    });
+    const options = { title: '选择 Cos 套图库根目录', properties: ['openDirectory'] };
+    const ownerWindow = getDialogWindow(event);
+    const result = await (ownerWindow ? dialog.showOpenDialog(ownerWindow, options) : dialog.showOpenDialog(options));
     if (result.canceled || !result.filePaths?.[0]) return service.getStatus();
-    const rootPath = result.filePaths[0];
-    const approved = await registerApprovedRoot(rootPath);
-    if (!approved) throw new Error('无法授权访问所选 Cos 图库目录');
-    return service.addRoot(rootPath);
+    return service.addRoot(result.filePaths[0]);
   }));
 
   ipcMain.handle(CHANNELS.COS_REMOVE_ROOT, withService(async (_event, rootId) => (
@@ -63,21 +66,35 @@ function registerCosLibraryIpcHandlers({
     service.listRandomSetIds(options)
   )));
   ipcMain.handle(CHANNELS.COS_GET_SET_IMAGES, withService(async (_event, setId, options) => service.getSetImagesPage(setId, options)));
-  ipcMain.handle(CHANNELS.COS_GET_SET, withService(async (_event, setId) => service.getSet(setId)));
-  ipcMain.handle(CHANNELS.COS_GET_MEDIA_THUMBNAIL, withService(async (_event, mediaId) => {
+  ipcMain.handle(CHANNELS.COS_GET_SET, withService(async (_event, setId, options) => service.getSet(setId, options)));
+  ipcMain.handle(CHANNELS.COS_GET_MEDIA_THUMBNAIL, withService(async (event, mediaId, options) => {
     const imagePath = service.resolveMediaPath(mediaId);
     if (!imagePath) return null;
-    const maxEdge = Math.round((Number(thumbnailResolution()) || 600) * 1.5);
-    return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge);
+    return withThumbnailLease(event?.sender, imagePath, async (isCurrent) => {
+      if (!await assertAllowedPath(imagePath) || !isCurrent()) return null;
+      const maxEdge = Math.round((Number(thumbnailResolution()) || 600) * 1.5);
+      if (!options) return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge);
+      return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, 0, options.mtimeMs, {
+        size: options.size, retryUrl: options.retryUrl
+      });
+    });
   }));
 
-  ipcMain.handle(CHANNELS.COS_GET_MEDIA_PATH, withService(async (_event, mediaId) => (
-    service.resolveMediaPath(mediaId) || null
-  )));
+  ipcMain.handle(CHANNELS.COS_GET_MEDIA_PATH, withService(async (_event, mediaId, options) => {
+    const imagePath = service.resolveMediaPath(mediaId);
+    if (!imagePath || !await assertAllowedPath(imagePath)) return null;
+    if (!options?.withVersion) return imagePath;
+    try {
+      const { mtimeMs, size } = await fs.stat(imagePath);
+      return { path: imagePath, mtimeMs, size };
+    } catch {
+      return null;
+    }
+  }));
 
-  ipcMain.handle(CHANNELS.COS_SHOW_SET_IN_FOLDER, withService(async (_event, setId) => {
-    const albumPath = await service.resolveSetAlbumPath(setId);
-    if (!albumPath) return { success: false, error: '套图所在磁盘当前不可用' };
+  ipcMain.handle(CHANNELS.COS_SHOW_SET_IN_FOLDER, withService(async (_event, setId, options) => {
+    const albumPath = await service.resolveSetAlbumPath(setId, { locationId: options?.locationId });
+    if (!albumPath || !await assertAllowedPath(albumPath)) return { success: false, error: '套图所在磁盘当前不可用' };
     shell.showItemInFolder(albumPath);
     return { success: true };
   }));

@@ -96,6 +96,7 @@ const setupMainProcess = ({
   }));
   jest.doMock('../../src/main/services/ThumbnailService', () => ({
     THUMBNAIL_CACHE_DIR: '/tmp/photo-album-viewer-thumbnails',
+    FULL_PREVIEW_DIRNAME: 'full-preview',
     setMaxWorkers: jest.fn(),
     ensureCacheDir: jest.fn(() => Promise.resolve()),
     generateThumbnail: jest.fn(),
@@ -125,7 +126,14 @@ const setupMainProcess = ({
     resetLegacyNavigationFiles: jest.fn(() => Promise.resolve({ removed: [], failed: [] }))
   }));
 
-  require('../../src/main/main');
+  const metadataDir = process.env.PAV_COS_METADATA_DIR;
+  process.env.PAV_COS_METADATA_DIR = require('path').join(electron.app.getPath('userData'), 'test-cos-metadata');
+  try {
+    require('../../src/main/main');
+  } finally {
+    if (metadataDir === undefined) delete process.env.PAV_COS_METADATA_DIR;
+    else process.env.PAV_COS_METADATA_DIR = metadataDir;
+  }
   return {
     electron,
     startApp: () => onReady(),

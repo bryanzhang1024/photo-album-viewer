@@ -1,4 +1,4 @@
-import { invoke, CHANNELS } from './ipc';
+import { invoke, subscribe, CHANNELS } from './ipc';
 
 /** IPC 错误既可能是字符串，也可能是 { code, message }；统一成可读文案。 */
 function messageOf(error, fallback) {
@@ -14,6 +14,14 @@ export async function listSourceRoots() {
     throw new Error(messageOf(response?.error, '加载照片来源失败'));
   }
   return Array.isArray(response.data?.sources) ? response.data.sources : [];
+}
+
+export function subscribeSourceRoots(listener) {
+  return subscribe(CHANNELS.SOURCE_ROOTS_UPDATED_V1, (snapshot) => {
+    if (snapshot?.contractVersion === 1 && Number.isSafeInteger(snapshot.revision) && Array.isArray(snapshot.sources)) {
+      listener(snapshot);
+    }
+  });
 }
 
 /** 弹系统目录选择框。返回绝对路径或 null（用户取消）。 */

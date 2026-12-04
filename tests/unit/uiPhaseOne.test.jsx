@@ -25,7 +25,7 @@ function installCos(readError, knownCount = 0) {
       };
       if (channel === 'cos-refresh') {
         failure.error = null;
-        listeners.forEach(listener => listener({ refreshing: false }));
+        listeners.forEach(listener => listener({ type: 'index-ready', refreshing: false }));
         return {};
       }
       return {};

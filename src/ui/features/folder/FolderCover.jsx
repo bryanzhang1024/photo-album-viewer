@@ -30,13 +30,13 @@ export default function FolderCover({ item, rootPath, coverMode = 'auto' }) {
     return (
       <div className="collage">
         {samples.map((sample) => (
-          <Thumb key={sample} rootPath={rootPath} relativePath={sample} />
+          <Thumb key={sample} rootPath={rootPath} relativePath={sample} coverRevision={coverRevision ?? null} />
         ))}
       </div>
     );
   }
   if (samples.length > 0) {
-    return <Thumb rootPath={rootPath} relativePath={samples[0]} />;
+    return <Thumb rootPath={rootPath} relativePath={samples[0]} coverRevision={coverRevision ?? null} />;
   }
   return (
     <div className="thumb thumb-empty">

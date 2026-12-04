@@ -424,9 +424,9 @@ function registerIpcHandlers(options = {}) {
     const matches = data[collection]?.filter((entry) => entry?.id === id) || [];
     if (matches.length !== 1) return null;
     const [item] = matches;
-    const status = await inspectFavorite(collection, item, await listSourceRoots());
-    if (status.status !== 'available') return null;
-    return options.openFavoriteFolder?.(item, status.path) ?? null;
+    return options.openFavoriteFolder?.(item, async () =>
+      inspectFavorite(collection, item, await listSourceRoots())
+    ) ?? null;
   });
 }
 

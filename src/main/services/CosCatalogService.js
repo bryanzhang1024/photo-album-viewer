@@ -47,6 +47,30 @@ function makeMediaId(rootId, setRelativePath, fileName) {
     .digest('hex')}`;
 }
 
+function makeLocationId(rootId, relativePath, stat) {
+  // Directory identity survives a rename; path-based IDs let old/offline caches load.
+  const identity = stat?.ino ? `${stat.ino}:${stat.birthtimeMs}` : relativePath;
+  return `location:${crypto.createHash('sha1').update(`${rootId}\0${identity}`).digest('hex')}`;
+}
+
+function preferredLocation(locations) {
+  return locations.find(location => location.status === 'online' && location.media.length)
+    || locations.find(location => location.status === 'online')
+    || locations.find(location => location.media.length)
+    || locations[0];
+}
+
+function toLocationDto({ locationId, rootId, relativePath, status, media }) {
+  return { locationId, rootId, relativePath, status, imageCount: media.length, empty: !media.length,
+    coverMediaId: media[0]?.id || null };
+}
+
+function belongsToLocation(relativePath, locationPath) {
+  return typeof relativePath === 'string' && typeof locationPath === 'string'
+    && !path.isAbsolute(relativePath) && !relativePath.includes('\0')
+    && !relativePath.split(path.sep).includes('..') && relativePath.startsWith(`${locationPath}${path.sep}`);
+}
+
 function paginate(items, options = {}) {
   const requestedOffset = Number(options.offset);
   const requestedLimit = Number(options.limit);
@@ -92,6 +116,7 @@ class CosCatalogService {
   reset() {
     this.sets = new Map();
     this.mediaPaths = new Map();
+    this.setIdsByAlbumPath = new Map();
     this.errors = [];
     this.characterSets = new Map();
     this.coserSets = new Map();
@@ -195,7 +220,8 @@ class CosCatalogService {
         works: uniqueStrings(metadata.works),
         themes: uniqueStrings(metadata.themes),
         type: typeof metadata.type === 'string' ? metadata.type : '',
-        locations: [{ rootId: root.id, relativePath, status: 'online' }],
+        locations: [{ locationId: makeLocationId(root.id, relativePath, folderStat), rootId: root.id, relativePath,
+          albumPath: setPath, status: 'online', media }],
         imageCount: media.length,
         lastModified: folderStat?.mtimeMs || 0,
         coverMediaId: media[0]?.id || null,
@@ -227,14 +253,28 @@ class CosCatalogService {
     return media.sort((left, right) => naturalCompare(left.name, right.name));
   }
 
-  replaceSetMedia(record, media) {
-    record.media.forEach(item => this.mediaPaths.delete(item.id));
-    media.forEach(item => this.mediaPaths.set(item.id, item.absolutePath));
-    record.media = media;
-    record.imageCount = media.length;
-    record.coverMediaId = media[0]?.id || null;
-    record.imageMetadata = null;
+  replaceLocationMedia(record, location, media) {
+    for (const item of location.media) this.mediaPaths.delete(item.id);
+    for (const item of media) if (item.absolutePath) this.mediaPaths.set(item.id, item.absolutePath);
+    location.media = media;
+    location.imageMetadata = null;
+    this.selectLocation(record);
     this.clearSetListCache();
+  }
+
+  selectLocation(record) {
+    const location = preferredLocation(record.locations);
+    if (!location) return;
+    record.locationId = location.locationId;
+    record.status = location.status;
+    record.media = location.media;
+    record.imageCount = location.media.length;
+    record.coverMediaId = location.media[0]?.id || null;
+  }
+
+  getLocation(setId, locationId) {
+    const record = this.sets.get(setId);
+    return record?.locations.find(location => location.locationId === (locationId || record.locationId));
   }
 
   makeError(rootId, relativePath, error) {
@@ -248,20 +288,19 @@ class CosCatalogService {
 
   ingestRecord(record) {
     this.clearSetListCache();
+    for (const location of record.locations) {
+      if (location.albumPath) this.setIdsByAlbumPath.set(location.albumPath, record.id);
+      for (const item of location.media) if (item.absolutePath) this.mediaPaths.set(item.id, item.absolutePath);
+    }
     const existing = this.sets.get(record.id);
     if (existing) {
       existing.lastModified = Math.max(existing.lastModified || 0, record.lastModified || 0);
       existing.locations.push(...record.locations);
       existing.kinds = uniqueStrings([...existing.kinds, ...record.kinds]);
-      if ((existing.media.length === 0 || existing.status === 'offline') && record.media.length > 0 && record.status === 'online') {
-        existing.status = record.status;
-        existing.media = record.media;
-        existing.imageCount = record.imageCount;
-        existing.coverMediaId = record.coverMediaId;
-        record.media.forEach((item) => this.mediaPaths.set(item.id, item.absolutePath));
-      }
+      this.selectLocation(existing);
       return;
     }
+    this.selectLocation(record);
 
     record.searchText = [
       record.displayName,
@@ -274,7 +313,6 @@ class CosCatalogService {
       record.type
     ].join('\n').toLocaleLowerCase();
     this.sets.set(record.id, record);
-    record.media.forEach((item) => this.mediaPaths.set(item.id, item.absolutePath));
     this.addRecordToIndexes(record);
   }
 
@@ -312,16 +350,21 @@ class CosCatalogService {
     return looks.size;
   }
 
-  exportSnapshot() {
+  exportSet(record, locations = record.locations) {
+    const selected = preferredLocation(locations);
     return {
-      version: 3,
-      sets: [...this.sets.values()].map((record) => ({
-        ...this.toSetDto(record),
-        media: record.media[0] ? { rootId: record.media[0].rootId,
-          paths: record.media.map((item) => item.relativePath) } : null
+      ...this.toSetDto(record, selected),
+      locations: locations.map(location => ({ ...toLocationDto(location),
+        // Retain v3's top-level media for the selected copy. Store other copies alongside their location.
+        ...(location !== selected && location.media.length ? { mediaPaths: location.media.map(item => item.relativePath) } : {})
       })),
-      errors: this.getErrors()
+      media: selected?.media.length
+        ? { rootId: selected.rootId, paths: selected.media.map(item => item.relativePath) } : null
     };
+  }
+
+  exportSnapshot() {
+    return { version: 3, sets: [...this.sets.values()].map(record => this.exportSet(record)), errors: this.getErrors() };
   }
 
   importSnapshot(snapshot, roots = []) {
@@ -336,36 +379,27 @@ class CosCatalogService {
       : [];
 
     snapshot.sets.forEach((cached) => {
-      const locations = Array.isArray(cached.locations)
-        ? cached.locations.map((location) => ({
-          rootId: location.rootId,
-          relativePath: location.relativePath,
-          status: rootMap.get(location.rootId)?.status === 'online' ? 'online' : 'offline'
-        }))
-        : [];
-      const cachedMedia = Array.isArray(cached.media)
-        ? cached.media
-        : cached.media && Array.isArray(cached.media.paths)
-          ? cached.media.paths.map((relativePath) => {
-            const setPath = locations.find((l) => l.rootId === cached.media.rootId)?.relativePath || '';
-            const name = path.relative(setPath, relativePath);
-            return { id: makeMediaId(cached.media.rootId, setPath, name), name,
-              rootId: cached.media.rootId, relativePath };
-          })
-        : cached.media && Array.isArray(cached.media.names)
-          ? cached.media.names.map((name) => ({
-            id: makeMediaId(cached.media.rootId, cached.media.directory, name),
-            name,
-            rootId: cached.media.rootId,
-            relativePath: path.join(cached.media.directory, name)
-          }))
-          : [];
-      const media = cachedMedia.map((item) => {
-        const root = rootMap.get(item.rootId);
-        const absolutePath = root?.status === 'online' && typeof root.path === 'string'
-          ? path.join(root.path, item.relativePath)
-          : null;
-        return { ...item, absolutePath };
+      const cachedMedia = Array.isArray(cached.media) ? cached.media
+        : cached.media?.paths?.map(relativePath => ({ rootId: cached.media.rootId, relativePath }))
+          || cached.media?.names?.map(name => ({ rootId: cached.media.rootId,
+            relativePath: path.join(cached.media.directory, name) })) || [];
+      const locations = (Array.isArray(cached.locations) ? cached.locations : []).flatMap(location => {
+        const { rootId, relativePath } = location;
+        const root = rootMap.get(rootId);
+        if (!root || typeof relativePath !== 'string' || relativePath !== path.basename(relativePath)
+          || relativePath === '..' || relativePath === '.' || relativePath.includes('\0') || !relativePath) return [];
+        const status = root.status === 'online' ? 'online' : 'offline';
+        const albumPath = path.join(root.path, relativePath);
+        const paths = Array.isArray(location.mediaPaths)
+          ? location.mediaPaths.map(relativePath => ({ relativePath }))
+          : cachedMedia.filter(item => item.rootId === rootId);
+        const media = paths.filter(item => belongsToLocation(item.relativePath, relativePath)).map(item => {
+          const name = path.relative(relativePath, item.relativePath);
+          return { id: item.id || makeMediaId(rootId, relativePath, name), name, rootId,
+            relativePath: item.relativePath, absolutePath: status === 'online' ? path.join(root.path, item.relativePath) : null };
+        });
+        return [{ locationId: location.locationId || makeLocationId(rootId, relativePath), rootId,
+          relativePath, albumPath, status, media }];
       });
       const record = {
         id: cached.id,
@@ -382,16 +416,13 @@ class CosCatalogService {
         themes: uniqueStrings(cached.themes),
         type: typeof cached.type === 'string' ? cached.type : '',
         locations,
-        imageCount: Number.isFinite(cached.imageCount) ? cached.imageCount : media.length,
+        imageCount: 0,
         lastModified: Number.isFinite(cached.lastModified) ? cached.lastModified : 0,
-        coverMediaId: cached.coverMediaId || media[0]?.id || null,
-        status: locations.some((location) => location.status === 'online') ? 'online' : 'offline',
-        media
+        coverMediaId: null,
+        status: 'offline',
+        media: []
       };
       this.ingestRecord(record);
-      media.forEach((item) => {
-        if (item.absolutePath) this.mediaPaths.set(item.id, item.absolutePath);
-      });
     });
 
     return {
@@ -723,12 +754,12 @@ class CosCatalogService {
     return item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   }
 
-  getSet(setId) {
+  getSet(setId, locationId) {
     const record = this.sets.get(setId);
-    return record ? this.toSetDto(record) : null;
+    return record ? this.toSetDto(record, this.getLocation(setId, locationId)) : null;
   }
 
-  toSetDto(record) {
+  toSetDto(record, location = this.getLocation(record.id)) {
     return {
       id: record.id,
       displayName: record.displayName,
@@ -740,12 +771,13 @@ class CosCatalogService {
       works: [...record.works],
       themes: [...record.themes],
       type: record.type,
-      locations: record.locations.map((location) => ({ ...location })),
-      imageCount: record.imageCount,
+      locations: record.locations.map(toLocationDto),
+      locationId: location?.locationId || null,
+      imageCount: location?.media.length ?? record.imageCount,
       lastModified: record.lastModified || 0,
       firstIntakeAt: this.firstIntakeDates?.get(record.id) ?? null,
-      coverMediaId: record.coverMediaId,
-      status: record.status
+      coverMediaId: location ? location.media[0]?.id || null : record.coverMediaId,
+      status: location?.status || record.status
     };
   }
 

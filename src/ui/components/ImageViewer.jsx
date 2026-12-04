@@ -93,8 +93,7 @@ export default function ImageViewer({
   const safeIndex = trackedIndex >= 0 ? trackedIndex : Math.max(0, Math.min(position.index, images.length - 1));
   const first = images[safeIndex];
   const candidate = dual ? images[safeIndex + 1] : null;
-  const { cache, landscapes, complete } = useViewerPreloads(images, safeIndex, safeIndex + Number(Boolean(candidate)), hasMore);
-  const isWide = image => image && landscapes.get(image.path) === true;
+  const { entryFor, isWide, complete, decodeFailed } = useViewerPreloads(images, safeIndex, safeIndex + Number(Boolean(candidate)), hasMore);
   const canPair = (left, right) => right && right.path !== spreadAnchor.current && !isWide(left) && !isWide(right);
   const next = canPair(first, candidate) ? candidate : null;
   const activeRight = Boolean(next && next.path === activePath);
@@ -192,7 +191,7 @@ export default function ImageViewer({
       }
       return start;
     };
-    const step = next && (!localImageUrl(next.path) || cache.get(next.path)?.ready) ? 2 : 1;
+    const step = next && (!localImageUrl(next.path, next) || entryFor(next)?.ready) ? 2 : 1;
     const target = delta > 0 ? safeIndex + step : startOfPreviousSpread(safeIndex);
     pendingAdvanceRef.current = null;
     if (delta < 0 && safeIndex === 0) {
@@ -276,14 +275,14 @@ export default function ImageViewer({
     onClose?.(index >= 0 ? index : Math.min(presented.index, images.length - 1));
   }, [onClose, images]);
   const viewport = { width: stageSize.width / (next ? 2 : 1), height: stageSize.height };
-  const imageSize = (image) => cache.get(image?.path)?.size;
+  const imageSize = (image) => entryFor(image)?.size;
   const rotationOf = (image, pose) => pose?.rotation
     ?? (settings.autoRotateVerticalImages && imageSize(image)?.height > imageSize(image)?.width ? 90 : 0);
   const geometryOf = (image, pose) => pageGeometry(imageSize(image), viewport, rotationOf(image, pose),
     pose || POSE_FIT, stageSize.pixelRatio);
   const pages = [first, next].filter(Boolean).map(image => {
-    const url = localImageUrl(image.path);
-    const entry = cache.get(image.path);
+    const entry = entryFor(image);
+    const url = localImageUrl(image.path, image, entry?.retry);
     return { image, url, entry, style: geometryOf(image, poses[image.path]).style };
   });
   const loading = pages.some(page => page.url && !page.entry?.ready);
@@ -757,10 +756,10 @@ export default function ImageViewer({
                   ) : null}
                 </div>
               ) : (
-                <img className="viewer-image" src={url || undefined} alt={image.name}
+                <img key={url} className="viewer-image" src={url || undefined} alt={image.name}
                   style={style} draggable={false}
-                  onLoad={event => complete(image.path, event.currentTarget)}
-                  onError={() => complete(image.path, null, true)} />
+                  onLoad={event => complete(image, event.currentTarget)}
+                  onError={() => decodeFailed(image)} />
               )}
             </div>
           ))}

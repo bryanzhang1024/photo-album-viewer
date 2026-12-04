@@ -45,3 +45,14 @@ describe('preload 监听通道', () => {
     expect(() => api().on('unknown-channel', () => {})).toThrow(/Blocked IPC listen channel/);
   });
 });
+
+test('local image URLs preserve filenames while separating content versions and repair options', () => {
+  const image = '/photos/你好?#.tiff';
+  expect(api().getLocalImageUrl(image)).toBe(`local-image-protocol://${encodeURIComponent(image)}`);
+  const first = api().getLocalImageUrl(image, '123.45:89');
+  const changed = api().getLocalImageUrl(image, '123.45:90');
+  expect(first).not.toBe(changed);
+  const [target, query] = api().getLocalImageUrl(image, '123.45:89', true).split('?');
+  expect(decodeURIComponent(target.slice('local-image-protocol://'.length))).toBe(image);
+  expect(Object.fromEntries(new URLSearchParams(query))).toEqual({ v: '123.45:89', retry: '1' });
+});

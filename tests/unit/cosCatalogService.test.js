@@ -328,9 +328,9 @@ describe('CosCatalogService', () => {
     ]);
 
     expect(restored.listSets({ characterId: 'character:初音未来' }).total).toBe(3);
-    expect(restored.getSet('set-single')).toMatchObject({ status: 'online', imageCount: 2 });
+    expect(restored.getSet('set-single')).toMatchObject({ status: 'online', imageCount: 1 });
     expect(restored.getSet('set-multi-coser')).toMatchObject({ status: 'offline' });
-    expect(restored.resolveMediaPath(restored.getSet('set-single').coverMediaId)).toBeNull();
+    expect(restored.resolveMediaPath(restored.getSet('set-single').coverMediaId)).toBe(path.join(rootB, 'single-copy', '2.jpg'));
   });
 });
 

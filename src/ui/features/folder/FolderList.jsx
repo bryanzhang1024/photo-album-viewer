@@ -129,7 +129,7 @@ export default function FolderList({
           }}
         >
           <div className="c-name">
-            {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} className="row-thumb" />}
+            {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} className="row-thumb" />}
             <span>{item.name}</span>
             {onToggleFavorite ? (
               <button type="button" className={`icon-button row-heart${favorited ? ' favorited' : ''}`}

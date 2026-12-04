@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPersonState, setPersonLiked } from '../../data/cos';
 import { CHANNELS, subscribe } from '../../data/ipc';
+import { isCosIndexReady } from './useCosAutoRefresh';
 
 export default function usePersonLikes(enabled) {
   const [state, setState] = useState(null);
@@ -24,12 +25,18 @@ export default function usePersonLikes(enabled) {
   useEffect(() => {
     if (!enabled) return undefined;
     reload();
-    const off = subscribe(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
-      if (payload?.refreshing === false) reload();
+    const offIndex = subscribe(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
+      if (isCosIndexReady(payload)) reload();
+    });
+    const offPeople = subscribe(CHANNELS.COS_PERSON_STATE_UPDATED, (payload) => {
+      request.current += 1;
+      setState(payload);
+      setReadError('');
     });
     return () => {
       request.current += 1;
-      off();
+      offIndex();
+      offPeople();
     };
   }, [enabled, reload]);
 
@@ -39,11 +46,10 @@ export default function usePersonLikes(enabled) {
     if (busy) return;
     setBusy(true);
     setActionFailure(null);
+    const currentRequest = ++request.current;
     try {
       const value = await setPersonLiked(resolveId(id), !current);
-      request.current += 1;
-      setState(value);
-      window.dispatchEvent(new Event('pav:people-updated'));
+      if (currentRequest === request.current) setState(value);
     } catch {
       setActionFailure({ id, message: current ? '未能取消置顶，请重试。' : '未能置顶人物，请重试。' });
     } finally {

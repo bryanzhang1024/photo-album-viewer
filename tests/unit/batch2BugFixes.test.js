@@ -261,14 +261,14 @@ test('Cos refresh broadcasts neither force another refresh nor close the viewer'
     if (channel !== CHANNELS.COS_GET_SET_IMAGES) return;
     requests.push(options);
     if (options.forceRefresh && requests.length <= 3) {
-      queueMicrotask(() => emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false }));
+      queueMicrotask(() => emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready', refreshing: false }));
     }
     return albumPage(photos.slice(0, 2), options.offset, options.limit);
   });
   const { container } = render(<CosSetAlbumPage setId="set-a" />);
   await screen.findByText(photos[0].name);
   fireEvent.click(container.querySelector('.grid-card'));
-  await act(async () => emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false }));
+  await act(async () => emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready', refreshing: false }));
   expect(requests).toHaveLength(2);
   expect(requests[1].forceRefresh).toBeUndefined();
   expect(screen.getByRole('dialog')).toBeInTheDocument();

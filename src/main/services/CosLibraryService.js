@@ -84,6 +84,8 @@ class CosLibraryService {
     this.listeners = new Set();
     this.revision = 0;
     this.configChain = Promise.resolve();
+    this.registerApprovedRoot = options.registerApprovedRoot;
+    this.unregisterApprovedRoot = options.unregisterApprovedRoot;
   }
 
   enqueueConfigOp(task) {
@@ -251,13 +253,23 @@ class CosLibraryService {
       const stats = await this.fs.stat(normalizedPath);
       if (!stats.isDirectory()) throw new TypeError('Cos library root must be a directory');
 
-      const id = rootIdForPath(normalizedPath);
-      if (!this.roots.some((root) => root.id === id)) {
+      const existing = this.roots.find(root => root.path === normalizedPath);
+      const id = existing?.id || rootIdForPath(normalizedPath);
+      const owner = `cos:${id}`;
+      if (this.registerApprovedRoot && !await this.registerApprovedRoot(normalizedPath, { owner, directoryOnly: true })) {
+        throw new Error('无法授权访问所选 Cos 图库目录');
+      }
+      if (!existing) {
         const roots = [...this.roots, {
           id, path: normalizedPath, label: path.basename(normalizedPath), status: 'online',
           kind: path.basename(normalizedPath).startsWith('400') ? 'collections' : 'sets'
         }];
-        await this.saveConfig(roots);
+        try {
+          await this.saveConfig(roots);
+        } catch (error) {
+          await this.unregisterApprovedRoot?.(normalizedPath, { owner });
+          throw error;
+        }
         // A refresh may have started while the new config was being written.
         while (this.refreshing) await this.refreshing.catch(() => {});
         this.roots = roots;
@@ -271,8 +283,11 @@ class CosLibraryService {
     return this.enqueueConfigOp(async () => {
       if (!this.initialized || this.initializing) await this.initialize();
       this.assertRootConfigAvailable();
+      const removed = this.roots.find(root => root.id === rootId);
+      if (!removed) return this.getStatus();
       const roots = this.roots.filter((root) => root.id !== rootId);
       await this.saveConfig(roots);
+      await this.unregisterApprovedRoot?.(removed.path, { owner: `cos:${rootId}` });
       while (this.refreshing) await this.refreshing.catch(() => {});
       this.roots = roots;
       this.rootCatalogs.delete(rootId);
@@ -343,13 +358,12 @@ class CosLibraryService {
         const failedRelPaths = new Set(errors.map((item) => item.relativePath).filter(Boolean));
         const previousSnapshot = this.rootCatalogs.get(root.id);
         const mergedSnapshot = next.exportSnapshot();
-        const freshIds = new Set(mergedSnapshot.sets.map((s) => s.id));
-        for (const oldSet of (previousSnapshot?.sets || [])) {
-          const belongsToFailed = (oldSet.locations || []).some((loc) => failedRelPaths.has(loc.relativePath));
-          if (belongsToFailed && !freshIds.has(oldSet.id)) {
-            mergedSnapshot.sets.push(oldSet);
-            freshIds.add(oldSet.id);
-          }
+        // Retain failed *locations*, not all locations of a logical set with one failed copy.
+        const previous = new CosCatalogService({ fs: this.fs });
+        previous.importSnapshot(previousSnapshot, [root]);
+        for (const record of previous.sets.values()) {
+          const failed = record.locations.filter(location => failedRelPaths.has(location.relativePath));
+          if (failed.length) mergedSnapshot.sets.push(previous.exportSet(record, failed));
         }
         this.rootCatalogs.set(root.id, mergedSnapshot);
         refreshed += 1;
@@ -511,24 +525,26 @@ class CosLibraryService {
     return this.catalog.listRandomSetIds(options);
   }
 
-  getSet(setId) {
-    return this.withFavoriteTargets(this.catalog.getSet(setId));
+  getSet(setId, { locationId } = {}) {
+    return this.withFavoriteTargets(this.catalog.getSet(setId, locationId));
+  }
+
+  findSetIdByAlbumPath(absolutePath) {
+    return typeof absolutePath === 'string' ? this.catalog.setIdsByAlbumPath.get(path.resolve(absolutePath)) : undefined;
   }
 
   // Runtime-only paths connect Cos cards to ordinary album favorites. Keep the
   // catalog snapshot portable and avoid filesystem queries for every card.
   withFavoriteTargets(item) {
     if (!item) return null;
-    const record = this.catalog.sets.get(item.id);
-    const favoriteTargets = item.locations.flatMap(location => {
-      const root = this.roots.find(candidate => candidate.id === location.rootId);
-      if (!root) return [];
-      const albumPath = path.resolve(root.path, location.relativePath);
-      if (!albumPath.startsWith(`${root.path}${path.sep}`)) return [];
-      const online = root.status === 'online' && location.status === 'online';
-      const preview = online ? record?.media.find(media => media.rootId === root.id)?.absolutePath : null;
-      return [{ path: albumPath, online, previewImagePath: preview || null }];
-    });
+    const locations = this.catalog.sets.get(item.id)?.locations || [];
+    const selected = this.catalog.getLocation(item.id, item.locationId);
+    const ordered = selected ? [selected, ...locations.filter(location => location !== selected)] : locations;
+    const favoriteTargets = ordered.map(location => ({
+      path: location.albumPath,
+      online: location.status === 'online',
+      previewImagePath: location.media[0]?.absolutePath || null
+    }));
     return { ...item, favoriteTargets };
   }
 
@@ -540,57 +556,88 @@ class CosLibraryService {
     return this.catalog.resolveMediaPath(mediaId);
   }
 
-  async findSetAlbumLocation(setId) {
-    const record = this.catalog.sets.get(setId);
-    for (const location of record?.locations || []) {
-      const root = this.roots.find(r => r.id === location.rootId && r.status === 'online');
-      if (!root) continue;
-      const albumPath = path.resolve(root.path, location.relativePath);
-      if (!albumPath.startsWith(`${root.path}${path.sep}`)) continue;
+  async findSetAlbumLocation(setId, { locationId, refreshIfMissing = true, preferNonempty = false } = {}) {
+    const indexed = () => {
+      const bound = this.catalog.getLocation(setId, locationId);
+      const preferred = this.catalog.getLocation(setId);
+      if (preferNonempty && bound?.media.length === 0 && preferred?.media.length) return preferred;
+      return bound || preferred;
+    };
+    const validate = async (location) => {
+      if (location?.status !== 'online') return null;
       try {
-        const metadata = JSON.parse(await this.fs.readFile(path.join(albumPath, 'cosset.json'), 'utf8'));
-        if (metadata.id === setId) return { ...location, albumPath };
-      } catch { /* stale path: callers may retry after rebuilding current locations */ }
-    }
-    return null;
+        const metadata = JSON.parse(await this.fs.readFile(path.join(location.albumPath, 'cosset.json'), 'utf8'));
+        return metadata.schema === 'cosset/1' && metadata.id?.trim() === setId ? location : null;
+      } catch { return null; }
+    };
+
+    const catalog = this.catalog;
+    const current = await validate(indexed());
+    // A parallel open/Finder request may already have rebuilt the index while we read.
+    if (catalog !== this.catalog) return this.findSetAlbumLocation(setId, { locationId, refreshIfMissing: false, preferNonempty });
+    if (current || !refreshIfMissing || this.configError || !this.roots.length) return current;
+    // Regular opens, explicit album refreshes and Finder share one in-flight reindex.
+    await (this.refreshing || this.refresh());
+    const refreshed = await validate(indexed());
+    return refreshed || validate(this.catalog.getLocation(setId));
   }
 
-  async resolveSetAlbumPath(setId, { refreshIfMissing = true } = {}) {
-    const current = await this.findSetAlbumLocation(setId);
-    if (current || !refreshIfMissing) return current?.albumPath || null;
-    await this.refresh();
-    return (await this.findSetAlbumLocation(setId))?.albumPath || null;
+  async resolveSetAlbumPath(setId, options = {}) {
+    return (await this.findSetAlbumLocation(setId, options))?.albumPath || null;
   }
 
   async getSetImagesPage(setId, options = {}) {
-    // Finish any already-running full rebuild before changing a single album in its catalog.
-    if (options.forceRefresh && this.refreshing) await this.refreshing.catch(() => {});
-    const revision = this.revision;
-    const location = await this.findSetAlbumLocation(setId);
-    if (revision !== this.revision) return this.getSetImagesPage(setId, options);
+    const { locationId, forceRefresh, refreshIfMissing = true } = options;
+    if (forceRefresh && this.refreshing) await this.refreshing.catch(() => {});
+    const firstPage = !options.offset;
+    // Once bound, pagination uses that exact snapshot without probing or scanning the library.
+    let location = firstPage || forceRefresh
+      ? await this.findSetAlbumLocation(setId, { locationId, refreshIfMissing, preferNonempty: !forceRefresh })
+      : this.catalog.getLocation(setId, locationId);
     const record = this.catalog.sets.get(setId);
-    if (!location || !record) return { success: false, images: [], totalCount: 0, error: '收藏所在目录不可用' };
-    const { albumPath, rootId, relativePath } = location;
-    if (options.forceRefresh) {
+    if (location?.status !== 'online' || !record) {
+      return { success: false, images: [], totalCount: 0, error: '套图所在目录不可用' };
+    }
+    if (this.catalog.getLocation(setId, location.locationId) !== location) {
+      return this.getSetImagesPage(setId, options);
+    }
+    if (forceRefresh) {
       let media;
+      const before = location.media;
       try {
-        media = await this.catalog.readSetMedia(albumPath, rootId, relativePath);
+        media = await this.catalog.readSetMedia(location.albumPath, location.rootId, location.relativePath);
       } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+          // The directory may have been renamed between validation and enumeration.
+          const reconnected = await this.findSetAlbumLocation(setId, { locationId: location.locationId });
+          if (reconnected && reconnected.albumPath !== location.albumPath) return this.getSetImagesPage(setId, options);
+        }
         return { success: false, images: [], totalCount: 0, error: error.message };
       }
-      if (revision !== this.revision || this.refreshing) return this.getSetImagesPage(setId, options);
-      this.catalog.replaceSetMedia(record, media);
-      const cachedSet = this.rootCatalogs.get(rootId)?.sets.find(item => item.id === setId);
-      if (cachedSet) {
-        cachedSet.media = media.length ? { rootId, paths: media.map(item => item.relativePath) } : null;
-        cachedSet.coverMediaId = record.coverMediaId;
-        cachedSet.imageCount = record.imageCount;
+      if (this.catalog.sets.get(setId) !== record || this.refreshing || before !== location.media) {
+        return this.getSetImagesPage(setId, options);
+      }
+      this.catalog.replaceLocationMedia(record, location, media);
+      const snapshot = this.rootCatalogs.get(location.rootId);
+      if (snapshot) {
+        const copies = record.locations.filter(copy => copy.rootId === location.rootId);
+        snapshot.sets = snapshot.sets.filter(item => item.id !== setId);
+        snapshot.sets.push(this.catalog.exportSet(record, copies));
       }
       this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
       this.revision += 1;
+      this.publish('set', { setId, locationId: location.locationId, revision: this.revision });
+      // Keep the current nonempty copy; if it was emptied, use another nonempty online copy.
+      const preferred = this.catalog.getLocation(setId);
+      if (!location.media.length && preferred !== location) {
+        const rebound = await this.findSetAlbumLocation(setId, { locationId: preferred.locationId });
+        if (rebound?.media.length) location = rebound;
+      }
     }
-    if (!record.imageMetadata) {
-      record.imageMetadata = Promise.all(record.media.map(async item => {
+    const freshOpen = firstPage && !locationId && refreshIfMissing;
+    if (!location.imageMetadata || (freshOpen && !location.readingImageMetadata)) {
+      location.readingImageMetadata = true;
+      const reading = Promise.all(location.media.map(async item => {
         try {
           const stats = await this.fs.stat(item.absolutePath);
           return { path: item.absolutePath, name: item.name, size: stats.size, lastModified: stats.mtime, mtimeMs: stats.mtimeMs };
@@ -598,13 +645,18 @@ class CosLibraryService {
           return { path: item.absolutePath, name: item.name, size: 0, lastModified: null, unavailable: true };
         }
       }));
+      location.imageMetadata = reading;
+      reading.then(() => {
+        if (location.imageMetadata === reading) location.readingImageMetadata = false;
+      });
     }
-    const pendingMetadata = record.imageMetadata;
+    const pendingMetadata = location.imageMetadata;
     const metadata = await pendingMetadata;
-    if (record.imageMetadata !== pendingMetadata || this.catalog.sets.get(setId) !== record) {
+    const page = await FileSystemService.getAlbumImagesPage(location.albumPath, options, metadata);
+    if (location.imageMetadata !== pendingMetadata || this.catalog.sets.get(setId) !== record) {
       return this.getSetImagesPage(setId, { ...options, forceRefresh: false });
     }
-    return FileSystemService.getAlbumImagesPage(albumPath, options, metadata);
+    return { ...page, locationId: location.locationId, ...(firstPage && { set: this.getSet(setId, { locationId: location.locationId }) }) };
   }
 
   pruneDeletedMedia(deletedPaths) {
@@ -616,21 +668,30 @@ class CosLibraryService {
         const directory = relative.split(path.sep)[0];
         const snapshot = this.rootCatalogs.get(root.id);
         for (const record of snapshot?.sets || []) {
-          if (!record.locations?.some((loc) => loc.rootId === root.id && loc.relativePath === directory)) continue;
-          const { media } = record;
-          if (!media) continue;
-          const entries = Array.isArray(media) ? media : (media.paths || media.names);
-          if (!Array.isArray(entries)) continue;
-          const remaining = entries.filter((entry) => {
-            if (Array.isArray(media)) return entry.rootId !== root.id || entry.relativePath !== relative;
-            return (media.paths ? entry : path.join(media.directory, entry)) !== relative;
-          });
-          if (remaining.length === entries.length) continue;
-          record.media = Array.isArray(media) ? remaining : {
-            ...media, [media.paths ? 'paths' : 'names']: remaining
-          };
-          record.imageCount = remaining.length;
-          record.coverMediaId = null;
+          const location = record.locations?.find(loc => loc.rootId === root.id && loc.relativePath === directory);
+          if (!location) continue;
+          if (Array.isArray(location.mediaPaths)) {
+            const remaining = location.mediaPaths.filter(entry => entry !== relative);
+            if (remaining.length === location.mediaPaths.length) continue;
+            location.mediaPaths = remaining;
+            location.imageCount = remaining.length;
+            location.coverMediaId = null;
+            location.empty = !remaining.length;
+          } else {
+            const { media } = record;
+            const entries = Array.isArray(media) ? media : (media?.paths || media?.names);
+            if (!Array.isArray(entries)) continue;
+            const remaining = entries.filter(entry => Array.isArray(media)
+              ? entry.rootId !== root.id || entry.relativePath !== relative
+              : (media.paths ? entry : path.join(media.directory, entry)) !== relative);
+            if (remaining.length === entries.length) continue;
+            record.media = Array.isArray(media) ? remaining : {
+              ...media, [media.paths ? 'paths' : 'names']: remaining
+            };
+            record.imageCount = location.imageCount = remaining.length;
+            record.coverMediaId = location.coverMediaId = null;
+            location.empty = !remaining.length;
+          }
           changed = true;
         }
       }
@@ -639,34 +700,29 @@ class CosLibraryService {
   }
 
   invalidateMediaPath(absolutePath) {
-    if (!absolutePath || !this.catalog?.sets) return false;
+    if (!absolutePath) return false;
     const target = path.resolve(absolutePath);
     this.refreshDeletes?.add(target);
     const snapshotChanged = this.pruneDeletedMedia([target]);
-    let invalidated = false;
-    for (const record of this.catalog.sets.values()) {
-      if (!Array.isArray(record.media) || record.media.length === 0) continue;
-      const before = record.media.length;
-      const remaining = record.media.filter((item) => {
-        if (!item?.absolutePath) return true;
-        const match = path.resolve(item.absolutePath) === target;
-        if (match && this.catalog.mediaPaths) this.catalog.mediaPaths.delete(item.id);
-        return !match;
-      });
-      if (remaining.length !== before) {
-        record.media = remaining;
-        record.imageCount = remaining.length;
-        record.coverMediaId = remaining[0]?.id || null;
-        record.imageMetadata = null;
-        invalidated = true;
+    const affected = [];
+    let directory = path.dirname(target);
+    // Collections can store images several levels below their album directory.
+    while (directory !== path.dirname(directory)) {
+      const setId = this.findSetIdByAlbumPath(directory);
+      const record = this.catalog.sets.get(setId);
+      for (const location of record?.locations || []) {
+        if (location.albumPath !== directory) continue;
+        const remaining = location.media.filter(item => item.absolutePath !== target);
+        if (remaining.length === location.media.length) continue;
+        this.catalog.replaceLocationMedia(record, location, remaining);
+        affected.push({ setId, locationId: location.locationId });
       }
+      directory = path.dirname(directory);
     }
-    if (invalidated) {
-      this.catalog.clearSetListCache();
-      this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
-    }
-    if (invalidated || snapshotChanged) this.revision += 1;
-    return invalidated;
+    if (affected.length) this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
+    if (affected.length || snapshotChanged) this.revision += 1;
+    for (const update of affected) this.publish('set', { ...update, revision: this.revision });
+    return affected.length > 0;
   }
 
 }

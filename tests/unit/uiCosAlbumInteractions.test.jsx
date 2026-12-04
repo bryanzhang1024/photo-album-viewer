@@ -196,7 +196,7 @@ test('Cos ⌘R 将同一路径替换后的新修改时间传给缩略图加载',
   fireEvent(window, new Event('pav:refresh'));
   await waitFor(() => expect(cover('1.jpg').querySelector('img')?.src).toBe('file:///thumb-2000.jpg'));
   expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-a', expect.objectContaining({ forceRefresh: true }));
-  expect(api.invoke).toHaveBeenCalledWith('get-thumbnail', photo.path, 0, 2000);
+  expect(api.invoke).toHaveBeenCalledWith('get-thumbnail', photo.path, 0, 2000, { size: photo.size });
 });
 
 test('Cos 大套图按 R 可加载跨过两页的随机目标，再切到该照片', async () => {
