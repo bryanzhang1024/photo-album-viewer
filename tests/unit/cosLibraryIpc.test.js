@@ -96,7 +96,7 @@ describe('CosLibraryIpc', () => {
     expect(characters).toEqual({ items: [], total: 0 });
     expect(service.listCharacters).toHaveBeenCalledWith({ query: '初音' });
     expect(service.resolveMediaPath).toHaveBeenCalledWith('media:one');
-    expect(thumbnailService.generateThumbnail).toHaveBeenCalledWith('/library/set/01.jpg', 600, 900);
+    expect(thumbnailService.generateThumbnail).toHaveBeenCalledWith('/library/set/01.jpg', 900, 900);
     expect(thumbnail).toBe('thumbnail-protocol://cover.webp');
   });
 

@@ -235,9 +235,9 @@ class ThumbnailService {
    * 生成缓存文件名
    */
   generateCacheFilename(imagePath, width, height, format = 'webp', sourceMtimeMs) {
-    const identity = Number.isFinite(sourceMtimeMs)
-      ? JSON.stringify([imagePath, width, height, sourceMtimeMs])
-      : imagePath + width + height;
+    const identity = JSON.stringify([
+      'inside-v1', imagePath, width, height, Number.isFinite(sourceMtimeMs) ? sourceMtimeMs : null
+    ]);
     const hash = crypto.createHash('md5').update(identity).digest('hex');
     return path.join(this.cacheDir, `${hash}.${format}`);
   }
@@ -720,7 +720,8 @@ class ThumbnailService {
     let published = false;
     try {
       await sharp(imagePath, { failOnError: false })
-        .resize({ width, height, fit: sharp.fit.cover, withoutEnlargement: true })
+        .autoOrient()
+        .resize({ width, height, fit: sharp.fit.inside, withoutEnlargement: true })
         .webp(this.WEBP_OPTIONS)
         .toFile(tempWebp);
       published = await this.publishCacheFile(tempWebp, cacheFilename, generation);

@@ -66,8 +66,8 @@ function registerCosLibraryIpcHandlers({
   ipcMain.handle(CHANNELS.COS_GET_MEDIA_THUMBNAIL, withService(async (_event, mediaId) => {
     const imagePath = service.resolveMediaPath(mediaId);
     if (!imagePath) return null;
-    const width = Number(thumbnailResolution()) || 600;
-    return thumbnailService.generateThumbnail(imagePath, width, width * 1.5);
+    const maxEdge = Math.round((Number(thumbnailResolution()) || 600) * 1.5);
+    return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge);
   }));
 
   ipcMain.handle(CHANNELS.COS_GET_MEDIA_PATH, withService(async (_event, mediaId) => (

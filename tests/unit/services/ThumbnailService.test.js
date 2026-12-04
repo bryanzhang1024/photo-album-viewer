@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 
 jest.mock('electron', () => {
   const app = {
@@ -21,7 +22,7 @@ jest.mock('electron', () => {
   return { app, nativeImage };
 });
 
-jest.mock('sharp', () => Object.assign(jest.fn(), { fit: { cover: 'cover' } }));
+jest.mock('sharp', () => Object.assign(jest.fn(), { fit: { inside: 'inside' } }));
 
 const { createFsMock } = require('../../helpers/fsMock');
 
@@ -83,6 +84,7 @@ const setupThumbnailService = (options = {}) => {
   );
 
   const sharpInstance = {
+    autoOrient: jest.fn().mockReturnThis(),
     resize: jest.fn().mockReturnThis(),
     webp: jest.fn().mockReturnThis(),
     toFile: jest.fn(options.sharpToFileImpl || ((file) => fs.promises.writeFile(file, 'encoded-webp')))
@@ -129,18 +131,74 @@ describe('ThumbnailService', () => {
     jest.restoreAllMocks();
   });
 
-  const buildCachePath = (service, imagePath, width, height, ext) => {
-    const hash = crypto.createHash('md5').update(imagePath + width + height).digest('hex');
-    return path.join(service.THUMBNAIL_CACHE_DIR, `${hash}.${ext}`);
-  };
+  const buildCachePath = (service, imagePath, width, height, ext) => (
+    service.thumbnailService.generateCacheFilename(imagePath, width, height, ext)
+  );
+
+  describe('real image encoding', () => {
+    let userDataPath;
+    let service;
+    let realSharp;
+
+    beforeEach(async () => {
+      userDataPath = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pav-thumbnail-'));
+      jest.resetModules();
+      realSharp = jest.requireActual('sharp');
+      require('sharp').mockImplementation(realSharp);
+      require('electron').app.getPath.mockReturnValue(userDataPath);
+      service = require('../../../src/main/services/ThumbnailService').thumbnailService;
+    });
+
+    afterEach(async () => {
+      await fs.promises.rm(userDataPath, { recursive: true, force: true });
+    });
+
+    test.each([
+      ['landscape', 1600, 900, 1, 900, 506],
+      ['tall portrait', 600, 1800, 1, 300, 900],
+      ['EXIF-rotated JPEG', 1800, 600, 6, 300, 900],
+      ['small image', 120, 90, 1, 120, 90]
+    ])('keeps the whole %s without upscaling', async (_name, width, height, orientation, expectedWidth, expectedHeight) => {
+      const imagePath = path.join(userDataPath, 'source.jpg');
+      await realSharp({ create: { width, height, channels: 3, background: 'red' } })
+        .withMetadata({ orientation })
+        .jpeg()
+        .toFile(imagePath);
+
+      const url = await service.generateThumbnail(imagePath, 900, 900);
+
+      expect(url).toMatch(/^thumbnail-protocol:\/\/.*\.webp$/);
+      const { width: outputWidth, height: outputHeight } = await realSharp(
+        path.join(service.cacheDir, path.basename(url))
+      ).metadata();
+      expect([outputWidth, outputHeight]).toEqual([expectedWidth, expectedHeight]);
+    });
+
+    test.each([false, true])('does not reuse legacy cropped cache (mtime key: %s)', async (versioned) => {
+      const imagePath = path.join(userDataPath, 'source.jpg');
+      const image = realSharp({ create: { width: 1500, height: 1000, channels: 3, background: 'red' } });
+      await image.clone().jpeg().toFile(imagePath);
+      const mtimeMs = versioned ? (await fs.promises.stat(imagePath)).mtimeMs : undefined;
+      const legacyIdentity = versioned
+        ? JSON.stringify([imagePath, 600, 900, mtimeMs])
+        : imagePath + 600 + 900;
+      const legacyHash = crypto.createHash('md5').update(legacyIdentity).digest('hex');
+      await fs.promises.mkdir(service.cacheDir, { recursive: true });
+      await image.resize(600, 900).webp().toFile(path.join(service.cacheDir, `${legacyHash}.webp`));
+
+      const url = await service.generateThumbnail(imagePath, 600, 900, 0, mtimeMs);
+
+      expect(url).toMatch(/^thumbnail-protocol:\/\/.*\.webp$/);
+      expect(path.basename(url)).not.toBe(`${legacyHash}.webp`);
+      await expect(realSharp(path.join(service.cacheDir, path.basename(url))).metadata())
+        .resolves.toMatchObject({ width: 600, height: 400 });
+    });
+  });
 
   test('returns cached webp when available', async () => {
     const imagePath = '/photos/cached.jpg';
     const width = 320;
     const height = 240;
-    const webpHash = crypto.createHash('md5').update(imagePath + width + height).digest('hex');
-    const webpFilename = `${webpHash}.webp`;
-
     const service = setupThumbnailService({
       fsStructure: {
         '/photos': {
@@ -148,15 +206,14 @@ describe('ThumbnailService', () => {
         },
         '/mock': {
           userData: {
-            'thumbnail-cache': {
-              [webpFilename]: 'cached-thumb'
-            }
+            'thumbnail-cache': {}
           }
         }
       }
     });
 
     const webpPath = buildCachePath(service, imagePath, width, height, 'webp');
+    await fs.promises.writeFile(webpPath, 'cached-thumb');
 
     const result = await service.thumbnailService.generateThumbnail(imagePath, width, height);
 
@@ -191,7 +248,7 @@ describe('ThumbnailService', () => {
     expect(service.sharpInstance.resize).toHaveBeenCalledWith({
       width,
       height,
-      fit: expect.anything(),
+      fit: 'inside',
       withoutEnlargement: true
     });
     // quality 决定量化表与观感，保持 80；effort 只影响编码搜索强度（实测 −12% 端到端）

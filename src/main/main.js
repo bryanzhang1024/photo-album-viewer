@@ -51,7 +51,7 @@ const performanceSettings = {
   preloadDistance: 5,
   cacheTimeout: 60, // 分钟
   cacheEnabled: true,
-  thumbnailResolution: 600 // 缩略图分辨率（宽度，高度会按比例调整）
+  thumbnailResolution: 600 // 缩略图分辨率基准，长边上限为其 1.5 倍
 };
 
 ThumbnailService.setMaxWorkers(performanceSettings.concurrentTasks);
@@ -891,7 +891,8 @@ ipcMain.handle(CHANNELS.GET_THUMBNAIL, async (event, imagePath, priority = 0, mt
     if (!isAllowed) {
       return null;
     }
-    return ThumbnailService.generateThumbnail(imagePath, performanceSettings.thumbnailResolution, performanceSettings.thumbnailResolution * 1.5, priority, mtimeMs);
+    const maxEdge = Math.round(performanceSettings.thumbnailResolution * 1.5);
+    return ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs);
 });
 
 // 取消尚未开始的缩略图请求（用户已经划走的图块）

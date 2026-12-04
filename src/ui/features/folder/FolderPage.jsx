@@ -90,9 +90,11 @@ export default function FolderPage({
   const [deletedKeys, setDeletedKeys] = useState(() => new Set());
   const batchInProgress = useRef(false);
   const [batchMessage, setBatchMessage] = useState('');
-  const [fitMode, setFitMode] = useState(() => (
-    window.localStorage.getItem(fitStorageKey(source.sourceId, relativePath)) === '1'
-  ));
+  const fitKey = fitStorageKey(source.sourceId, relativePath);
+  const [fitMode, setFitMode] = useState(() => window.localStorage.getItem(fitKey) === '1');
+  useEffect(() => {
+    setFitMode(window.localStorage.getItem(fitKey) === '1');
+  }, [fitKey]);
   const { lookup: favoritesLookup } = useFavoritesSnapshot();
   const [menu, setMenu] = useState(null);
 
@@ -229,7 +231,7 @@ export default function FolderPage({
   const toggleFit = () => {
     const next = !fitMode;
     setFitMode(next);
-    window.localStorage.setItem(fitStorageKey(source.sourceId, relativePath), next ? '1' : '0');
+    window.localStorage.setItem(fitKey, next ? '1' : '0');
   };
 
   const openImageByKey = (key) => {
@@ -508,6 +510,7 @@ export default function FolderPage({
           className={`icon-button${fitMode ? ' active' : ''}`}
           type="button"
           aria-label="完整显示"
+          title={fitMode ? '完整显示（点击切换为铺满裁切）' : '完整显示'}
           aria-pressed={fitMode}
           onClick={toggleFit}
         >

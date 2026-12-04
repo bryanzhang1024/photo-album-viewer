@@ -30,7 +30,7 @@ export default function GridCard({
       width={width}
       coverHeight={coverHeight}
       selected={selected}
-      contain={contain}
+      contain={item.kind === 'image' && contain}
       favorited={favorited}
       showName={showFilename}
       name={item.name}
