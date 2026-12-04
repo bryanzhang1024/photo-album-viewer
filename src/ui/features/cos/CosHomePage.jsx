@@ -1,5 +1,6 @@
 import StatusBar from '../../shell/StatusBar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useUILayer } from '../../hooks/useUILayers';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint from '../../hooks/useBreakpoint';
 import CosThumb from '../../components/CosThumb';
@@ -26,6 +27,7 @@ function BigCard({ title, count, coverMediaId, onClick }) {
 }
 
 function LibraryLocations({ roots, errors, syncError, actionError, busy, onAdd, onRemove, onRetry, onClose }) {
+  useUILayer('dialog', { onClose });
   const dialogRef = useRef(null);
   const [paths, setPaths] = useState(null);
   const [pathAttempt, setPathAttempt] = useState(0);
@@ -294,7 +296,10 @@ export default function CosHomePage({ onNavigate }) {
                     cover={<CosThumb mediaId={card.coverMediaId} deferRequest />}
                     favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
                     onToggleFavorite={entry ? () => toggleAlbum(entry) : undefined}
-                    onClick={() => onNavigate?.({ kind: 'cos-set', setId: card.payload.id })}
+                    onClick={() => onNavigate?.({
+                      kind: 'cos-set', setId: card.payload.id, name: card.name,
+                      origin: { viewKind: 'recent', setIds: recent.map(set => set.id) }
+                    })}
                   />
                 );
               })}

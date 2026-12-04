@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import Thumb from '../../components/Thumb';
@@ -6,6 +6,9 @@ import GridCard from '../../components/GridCard';
 import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import StatusBar from '../../shell/StatusBar';
+import useSettings from '../../hooks/useSettings';
+import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScrollMemory';
+import useCosListMemory from '../cos/useCosListMemory';
 import FavoritesList from './FavoritesList';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
 import useMenuCapabilities from '../../hooks/useMenuCapabilities';
@@ -93,7 +96,17 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const breakpoint = useBreakpoint();
   const compactHeader = isNarrowBreakpoint(breakpoint);
   const { data, error } = useFavoritesSnapshot();
-  const [tab, setTab] = useState('folders');
+  const settings = useSettings();
+  const preference = useContext(PagePreferencesContext);
+  const [tab, setCategory] = useState(() => preference?.favoriteCategory || 'folders');
+  const categoryMemory = useCosListMemory(tab);
+  const setTab = next => {
+    if (preference) {
+      preference.favoriteCategory = next;
+      preference.onChange();
+    }
+    setCategory(next);
+  };
   const [sortKey, setSortKey] = useState(() => window.localStorage.getItem('pav.favsort.field') || 'addedAt');
   const [sortDir, setSortDir] = useState(() => window.localStorage.getItem('pav.favsort.dir') || 'desc');
   const [viewerSelection, setViewerSelection] = useState(null);
@@ -110,8 +123,10 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const [undoBusy, setUndoBusy] = useState(false);
 
   useEffect(() => {
-    window.localStorage.setItem('pav.favsort.field', sortKey);
-    window.localStorage.setItem('pav.favsort.dir', sortDir);
+    try {
+      window.localStorage.setItem('pav.favsort.field', sortKey);
+      window.localStorage.setItem('pav.favsort.dir', sortDir);
+    } catch (_) { /* Sorting still applies to the open page. */ }
   }, [sortKey, sortDir]);
 
   const version = data ? (data.version ?? 0) : null;
@@ -264,7 +279,9 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   async function openFolder(item, collection) {
     setLocationNotice('');
     try {
-      await onOpenFolder?.(item, collection);
+      const queue = folders.map(({ item, collection }) => ({ collection, id: item.id, name: item.name }));
+      const index = folders.findIndex(row => row.item === item && row.collection === collection);
+      await onOpenFolder?.(item, collection, queue, index);
     } catch (reason) {
       if (locationOf(item, collection)?.status === 'missing') {
         openRepair({ collection, id: item.id });
@@ -374,7 +391,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     const kind = item.cosSetId ? 'Cos 套图' : '文件夹';
     return (
       <GridCard key={key} dataKey={key} width={width} coverHeight={coverHeight}
-        name={item.name} selected={selected(key)}
+        name={item.name} showName={!photoTab || settings.showFilename} selected={selected(key)}
         meta={photoTab ? item.albumName || '图片' : `${kind}${Number.isFinite(item.imageCount) ? ` · ${item.imageCount} 张` : ''}`}
         cover={photoTab && path && !unavailable ? <Thumb absolutePath={path} /> : (
           <FavoriteCover samples={photoTab ? [] : single ? samples.slice(0, 1) : samples}
@@ -460,6 +477,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
             <div className="fav-feedback"><RepairResult result={repairResult} undoBusy={undoBusy} onUndo={undoRepair} /></div>
           ) : null}
 
+          <ScrollMemoryContext.Provider key={tab} value={categoryMemory}>
           {rows.length === 0 ? (
             <div className="folder-state">
               <div>{photoTab ? '还没有收藏图片。' : '还没有收藏相册或套图。'}</div>
@@ -483,6 +501,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
               renderRow={renderRow}
             />
           )}
+          </ScrollMemoryContext.Provider>
         </>}
       </div>
       <StatusBar>{multi.message || (multi.selectedKeys.size ? `已选 ${multi.selectedKeys.size} 张` : null)}</StatusBar>

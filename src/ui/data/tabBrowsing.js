@@ -4,13 +4,10 @@ export function pageIdentity(location) {
     return { kind, sourceId: location.sourceId, relativePath: location.relativePath || '' };
   }
   if (kind === 'cos-sets') {
-    return { kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || null };
+    return { kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || location.entityId || null };
   }
-  return location;
-}
-
-function browsingIdentity(identity) {
-  return identity.kind === 'folder' ? pageIdentity(identity) : identity;
+  if (kind === 'cos-set') return { kind, setId: location.setId };
+  return { kind };
 }
 
 /** Optional tab-session extension. Keep the old navigation schema readable by older apps. */
@@ -23,6 +20,18 @@ function snapshot(value) {
   return { anchor: value.anchor, index: value.index, count: value.count, top: value.top, offset: value.offset };
 }
 
+const MAX_SCROLL_MEMORIES = 96;
+const MAX_SCROLL_VARIANTS = 16;
+
+function cleanPreferences(value) {
+  const clean = {};
+  if (['sourceOrder', 'name', 'imageCount', 'lastModified', 'size'].includes(value?.cosSort?.field)
+    && ['asc', 'desc'].includes(value.cosSort.direction)) clean.cosSort = { field: value.cosSort.field, direction: value.cosSort.direction };
+  if (typeof value?.cosSource === 'string') clean.cosSource = value.cosSource;
+  if (['folders', 'images'].includes(value?.favoriteCategory)) clean.favoriteCategory = value.favoriteCategory;
+  return clean;
+}
+
 function cleanMemory(value, includeVariants = true) {
   const clean = {};
   if (!value || typeof value !== 'object') return clean;
@@ -30,12 +39,14 @@ function cleanMemory(value, includeVariants = true) {
     const saved = snapshot(value[slot]);
     if (saved) clean[slot] = saved;
   }
-  if (['sourceOrder', 'name', 'imageCount', 'lastModified'].includes(value.cosSort?.field)
-    && ['asc', 'desc'].includes(value.cosSort?.direction)) clean.cosSort = { field: value.cosSort.field, direction: value.cosSort.direction };
-  if (typeof value.cosSource === 'string') clean.cosSource = value.cosSource;
+  Object.assign(clean, cleanPreferences(value));
   if (typeof value.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   if (includeVariants && value.variants && typeof value.variants === 'object') {
-    clean.variants = Object.fromEntries(Object.entries(value.variants).map(([key, memory]) => [key, cleanMemory(memory, false)]));
+    const variants = Object.entries(value.variants)
+      .map(([key, memory]) => [key, cleanMemory(memory, false)])
+      .filter(([, memory]) => Object.keys(memory).length)
+      .slice(-MAX_SCROLL_VARIANTS);
+    if (variants.length) clean.variants = Object.fromEntries(variants);
   }
   return clean;
 }
@@ -46,7 +57,7 @@ function cleanMemory(value, includeVariants = true) {
  */
 export function createSessionSerializer() {
   const cache = new Map();
-  return (tabs, activeIndex, queries, memories, dirtyTabs) => {
+  return (tabs, activeIndex, queries, memories, dirtyTabs, preferences = new Map()) => {
     const open = new Set(tabs.map(tab => tab.id));
     for (const id of cache.keys()) if (!open.has(id)) cache.delete(id);
     const changed = new Map();
@@ -69,9 +80,21 @@ export function createSessionSerializer() {
           const [pageKey, query] = JSON.parse(key);
           const [id, identity] = JSON.parse(pageKey);
           if (changed.has(id) && identity && typeof identity.kind === 'string' && typeof query === 'string') {
-            changed.get(id).memories.push([identity, query, cleanMemory(memory)]);
+            const clean = cleanMemory(memory);
+            if (Object.keys(clean).length) changed.get(id).memories.push([identity, query, clean]);
           }
         } catch (_) { /* One malformed key must not prevent saving other pages. */ }
+      }
+      for (const [key, value] of preferences) {
+        const [id, identity] = JSON.parse(key);
+        const browsing = changed.get(id);
+        const clean = cleanPreferences(value);
+        if (browsing && Object.keys(clean).length) {
+          (browsing.preferences ??= []).push([identity, clean]);
+        }
+      }
+      for (const browsing of changed.values()) {
+        browsing.memories = browsing.memories.slice(-MAX_SCROLL_MEMORIES);
       }
     }
     const entries = tabs.map(tab => {
@@ -100,19 +123,82 @@ function* activeRecordLast(entries, activeIdentity) {
   yield* active;
 }
 
-export function loadBrowsing(saved, tabId, queries, memories, activeLocation) {
+export function loadBrowsing(saved, tabId, queries, memories, activeLocation, preferences = null) {
   if (saved?.version !== 1) return;
-  const activeIdentity = activeLocation?.kind === 'folder' ? JSON.stringify(activeLocation) : null;
+  const activeIdentity = activeLocation ? JSON.stringify(activeLocation) : null;
   for (const [identity, query] of activeRecordLast(saved.queries, activeIdentity)) {
     if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
-    queries[JSON.stringify([tabId, browsingIdentity(identity)])] = query;
+    queries[JSON.stringify([tabId, pageIdentity(identity)])] = query;
   }
+  const legacyPreferences = new Map();
   for (const [identity, query, value] of activeRecordLast(saved.memories, activeIdentity)) {
     if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
-    const pageKey = JSON.stringify([tabId, browsingIdentity(identity)]);
+    const pageKey = JSON.stringify([tabId, pageIdentity(identity)]);
     const key = JSON.stringify([pageKey, query]);
     // Legacy keys can hold complementary grid/list positions for the same query.
-    const previous = identity.kind === 'folder' ? memories.get(key) : null;
-    memories.set(key, { ...previous, ...cleanMemory(value), tabId });
+    const previous = memories.get(key);
+    const clean = cleanMemory(value);
+    if (preferences) {
+      const { cosSort, cosSource } = clean;
+      delete clean.cosSort;
+      delete clean.cosSource;
+      if (cosSort || cosSource !== undefined) {
+        const old = legacyPreferences.get(pageKey);
+        if (!old || query === (queries[pageKey] || '')) {
+          legacyPreferences.set(pageKey, { ...old,
+            ...(cosSort ? { cosSort } : {}),
+            ...(cosSource !== undefined ? { cosSource } : {}) });
+        }
+      }
+    }
+    if (Object.keys(clean).length) memories.set(key, { ...previous, ...clean, tabId });
   }
+  if (preferences) {
+    for (const [key, value] of legacyPreferences) preferences.set(key, value);
+    for (const [identity, value] of activeRecordLast(saved.preferences, activeIdentity)) {
+      if (typeof identity?.kind !== 'string') continue;
+      const key = JSON.stringify([tabId, pageIdentity(identity)]);
+      preferences.set(key, { ...preferences.get(key), ...cleanPreferences(value) });
+    }
+    limitScrollMemories(memories, tabId);
+  }
+}
+
+export function limitScrollMemories(memories, tabId) {
+  const keys = [...memories].filter(([, value]) => value.tabId === tabId).map(([key]) => key);
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_SCROLL_MEMORIES))) memories.delete(key);
+}
+
+/** The old manual group was a bare array of history entries. */
+export function decodeTabSnapshot(raw, createId) {
+  const parsed = JSON.parse(raw);
+  const entries = Array.isArray(parsed) ? parsed : parsed?.tabs;
+  if (!Array.isArray(entries)) return null;
+  const pageQueries = {};
+  const scrollMemories = new Map();
+  const preferences = new Map();
+  const tabs = [];
+  let activeTabId;
+  const activeIndex = Math.max(0, Math.min(Math.trunc(Number(parsed.activeIndex) || 0), entries.length - 1));
+  entries.forEach((entry, index) => {
+    if (!Array.isArray(entry?.history) || !entry.history.length
+      || !entry.history.every(item => item && typeof item.kind === 'string')) return;
+    const id = createId();
+    const historyIndex = Math.max(0, Math.min(Math.trunc(Number(entry.historyIndex) || 0), entry.history.length - 1));
+    loadBrowsing(entry.browsing, id, pageQueries, scrollMemories, entry.history[historyIndex], preferences);
+    const history = entry.history.map(location => {
+      if (location.kind === 'folder') {
+        const { siblings, ...position } = location;
+        return position;
+      }
+      if (location.kind === 'cos-sets') {
+        const { returnSetId, returnToken, ...position } = location;
+        return position;
+      }
+      return location;
+    });
+    tabs.push({ id, history, historyIndex });
+    if (index <= activeIndex || !activeTabId) activeTabId = id;
+  });
+  return tabs.length ? { tabs, activeTabId, pageQueries, scrollMemories, preferences } : null;
 }

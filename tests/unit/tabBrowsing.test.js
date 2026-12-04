@@ -1,4 +1,4 @@
-import { createSessionSerializer, loadBrowsing } from '../../src/ui/data/tabBrowsing';
+import { createSessionSerializer, decodeTabSnapshot, loadBrowsing, pageIdentity } from '../../src/ui/data/tabBrowsing';
 const location = { kind: 'folder', sourceId: 'a', relativePath: '' };
 const page = JSON.stringify(['old', location]);
 const key = JSON.stringify([page, 'query']);
@@ -90,4 +90,33 @@ test('历史、搜索和变体更新能保存；损坏键和已关闭标签记�
   expect(saved.tabs[0].historyIndex).toBe(1);
   expect(saved.tabs[0].browsing.queries).toEqual([[location, 'changed']]);
   expect(saved.tabs[0].browsing.memories[0][2].variants.filtered.likedOnly).toBe(true);
+});
+
+test('Cos 套图搜索和滚动按 setId 识别，不按入口和队列识别', () => {
+  const queries = {}, memories = new Map();
+  const recent = { kind: 'cos-set', setId: 's1', origin: { viewKind: 'recent' } };
+  const favorite = { kind: 'cos-set', setId: 's1', origin: { viewKind: 'favorites' } };
+  loadBrowsing({ version: 1, queries: [[recent, 'portrait']], memories: [[recent, 'portrait', { grid }]] }, 'new', queries, memories);
+  const pageKey = JSON.stringify(['new', pageIdentity(favorite)]);
+  expect(queries[pageKey]).toBe('portrait');
+  expect(memories.get(JSON.stringify([pageKey, 'portrait'])).grid).toEqual(grid);
+});
+
+test('手动标签组解码兼容旧的历史数组，丢掉过期兄弟提示但保留历史索引', () => {
+  const raw = JSON.stringify([{ history: [location, { ...location, relativePath: 'a', siblings: ['a', 'b'] }], historyIndex: 1 }]);
+  const restored = decodeTabSnapshot(raw, () => 'new');
+  expect(restored.tabs).toEqual([{ id: 'new', history: [location, { ...location, relativePath: 'a' }], historyIndex: 1 }]);
+  expect(restored.activeTabId).toBe('new');
+});
+
+test('超出上限的搜索位置保留最近结果，不写入无锚点的空分桶', () => {
+  const serialize = createSessionSerializer();
+  const tabs = [{ id: 'old', history: [location], historyIndex: 0 }];
+  const memories = new Map(Array.from({ length: 130 }, (_, i) => [
+    JSON.stringify([page, String(i)]), i === 129 ? { variants: { unused: {} } } : { grid }
+  ]));
+  const [{ browsing }] = JSON.parse(serialize(tabs, 0, {}, memories, new Set())).tabs;
+  expect(browsing.memories).toHaveLength(96);
+  expect(browsing.memories[0][1]).toBe('33');
+  expect(browsing.memories.at(-1)[1]).toBe('128');
 });

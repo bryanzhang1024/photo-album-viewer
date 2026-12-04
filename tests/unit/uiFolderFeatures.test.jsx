@@ -455,3 +455,20 @@ test('文件夹收藏写入失败在底栏提示，不打开查看器', async ()
   expect(await screen.findByText('未能保存收藏，请重试。')).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
+
+test('收藏文件夹卡片和当前页使用绝对封面路径', async () => {
+  const data = snapshot({ folders: ['相簿'], images: ['root.jpg'] });
+  data.children[0].approximate.coverSamples = ['相簿/1.jpg'];
+  const { calls } = installMock({ data });
+  renderPage();
+  const card = (await screen.findByText('相簿')).closest('article');
+  fireEvent.click(within(card).getByRole('button', { name: '收藏' }));
+  await waitFor(() => expect(calls).toContainEqual(['save-favorites', expect.objectContaining({
+    albums: [expect.objectContaining({ previewImagePath: '/A/相簿/1.jpg',
+      previewImages: [{ path: '/A/相簿/1.jpg', name: '1.jpg' }] })]
+  })]));
+  fireEvent.click(screen.getByRole('button', { name: '收藏这个文件夹' }));
+  await waitFor(() => expect(calls).toContainEqual(['save-favorites', expect.objectContaining({
+    folders: [expect.objectContaining({ previewImagePath: '/A/root.jpg' })]
+  })]));
+});

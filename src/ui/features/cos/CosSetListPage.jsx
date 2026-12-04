@@ -44,8 +44,8 @@ export default function CosSetListPage({
 
   const pageMemory = useContext(ScrollMemoryContext);
   const personPage = viewKind === 'cosers' && entity?.id && !['coser:__singletons__', 'coser:__unknown__'].includes(entity.id);
-  const [sort, setSort] = useCosSort(`sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'sourceOrder' : 'name', personPage ? `sets:cosers:coser:${entity.name}` : null, pageMemory);
-  const [sequenceId, setSequenceId] = useCosSource(entity?.id || 'all', pageMemory);
+  const [sort, setSort] = useCosSort(`sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'sourceOrder' : 'name', personPage ? `sets:cosers:coser:${entity.name}` : null);
+  const [sequenceId, setSequenceId] = useCosSource(entity?.id || 'all');
   const people = usePersonLikes(personPage);
   const [jumpIndex, setJumpIndex] = useState(null);
   const scopeKey = JSON.stringify([sort, sequenceId]);

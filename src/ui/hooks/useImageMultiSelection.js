@@ -1,12 +1,14 @@
+import { useHasOverlay } from './useUILayers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke, CHANNELS } from '../data/ipc';
 
-import { isEditable, OVERLAY_SELECTOR } from './interactionKeys';
+import { isEditable } from './interactionKeys';
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
 export default function useImageMultiSelection({
   items, scopeKey, fallbackKey, setFallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true, selectAll = false
 }) {
+  const hasOverlay = useHasOverlay();
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [message, setMessage] = useState('');
   const anchor = useRef(null);
@@ -108,7 +110,7 @@ export default function useImageMultiSelection({
     if (!enabled || !selectAll) return undefined;
     const onSelectAll = event => {
       if (event.defaultPrevented || !items.length || isEditable(event.target) || isEditable(document.activeElement)
-        || document.querySelector(OVERLAY_SELECTOR)) return;
+        || hasOverlay()) return;
       event.preventDefault();
       setBoxSelection(items.map(item => item.key));
     };
@@ -122,14 +124,14 @@ export default function useImageMultiSelection({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pav:select-all-images', onSelectAll);
     };
-  }, [enabled, items, selectAll, setBoxSelection]);
+  }, [enabled, items, selectAll, setBoxSelection, hasOverlay]);
 
   const copyFilesToClipboard = useCallback(paths => copyToClipboard(paths, false), [copyToClipboard]);
 
   useEffect(() => {
     if (!enabled) return undefined;
     const canCopy = event => !isEditable(document.activeElement) && !isEditable(event.target)
-      && !document.querySelector(OVERLAY_SELECTOR);
+      && !hasOverlay();
     const onCopy = event => {
       if (!copyFilesEnabled || !imagePaths.length || !canCopy(event)) return;
       event.preventDefault();
@@ -151,7 +153,7 @@ export default function useImageMultiSelection({
       window.removeEventListener('pav:copy-selection-path', onCopyPath);
       copyGeneration.current++;
     };
-  }, [enabled, copyFilesEnabled, imagePaths, fallbackPath, copyToClipboard, copyPathsToClipboard]);
+  }, [enabled, copyFilesEnabled, imagePaths, fallbackPath, copyToClipboard, copyPathsToClipboard, hasOverlay]);
 
   return {
     scopeKey, selectedKeys, selectableKeys, selectedPaths, actionItems, message,

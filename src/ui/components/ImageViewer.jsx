@@ -10,6 +10,7 @@ import { useFavoritesSnapshot, setImageFavorite } from '../data/favorites';
 import { invoke, CHANNELS } from '../data/ipc';
 import { isEditable, isHandledKey, isKeyboardControl, isPlainKey, isTrashKey } from '../hooks/interactionKeys';
 import { toggleWindowFullscreen } from '../data/window';
+import { useUILayer } from '../hooks/useUILayers';
 import useSettings from '../hooks/useSettings';
 import useViewerPreloads from './useViewerPreloads';
 import { pageGeometry, POSE_FIT, zoomAt } from './viewerGeometry';
@@ -489,8 +490,10 @@ export default function ImageViewer({
   }, [current, loading]);
 
 
+  const isTop = useUILayer('viewer', { active: Boolean(current), onClose: close });
   useEffect(() => {
     const onZoomCommand = (event) => {
+      if (!isTop()) return;
       const actions = keyActionsRef.current;
       const command = event.detail?.command;
       if (command === 'zoom-in') {
@@ -504,10 +507,13 @@ export default function ImageViewer({
       }
     };
     const onCopyCommand = () => {
+      if (!isTop()) return;
       if (keyActionsRef.current.hasSelectedInfoText()) document.execCommand?.('copy');
       else keyActionsRef.current.copyCurrent('file');
     };
-    const onCopyPathCommand = () => keyActionsRef.current.copyCurrent('path');
+    const onCopyPathCommand = () => {
+      if (isTop()) keyActionsRef.current.copyCurrent('path');
+    };
     window.addEventListener('pav:close-viewer', close);
     window.addEventListener('pav:viewer-zoom', onZoomCommand);
     window.addEventListener('pav:copy-image', onCopyCommand);
@@ -518,7 +524,7 @@ export default function ImageViewer({
       window.removeEventListener('pav:copy-image', onCopyCommand);
       window.removeEventListener('pav:copy-image-path', onCopyPathCommand);
     };
-  }, [close]);
+  }, [close, isTop]);
 
   const deleteCurrent = async () => {
     if (!current || loading || trashInProgress.current) return;
@@ -576,7 +582,7 @@ export default function ImageViewer({
   useEffect(() => {
     const onKey = (event) => {
       const viewer = viewerRef.current;
-      if (!viewer || isHandledKey(event)) return;
+      if (!viewer || !isTop() || isHandledKey(event)) return;
       const actions = keyActionsRef.current;
       const { key } = event;
       const lower = key.toLowerCase();
@@ -662,7 +668,7 @@ export default function ImageViewer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [isTop]);
 
   if (!current) return null;
 

@@ -103,3 +103,18 @@ export function setFolderDensity(sourceId, relativePath, density) {
     // 存储不可用时只在本页生效
   }
 }
+
+const FAVORITES_VIEW_KEY = 'pav.favorites.view.v1';
+
+export function getFavoritesView() {
+  try {
+    const mode = window.localStorage.getItem(FAVORITES_VIEW_KEY);
+    return mode === 'list' || mode === 'grid' ? mode : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+export function setFavoritesView(mode) {
+  window.localStorage.setItem(FAVORITES_VIEW_KEY, mode);
+}

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useUILayer } from '../hooks/useUILayers';
 
 /** A low-frequency page action, kept on the same row as its trigger. */
 export default function HeaderPopover({ label, warning = false, children }) {
@@ -7,17 +8,22 @@ export default function HeaderPopover({ label, warning = false, children }) {
   const container = useRef(null);
   const trigger = useRef(null);
 
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  const isTop = useUILayer('menu', { active: open, onClose: close });
+
   useEffect(() => {
     if (!open) return undefined;
     const dismiss = (event) => {
       if (!container.current?.contains(event.target)) setOpen(false);
     };
     const escape = (event) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || !isTop()) return;
       event.preventDefault();
       event.stopPropagation();
-      setOpen(false);
-      trigger.current?.focus();
+      close();
     };
     document.addEventListener('pointerdown', dismiss);
     document.addEventListener('keydown', escape);
@@ -25,7 +31,7 @@ export default function HeaderPopover({ label, warning = false, children }) {
       document.removeEventListener('pointerdown', dismiss);
       document.removeEventListener('keydown', escape);
     };
-  }, [open]);
+  }, [open, isTop]);
 
   return (
     <div className="header-popover" ref={container}>

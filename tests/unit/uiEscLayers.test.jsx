@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
@@ -347,4 +347,165 @@ test('恢复旧会话时，未记录入口的收藏 Cos 套图仍回收藏', asy
   expect(breadcrumbText()).toContain('我的收藏');
   fireEvent.keyDown(document.body, { key: 'ArrowUp', metaKey: true });
   expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
+});
+
+function installMixedFavorites() {
+  install();
+  const original = window.electronAPI.invoke.getMockImplementation();
+  const favorites = {
+    folders: [{ id: 'folder', path: '/A/a-文件夹', name: '收藏文件夹', addedAt: 20 }],
+    albums: [{ id: 'cos', path: '/300/set', name: '收藏套图', cosSetId: 's1', addedAt: 10 }],
+    images: []
+  };
+  const target = { kind: 'folder', source: SOURCE_A, relativePath: 'a-文件夹' };
+  window.electronAPI.invoke.mockImplementation(async (channel, payload) => {
+    if (channel === 'load-favorites') return favorites;
+    if (channel === 'open-favorite-folder') return payload.id === 'folder' ? target : { kind: 'cos-set', setId: 's1' };
+    return original(channel, payload);
+  });
+  return target;
+}
+
+test('收藏队列跨普通目录和 Cos，退层回收藏，原位置打开退出收藏语境', async () => {
+  localStorage.clear();
+  installMixedFavorites();
+  await renderApp();
+  fireEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+  fireEvent.click(await screen.findByText('收藏文件夹'));
+  await screen.findByText('b.jpg');
+  expect(breadcrumbText()).toMatch(/^我的收藏.*a-文件夹/);
+  fireEvent.keyDown(window, { key: 'd' });
+  await screen.findByText('001.jpg');
+  expect(breadcrumbText()).toMatch(/^我的收藏/);
+  fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+  await screen.findByText('b.jpg');
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(await screen.findByText('收藏文件夹'));
+  fireEvent.click(await screen.findByRole('button', { name: '在原位置打开' }));
+  expect(breadcrumbText()).toMatch(/^文件夹.*A-库/);
+});
+
+test.each(['page', 'tab'])('等待收藏解析时切换 %s，迟到结果不改变当前页', async (destination) => {
+  localStorage.clear();
+  const target = installMixedFavorites();
+  const api = window.electronAPI.invoke;
+  const original = api.getMockImplementation();
+  let finish;
+  api.mockImplementation((channel, ...args) => channel === 'open-favorite-folder'
+    ? new Promise(resolve => { finish = resolve; }) : original(channel, ...args));
+  await renderApp();
+  fireEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+  fireEvent.click(await screen.findByText('收藏文件夹'));
+  if (destination === 'tab') fireEvent.click(screen.getByRole('button', { name: '新建标签页' }));
+  else fireEvent.click(sidebar().getByRole('button', { name: '文件夹' }));
+  await act(async () => finish(target));
+  expect(screen.queryByText('b.jpg')).not.toBeInTheDocument();
+  expect(screen.getByRole('tab', { selected: true })).not.toHaveTextContent('a-文件夹');
+});
+
+test('最近添加可沿原来的顺序翻套，⌘↑ 回 Cos 总览', async () => {
+  localStorage.clear();
+  install();
+  const api = window.electronAPI.invoke;
+  const original = api.getMockImplementation();
+  const second = { ...COS_SET, id: 's2', displayName: '第二套' };
+  api.mockImplementation(async (channel, payload, ...rest) => {
+    if (channel === 'cos-list-sets') return { items: [COS_SET, second], total: 2 };
+    if (channel === 'cos-get-set' && payload === 's2') return second;
+    return original(channel, payload, ...rest);
+  });
+  await renderApp();
+  fireEvent.click(sidebar().getByRole('button', { name: 'Cos 图库' }));
+  fireEvent.click(await screen.findByText('流萤', { exact: true }));
+  await screen.findByText('001.jpg');
+  expect(breadcrumbText()).toContain('最近添加');
+  fireEvent.keyDown(window, { key: 'd' });
+  await waitFor(() => expect(breadcrumbText()).toContain('第二套'));
+  fireEvent.keyDown(window, { key: 'ArrowUp', metaKey: true });
+  await screen.findByRole('heading', { name: '最近添加' });
+});
+
+test('设置隐藏收藏和 Cos 网格里的照片文件名', async () => {
+  localStorage.clear();
+  localStorage.setItem('photoViewerSettings', JSON.stringify({ showFilename: false }));
+  installMixedFavorites();
+  const api = window.electronAPI.invoke;
+  const original = api.getMockImplementation();
+  api.mockImplementation(async (channel, ...args) => channel === 'load-favorites'
+    ? { albums: [{ id: 'cos', path: '/300/set', name: '收藏套图', cosSetId: 's1' }],
+      images: [{ id: 'photo', name: 'favorite.jpg', path: '/A/favorite.jpg' }] }
+    : original(channel, ...args));
+  await renderApp();
+  fireEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+  fireEvent.click(await screen.findByRole('button', { name: '单张图片 1' }));
+  await waitFor(() => expect(document.querySelector('.grid-card')).toBeTruthy());
+  expect(screen.queryByText('favorite.jpg')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '相册与套图 1' }));
+  fireEvent.click(await screen.findByText('收藏套图'));
+  await waitFor(() => expect(breadcrumbText()).toContain('我的收藏'));
+  await waitFor(() => expect(document.querySelector('.grid-card')).toBeTruthy());
+  expect(screen.queryByText('001.jpg')).not.toBeInTheDocument();
+});
+
+test('修复正在提交时，⌘W 和菜单关闭不关闭标签或窗口，完成后保留撤销', async () => {
+  localStorage.clear();
+  install();
+  const api = window.electronAPI;
+  let sendCommand;
+  api.on = (channel, handler) => { if (channel === 'menu-command') sendCommand = handler; };
+  const original = api.invoke.getMockImplementation();
+  const data = { folders: [{ id: 'folder', path: '/A/lost', name: '失效收藏' }], albums: [], images: [] };
+  const missing = { collection: 'folders', id: 'folder', status: 'missing', oldPath: '/A/lost' };
+  let finish;
+  api.invoke.mockImplementation(async (channel, ...args) => {
+    if (channel === 'load-favorites') return data;
+    if (channel === 'inspect-favorites') return { items: [missing] };
+    if (channel === 'plan-favorite-repair') return {
+      planId: 'repair', items: [{ ...missing, status: 'verified', candidates: [{ id: 'target', path: '/A/new', verified: true }] }]
+    };
+    if (channel === 'commit-favorite-repair') return new Promise(resolve => { finish = resolve; });
+    return original(channel, ...args);
+  });
+  localStorage.setItem('pav.tabs.v1', JSON.stringify({
+    tabs: [{ history: [{ kind: 'roots' }] }, { history: [{ kind: 'favorites' }] }], activeIndex: 1
+  }));
+  const close = jest.spyOn(window, 'close').mockImplementation(() => {});
+  try {
+    await renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '修复 1 项失效' }));
+    fireEvent.click(await screen.findByRole('button', { name: '应用 1 项修复' }));
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    act(() => sendCommand({ command: 'close-tab' }));
+    act(() => sendCommand({ command: 'close-window' }));
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => finish({ success: true, data, batchId: 'batch', appliedCount: 1 }));
+    expect(await screen.findByRole('button', { name: '撤销本次修复' })).toBeVisible();
+  } finally { close.mockRestore(); }
+});
+
+test('等候 Cos 翻套信息时离开并返回，旧结果仍不会覆盖当前历史条目', async () => {
+  localStorage.clear();
+  localStorage.setItem('pav.tabs.v1', JSON.stringify({ tabs: [{ history: [
+    { kind: 'cos-home' },
+    { kind: 'cos-set', name: COS_SET.displayName, setId: 's1', origin: { viewKind: 'recent', setIds: ['s1', 's2'] } }
+  ], historyIndex: 1 }] }));
+  install();
+  const api = window.electronAPI.invoke;
+  const original = api.getMockImplementation();
+  let finish;
+  api.mockImplementation((channel, payload, ...args) => channel === 'cos-get-set' && payload === 's2'
+    ? new Promise(resolve => { finish = resolve; }) : original(channel, payload, ...args));
+  await renderApp();
+  await screen.findByText('001.jpg');
+  fireEvent.keyDown(window, { key: 'd' });
+  await waitFor(() => expect(finish).toBeDefined());
+  fireEvent.keyDown(window, { key: '[', metaKey: true });
+  await screen.findByRole('heading', { name: '最近添加' });
+  fireEvent.keyDown(window, { key: ']', metaKey: true });
+  await screen.findByText('001.jpg');
+  await act(async () => finish({ displayName: '迟到套图' }));
+  expect(breadcrumbText()).toContain(COS_SET.displayName);
+  expect(breadcrumbText()).not.toContain('迟到套图');
 });

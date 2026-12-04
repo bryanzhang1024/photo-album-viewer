@@ -184,23 +184,21 @@ describe('菜单命令 → 渲染层行为', () => {
     await screen.findByRole('tablist');
     expect(screen.getAllByRole('tab')).toHaveLength(1);
 
-    const fakeViewer = document.createElement('div');
-    fakeViewer.setAttribute('role', 'dialog');
-    fakeViewer.setAttribute('data-viewer-dialog', 'true');
-    const closeViewer = jest.fn();
-    window.addEventListener('pav:close-viewer', closeViewer);
-    document.body.appendChild(fakeViewer);
-    try {
-      send('new-tab');
-      send('close-tab');
-      expect(closeViewer).toHaveBeenCalledTimes(1);
-      send('view-grid');
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(screen.getAllByRole('tab')).toHaveLength(1);
-    } finally {
-      fakeViewer.remove();
-      window.removeEventListener('pav:close-viewer', closeViewer);
-    }
+    const invoke = window.electronAPI.invoke;
+    const original = invoke.getMockImplementation();
+    invoke.mockImplementation((channel, ...args) => channel === 'get-directory-level-v1'
+      ? Promise.resolve({ ok: true, data: { ...SNAPSHOT, directMedia: [{ name: 'view.jpg', relativePath: 'view.jpg' }] } })
+      : original(channel, ...args));
+    await userEvent.click((await screen.findByText('A-库')).closest('button'));
+    fireEvent.click((await screen.findByText('view.jpg')).closest('.grid-card'));
+    await screen.findByRole('dialog', { name: '大图查看器' });
+    act(() => send('new-tab'));
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    act(() => send('view-grid'));
+    expect(screen.getByRole('dialog', { name: '大图查看器' })).toBeVisible();
+    act(() => send('close-tab'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
   });
 });
 
@@ -255,17 +253,20 @@ test('实时发布当前页、选择与非查看器模态框的菜单状态', as
     kind: 'folder', up: true, back: true, viewMode: 'grid', search: true, copyPath: true
   }));
 
-  const modal = document.createElement('div');
-  modal.setAttribute('role', 'dialog');
-  act(() => document.body.appendChild(modal));
-  try {
-    await waitFor(() => expect(snapshot()).toMatchObject({ viewer: false, overlay: true }));
-    fireEvent.keyDown(modal, { key: 'q' });
-    fireEvent.keyDown(modal, { key: ',', metaKey: true });
-    expect(window.electronAPI.invoke).toHaveBeenCalledWith('open-settings-window');
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
-  } finally {
-    modal.remove();
-  }
+  const invoke = window.electronAPI.invoke;
+  const original = invoke.getMockImplementation();
+  invoke.mockImplementation((channel, ...args) => {
+    if (channel === 'load-favorites') return Promise.resolve({ folders: [{ id: 'f1', path: '/A/lost', name: '失效收藏' }] });
+    if (channel === 'inspect-favorites') return Promise.resolve({ items: [{ collection: 'folders', id: 'f1', status: 'missing' }] });
+    if (channel === 'plan-favorite-repair') return Promise.resolve({ planId: 'repair', items: [] });
+    return original(channel, ...args);
+  });
+  await userEvent.click(within(screen.getByLabelText('侧栏')).getByRole('button', { name: '我的收藏' }));
+  await userEvent.click(await screen.findByRole('button', { name: '修复 1 项失效' }));
+  const modal = screen.getByRole('dialog', { name: '定位与修复收藏' });
+  await waitFor(() => expect(snapshot()).toMatchObject({ viewer: false, overlay: true, layer: 'dialog' }));
+  fireEvent.keyDown(modal, { key: ',', metaKey: true });
+  expect(invoke).toHaveBeenCalledWith('open-settings-window');
+  await userEvent.click(within(modal).getByRole('button', { name: '关闭' }));
   await waitFor(() => expect(snapshot()).toMatchObject({ viewer: false, overlay: false }));
 });

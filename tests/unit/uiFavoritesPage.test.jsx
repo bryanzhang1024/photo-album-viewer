@@ -165,7 +165,10 @@ describe('收藏页', () => {
     expect(screen.getByText('位置已失效')).toBeVisible();
     expect(screen.getByRole('button', { name: '修复 2 项失效' })).toBeVisible();
     await userEvent.click(screen.getByText('收藏的文件夹'));
-    expect(onOpenFolder).toHaveBeenCalledWith(DATA.folders[0], 'folders');
+    expect(onOpenFolder).toHaveBeenCalledWith(DATA.folders[0], 'folders', [
+      { collection: 'folders', id: 'f1', name: DATA.folders[0].name },
+      { collection: 'albums', id: 'a1', name: DATA.albums[0].name }
+    ], 0);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     rerender(<FavoritesPage onOpenFolder={onOpenFolder} viewMode="list" />);
     expect(screen.getByText('磁盘未连接')).toBeVisible();

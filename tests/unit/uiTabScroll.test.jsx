@@ -287,6 +287,7 @@ test('滚动期间会保存位置，无须依赖退出事件；写入失败仍�
   const writer = jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
   await switchTab(1); scroll(2800); await switchTab(0);
   expect(viewport().scrollTop).toBe(1600);
+  expect(await screen.findByText(/无法保存浏览会话/)).toBeVisible();
   view.unmount(); writer.mockRestore();
   localStorage.setItem('pav.tabs.v1', saved);
   render(<App />); await ready();
@@ -431,4 +432,88 @@ test('署名页的喜欢筛选与对应滚动位置一起重启恢复', async ()
   render(<App />); await ready();
   expect(screen.getByRole('button', { name: '已置顶 180' })).toHaveAttribute('aria-pressed', 'true');
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+});
+
+test('收藏采用全局初始列表视图，分类和各自滚动随标签恢复，手动视图偏好重启保留', async () => {
+  const invoke = installMock([{ kind: 'favorites' }, folder()]);
+  localStorage.setItem('photoViewerSettings', JSON.stringify({ defaultViewMode: 'list' }));
+  const original = invoke.getMockImplementation();
+  const entries = Array.from({ length: 100 }, (_, i) => ({ id: String(i), name: `收藏 ${i}`, path: `/test/${i}.jpg` }));
+  invoke.mockImplementation((channel, ...args) => channel === 'load-favorites'
+    ? Promise.resolve({ folders: entries, albums: [], images: entries }) : original(channel, ...args));
+  jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function () {
+    return Number.parseFloat(this.querySelector('.fav-list-body, .folder-scroll-inner')?.style.height) || 500;
+  });
+  let view = render(<App />);
+  const list = () => screen.findByLabelText('收藏列表');
+  fireEvent.scroll(await list(), { target: { scrollTop: 680 } });
+  fireEvent.click(screen.getByRole('button', { name: '单张图片 100' }));
+  expect((await list()).scrollTop).toBe(0);
+  fireEvent.scroll(await list(), { target: { scrollTop: 1020 } });
+  await switchTab(1, '文件列表');
+  await switchTab(0, '收藏列表');
+  expect(screen.getByRole('button', { name: '单张图片 100' })).toHaveAttribute('aria-pressed', 'true');
+  expect((await list()).scrollTop).toBe(1020);
+  fireEvent.click(screen.getByRole('button', { name: '相册与套图 100' }));
+  expect((await list()).scrollTop).toBe(680);
+  fireEvent.click(screen.getByRole('button', { name: '图标视图' }));
+  await ready();
+  quit(view);
+  view = render(<App />);
+  await ready();
+  expect(screen.queryByLabelText('收藏列表')).not.toBeInTheDocument();
+});
+
+test('手动标签组保留活跃标签、搜索词和滚动位置', async () => {
+  installMock([folder(), folder('B')]);
+  render(<App />);
+  await ready();
+  await switchTab(1);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } });
+  await ready();
+  scroll(1500);
+  fireEvent.contextMenu(screen.getAllByRole('tab')[1]);
+  fireEvent.click(screen.getByRole('menuitem', { name: '保存当前标签组' }));
+  expect(screen.getByText('已保存当前标签组')).toBeVisible();
+  await switchTab(0);
+  fireEvent.contextMenu(screen.getAllByRole('tab')[0]);
+  fireEvent.click(screen.getByRole('menuitem', { name: '恢复已保存标签组' }));
+  await ready();
+  expect(screen.getAllByRole('tab')[1]).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('searchbox')).toHaveValue('.jpg');
+  expect(viewport().scrollTop).toBe(1500);
+});
+
+test('同标签搜索词变化不重置已经选定的 Cos 排序', async () => {
+  const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
+  installMock([location]);
+  render(<App />);
+  await ready();
+  expect(personSortSelect()).toHaveValue('sourceOrder');
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '套图' } });
+  await ready();
+  fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+  await ready();
+  expect(personSortSelect()).toHaveValue('imageCount');
+});
+
+test('没有结果的连续搜索不生成空滚动记录，截断历史清除孤儿记录', async () => {
+  installMock([folder()]);
+  localStorage.setItem('pav.tabs.v1', JSON.stringify({ tabs: [{
+    history: [folder(), folder('abandoned')], historyIndex: 0,
+    browsing: { version: 1, queries: [[folder('abandoned'), 'orphan']],
+      memories: [[folder('abandoned'), 'orphan', { grid: { anchor: 'old', top: 1, index: 0, offset: 1, count: 1 } }]] }
+  }] }));
+  render(<App />);
+  await ready();
+  for (let i = 0; i < 12; i++) {
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: `no-results-${i}` } });
+    await screen.findByText(/没有找到/);
+  }
+  fireEvent.click(screen.getByRole('button', { name: '我的收藏' }));
+  fireEvent(window, new Event('beforeunload'));
+  const { browsing } = JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0];
+  expect(browsing.memories.every(([identity, query]) => !identity.relativePath && !query)).toBe(true);
+  expect(browsing.queries.map(([, query]) => query)).toEqual(['no-results-11']);
 });

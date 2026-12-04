@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef } from 'react';
+import { useUILayer } from '../hooks/useUILayers';
 
 /**
  * 通用浮层菜单。anchor 是触发元素，用来定位；点击外部或 Esc 关闭。
@@ -6,6 +7,7 @@ import React, { useLayoutEffect, useRef } from 'react';
  */
 export default function Menu({ open, anchor, point = null, items = [], onClose, label = '菜单' }) {
   const ref = useRef(null);
+  const isTop = useUILayer('menu', { active: open, onClose });
 
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -21,6 +23,7 @@ export default function Menu({ open, anchor, point = null, items = [], onClose, 
       if (!menu.contains(event.target)) closeRef.current?.();
     };
     const handleKey = (event) => {
+      if (!isTop()) return;
       // Let the application own settings and window closing, even over a menu.
       if ((event.metaKey || event.ctrlKey) && !event.altKey
         && (event.key.toLowerCase() === 'w' || event.key === ','
@@ -64,7 +67,7 @@ export default function Menu({ open, anchor, point = null, items = [], onClose, 
         target.focus({ preventScroll: true });
       }
     };
-  }, [open, anchor]);
+  }, [open, anchor, isTop]);
 
   if (!open) return null;
 

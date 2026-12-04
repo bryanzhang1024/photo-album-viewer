@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { createSessionSerializer, loadBrowsing, pageIdentity } from '../data/tabBrowsing';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createSessionSerializer, decodeTabSnapshot, limitScrollMemories, pageIdentity } from '../data/tabBrowsing';
 
 let tabSequence = 0;
 
@@ -13,37 +13,11 @@ export function createTab(location) {
 }
 
 const TAB_SESSION_KEY = 'pav.tabs.v1';
+const TAB_GROUP_KEY = 'pav.tabgroup.v1';
 
-/** 重启后恢复上次的标签：数量、顺序、当前标签、各自的历史位置。 */
 function loadTabSession() {
   try {
-    const raw = window.localStorage.getItem(TAB_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed?.tabs) || parsed.tabs.length === 0) return null;
-    const pageQueries = {};
-    const scrollMemories = new Map();
-    const tabs = parsed.tabs
-      .filter((entry) => Array.isArray(entry?.history) && entry.history.length > 0
-        && entry.history.every((item) => item && typeof item.kind === 'string'))
-      .map((entry) => {
-        const id = createTabId();
-        const historyIndex = Math.min(
-          Math.max(0, Number(entry.historyIndex) || 0),
-          entry.history.length - 1
-        );
-        loadBrowsing(entry.browsing, id, pageQueries, scrollMemories, entry.history[historyIndex]);
-        // A saved return jump is a completed navigation action, not a restart instruction.
-        const history = entry.history.map(location => {
-          if (location.kind !== 'cos-sets') return location;
-          const { returnSetId, returnToken, ...rest } = location;
-          return rest;
-        });
-        return { id, history, historyIndex };
-      });
-    if (tabs.length === 0) return null;
-    const activeIndex = Math.min(Math.max(0, Number(parsed.activeIndex) || 0), tabs.length - 1);
-    return { tabs, activeTabId: tabs[activeIndex].id, pageQueries, scrollMemories };
+    return decodeTabSnapshot(window.localStorage.getItem(TAB_SESSION_KEY), createTabId);
   } catch (_error) {
     return null;
   }
@@ -55,6 +29,9 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   const [activeTabId, setActiveTabId] = useState(() => bootSession?.activeTabId ?? tabs[0].id);
   const [pageQueries, setPageQueries] = useState(() => bootSession?.pageQueries || {});
   const scrollMemories = useRef(bootSession?.scrollMemories || new Map());
+  const preferences = useRef(bootSession?.preferences || new Map());
+  const [sessionWriteFailed, setSessionWriteFailed] = useState(false);
+  const writeFailed = useRef(false);
   const dirtyTabs = useRef(new Set());
   const serializeSession = useRef(null);
   if (!serializeSession.current) serializeSession.current = createSessionSerializer();
@@ -74,41 +51,95 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   const searchQuery = pageQueries[pageKey] || '';
   const setSearchQuery = (query) => {
     dirtyTabs.current.add(activeTabId);
-    setPageQueries((prev) => ({ ...prev, [pageKey]: query }));
+    setPageQueries(prev => {
+      if (query) return { ...prev, [pageKey]: query };
+      const { [pageKey]: removed, ...remaining } = prev;
+      return removed === undefined ? prev : remaining;
+    });
   };
   const memoryKey = JSON.stringify([pageKey, searchQuery]);
-  if (!scrollMemories.current.has(memoryKey)) {
-    scrollMemories.current.set(memoryKey, {});
-    dirtyTabs.current.add(activeTabId);
-  }
-  const scrollMemory = scrollMemories.current.get(memoryKey);
-  scrollMemory.tabId = activeTabId;
-  scrollMemory.onChange = () => {
-    dirtyTabs.current.add(scrollMemory.tabId);
-    scheduleSave.current();
-  };
+  // An empty result never captures an anchor; only retain memory once it changes.
+  const scrollMemory = useMemo(() => {
+    const memory = scrollMemories.current.get(memoryKey) || { tabId: activeTabId };
+    memory.onChange = () => {
+      const memories = scrollMemories.current;
+      const isNew = !memories.has(memoryKey);
+      memories.delete(memoryKey);
+      memories.set(memoryKey, memory);
+      if (isNew) limitScrollMemories(memories, activeTabId);
+      dirtyTabs.current.add(activeTabId);
+      scheduleSave.current();
+    };
+    return memory;
+  }, [memoryKey, activeTabId]);
+  const pagePreferences = useMemo(() => {
+    const preference = preferences.current.get(pageKey) || {};
+    preference.onChange = () => {
+      preferences.current.set(pageKey, preference);
+      dirtyTabs.current.add(activeTabId);
+      scheduleSave.current();
+    };
+    return preference;
+  }, [pageKey, activeTabId]);
 
   useEffect(() => {
-    const openTabs = new Set(tabs.map((tab) => tab.id));
+    const retained = new Set(tabs.flatMap(tab => tab.history.map(entry => JSON.stringify([tab.id, pageIdentity(entry)]))));
     for (const [key, memory] of scrollMemories.current) {
-      if (!openTabs.has(memory.tabId)) scrollMemories.current.delete(key);
+      if (!retained.has(JSON.parse(key)[0])) {
+        scrollMemories.current.delete(key);
+        dirtyTabs.current.add(memory.tabId);
+      }
     }
-    setPageQueries((prev) => {
-      const entries = Object.entries(prev).filter(([key]) => openTabs.has(JSON.parse(key)[0]));
+    for (const key of preferences.current.keys()) {
+      if (!retained.has(key)) {
+        preferences.current.delete(key);
+        dirtyTabs.current.add(JSON.parse(key)[0]);
+      }
+    }
+    setPageQueries(prev => {
+      const entries = Object.entries(prev).filter(([key]) => {
+        if (retained.has(key)) return true;
+        dirtyTabs.current.add(JSON.parse(key)[0]);
+        return false;
+      });
       return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries);
     });
   }, [tabs]);
+
+  const encodeSnapshot = () => {
+    const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
+    return serializeSession.current(tabs, activeIndex, pageQueries, scrollMemories.current, dirtyTabs.current, preferences.current);
+  };
+
+  const saveTabGroup = () => {
+    window.dispatchEvent(new Event('pav:capture-scroll'));
+    window.localStorage.setItem(TAB_GROUP_KEY, encodeSnapshot());
+  };
+
+  const restoreTabGroup = () => {
+    const raw = window.localStorage.getItem(TAB_GROUP_KEY);
+    if (!raw) return false;
+    const restored = decodeTabSnapshot(raw, createTabId);
+    if (!restored) throw new Error('标签组格式无效');
+    scrollMemories.current = restored.scrollMemories;
+    preferences.current = restored.preferences;
+    setPageQueries(restored.pageQueries);
+    setTabs(restored.tabs);
+    setActiveTabId(restored.activeTabId);
+    return true;
+  };
 
   // Save from current refs, including hook mutations that do not cause an App render.
   saveSession.current = () => {
     if (ephemeral) return;
     try {
-      const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
-      window.localStorage.setItem(TAB_SESSION_KEY,
-        serializeSession.current(tabs, activeIndex, pageQueries, scrollMemories.current, dirtyTabs.current));
+      window.localStorage.setItem(TAB_SESSION_KEY, encodeSnapshot());
       dirtyTabs.current.clear();
     } catch (_error) {
-      // Failed writes leave the previous complete session intact; in-memory navigation continues.
+      if (!writeFailed.current) {
+        writeFailed.current = true;
+        setSessionWriteFailed(true);
+      }
     }
   };
   useEffect(() => { scheduleSave.current(); }, [tabs, activeTabId, pageQueries]);
@@ -134,6 +165,7 @@ export default function useTabSession({ ephemeral, initialLocation }) {
 
   return {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
-    searchQuery, setSearchQuery, memoryKey, scrollMemory
+    searchQuery, setSearchQuery, memoryKey, scrollMemory, pagePreferences,
+    saveTabGroup, restoreTabGroup, sessionWriteFailed
   };
 }

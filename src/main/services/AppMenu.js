@@ -118,7 +118,7 @@ function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = fal
   const enable = (id, enabled) => apply(id, { enabled: Boolean(enabled) });
 
   for (const id of ['new-tab', 'new-window', 'open-folder']) enable(id, browse);
-  for (const id of ['close-window', 'close-tab']) enable(id, hasWindow);
+  for (const id of ['close-window', 'close-tab']) enable(id, hasWindow && !snapshot.closeBlocked);
   for (const id of ['zoom-in', 'zoom-out', 'zoom-reset']) enable(id, hasWindow && viewer);
   for (const [id, capability] of Object.entries({
     back: 'back', forward: 'forward', up: 'up', 'focus-search': 'search'
@@ -142,7 +142,7 @@ function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = fal
   else if (kind === 'cos-set') refreshLabel = '重新读取套图';
   else if (typeof kind === 'string' && kind.startsWith('cos-')) refreshLabel = '刷新图库索引';
   apply('refresh', { enabled: browse && snapshot.refresh === true, label: refreshLabel });
-  apply('close-tab', { label: viewer ? '关闭大图' : singleTab || kind === 'settings' ? '关闭当前窗口' : '关闭标签页' });
+  apply('close-tab', { label: viewer ? '关闭大图' : snapshot.layer === 'dialog' ? '关闭对话框' : snapshot.layer === 'menu' ? '关闭菜单' : singleTab || kind === 'settings' ? '关闭当前窗口' : '关闭标签页' });
   enable('copy-path', hasWindow && (browse || viewer) && snapshot.copyPath === true);
   apply('fullscreen', { enabled: hasWindow, label: fullscreen ? '退出全屏' : '进入全屏' });
 }

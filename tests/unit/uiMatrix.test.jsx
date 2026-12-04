@@ -299,7 +299,10 @@ describe('能力矩阵收尾', () => {
       for (const position of [101, 200]) {
         expect(cards[position - 1]).toHaveTextContent(`最近套图 ${position}`);
         fireEvent.click(cards[position - 1]);
-        expect(navigate).toHaveBeenLastCalledWith({ kind: 'cos-set', setId: `recent-${position}` });
+        expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({
+          kind: 'cos-set', setId: `recent-${position}`,
+          origin: { viewKind: 'recent', setIds: Array.from({ length: 200 }, (_, i) => `recent-${i + 1}`) }
+        }));
       }
     }
   });
@@ -335,7 +338,9 @@ describe('能力矩阵收尾', () => {
       expect(calls).toContainEqual(request);
       expect(card.querySelector('.thumb-empty')).toBeInTheDocument();
       fireEvent.click(card);
-      expect(navigate).toHaveBeenCalledWith({ kind: 'cos-set', setId: 'lazy-recent' });
+      expect(navigate).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'cos-set', setId: 'lazy-recent', origin: { viewKind: 'recent', setIds: ['first-recent', 'lazy-recent'] }
+      }));
     } finally {
       window.IntersectionObserver = originalObserver;
     }

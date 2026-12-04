@@ -1,17 +1,21 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from '../../src/ui/App';
-import ImageViewer from '../../src/ui/components/ImageViewer';
 
 async function openTabs(count = 3) {
   localStorage.setItem('pav.tabs.v1', JSON.stringify({
-    tabs: Array.from({ length: count }, () => ({ history: [{ kind: 'roots' }], historyIndex: 0 })),
+    tabs: Array.from({ length: count }, () => ({ history: [{ kind: 'folder', sourceId: 'fixture', relativePath: '' }], historyIndex: 0 })),
     activeIndex: 0
   }));
   window.electronAPI = {
     platform: 'darwin',
     invoke: jest.fn(async (channel) => {
-      if (channel === 'load-source-roots-v1') return { ok: true, data: { sources: [] } };
+      if (channel === 'load-source-roots-v1') return { ok: true, data: { sources: [{ sourceId: 'fixture', rootPath: '/fixture', label: '测试目录' }] } };
+      if (channel === 'get-directory-level-v1') return { ok: true, data: {
+        children: [], directMedia: [{ name: 'photo.png', relativePath: 'photo.png' }],
+        facts: { childDirectoryCount: 0, directMediaCount: 1 }
+      } };
+      if (channel === 'list-directory-files-v1') return { success: true, files: [] };
       if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
       return { ok: true, data: {} };
     })
@@ -60,15 +64,12 @@ test.each(['input', 'textarea', 'div'])('%s 编辑区域的 Q/E 不切换', asyn
   } finally { target.remove(); }
 });
 
-test.each(['dialog', 'menu'])('%s 打开时 Q/E 不切换', async (role) => {
+test('标签菜单打开时 Q/E 不切换', async () => {
   await openTabs();
-  const overlay = document.createElement('div');
-  overlay.setAttribute('role', role);
-  document.body.appendChild(overlay);
-  try {
-    fireEvent.keyDown(window, { key: 'e' });
-    active(0);
-  } finally { overlay.remove(); }
+  fireEvent.contextMenu(screen.getAllByRole('tab')[0]);
+  await screen.findByRole('menu', { name: '标签页菜单' });
+  fireEvent.keyDown(window, { key: 'e' });
+  active(0);
 });
 
 test('已消费的 Q/E 不切换，原切标签组合键仍可用', async () => {
@@ -85,7 +86,7 @@ test('已消费的 Q/E 不切换，原切标签组合键仍可用', async () => 
 
 test('大图 Q/E 仍旋转，背后标签保持不动', async () => {
   await openTabs();
-  render(<ImageViewer images={[{ path: '/fixture.png', name: 'fixture.png' }]} initialIndex={0} onClose={jest.fn()} />);
+  fireEvent.click((await screen.findByText('photo.png')).closest('.grid-card'));
   const image = screen.getByRole('dialog', { name: '大图查看器' }).querySelector('.viewer-stage img');
   fireEvent.keyDown(window, { key: 'e' });
   await waitFor(() => expect(image.style.transform).toContain('rotate(90deg)'));
