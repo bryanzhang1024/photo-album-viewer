@@ -25,7 +25,7 @@ export const SHORTCUTS = {
   jumpEnds: { keys: 'Home / End', label: '首尾' },
   openSelected: { keys: 'Enter', label: '打开' },
   preview: { keys: 'Space', label: '预览选中的照片' },
-  adjacentSet: { keys: '⌥← / ⌥→', label: '上一套 / 下一套' },
+  adjacentSet: { keys: '⌥← / ⌥→、A / D', label: '上一个 / 下一个文件夹（Cos 套内为上一套 / 下一套）' },
   random: { keys: 'R', label: '随机打开照片' },
   copyPath: { keys: '⌥⌘C', label: '复制路径' },
   favorite: { keys: 'C', label: '收藏（文件夹列表）' },

@@ -112,7 +112,7 @@ describe('能力矩阵证据补齐', () => {
     });
   });
 
-  test('R29 相簿页头有上一套/下一套与收藏', async () => {
+  test('R29 相簿页头有同级文件夹导航与收藏', async () => {
     installMock();
     render(
       <FolderPage
@@ -126,8 +126,8 @@ describe('能力矩阵证据补齐', () => {
     );
 
     await screen.findByText('1.jpg');
-    expect(screen.getByRole('button', { name: '上一套' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '下一套' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '上一个文件夹' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下一个文件夹' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '收藏这个相簿' })).toBeInTheDocument();
   });
 

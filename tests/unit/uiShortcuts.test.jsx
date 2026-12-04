@@ -102,6 +102,8 @@ describe('设置窗口 · 快捷键帮助页', () => {
     expect(screen.getByText('E / ⇧⌘]')).toBeInTheDocument();
     expect(screen.getByText('Esc / ⌘W / Space')).toBeInTheDocument();
     expect(screen.getByText('随机一张')).toBeInTheDocument();
+    expect(screen.getByText('⌥← / ⌥→、A / D')).toBeInTheDocument();
+    expect(screen.getByText('上一个 / 下一个文件夹（Cos 套内为上一套 / 下一套）')).toBeInTheDocument();
     expect(screen.getByText('缩放 / 适应窗口')).toBeInTheDocument();
     expect(screen.getByText('复制路径')).toBeInTheDocument();
     // 帮助页说明 Esc 是「上一层」，不再写「取消选中」

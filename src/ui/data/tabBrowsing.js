@@ -1,3 +1,18 @@
+export function pageIdentity(location) {
+  const { kind } = location;
+  if (kind === 'folder') {
+    return { kind, sourceId: location.sourceId, relativePath: location.relativePath || '' };
+  }
+  if (kind === 'cos-sets') {
+    return { kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || null };
+  }
+  return location;
+}
+
+function browsingIdentity(identity) {
+  return identity.kind === 'folder' ? pageIdentity(identity) : identity;
+}
+
 /** Optional tab-session extension. Keep the old navigation schema readable by older apps. */
 function snapshot(value) {
   if (!value || typeof value.anchor !== 'string'
@@ -73,18 +88,31 @@ export function createSessionSerializer() {
   };
 }
 
-export function loadBrowsing(saved, tabId, queries, memories) {
-  if (saved?.version !== 1) return;
-  for (const entry of Array.isArray(saved.queries) ? saved.queries : []) {
+// When several old sibling hints resolve to one page, prefer the record the
+// active history entry would have opened. Otherwise use the last saved value.
+function* activeRecordLast(entries, activeIdentity) {
+  const active = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
     if (!Array.isArray(entry)) continue;
-    const [identity, query] = entry;
-    if (identity && typeof identity.kind === 'string' && typeof query === 'string') queries[JSON.stringify([tabId, identity])] = query;
+    if (activeIdentity && JSON.stringify(entry[0]) === activeIdentity) active.push(entry);
+    else yield entry;
   }
-  for (const entry of Array.isArray(saved.memories) ? saved.memories : []) {
-    if (!Array.isArray(entry)) continue;
-    const [identity, query, value] = entry;
+  yield* active;
+}
+
+export function loadBrowsing(saved, tabId, queries, memories, activeLocation) {
+  if (saved?.version !== 1) return;
+  const activeIdentity = activeLocation?.kind === 'folder' ? JSON.stringify(activeLocation) : null;
+  for (const [identity, query] of activeRecordLast(saved.queries, activeIdentity)) {
     if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
-    const pageKey = JSON.stringify([tabId, identity]);
-    memories.set(JSON.stringify([pageKey, query]), { ...cleanMemory(value), tabId });
+    queries[JSON.stringify([tabId, browsingIdentity(identity)])] = query;
+  }
+  for (const [identity, query, value] of activeRecordLast(saved.memories, activeIdentity)) {
+    if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
+    const pageKey = JSON.stringify([tabId, browsingIdentity(identity)]);
+    const key = JSON.stringify([pageKey, query]);
+    // Legacy keys can hold complementary grid/list positions for the same query.
+    const previous = identity.kind === 'folder' ? memories.get(key) : null;
+    memories.set(key, { ...previous, ...cleanMemory(value), tabId });
   }
 }

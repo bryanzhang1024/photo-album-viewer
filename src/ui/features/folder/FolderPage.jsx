@@ -3,6 +3,7 @@ import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SortAscIcon, SortDescIcon } from '../../icons';
 import useFolderSnapshot from './useFolderSnapshot';
+import useFolderSiblings from './useFolderSiblings';
 import useOtherFiles from './useOtherFiles';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import useSettings from '../../hooks/useSettings';
@@ -25,7 +26,8 @@ import {
 } from '../../data/favorites';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
-import { fileKindLabel, openExternal, revealInFinder } from '../../data/files';
+import { openExternal, revealInFinder } from '../../data/files';
+import { compareFolders, compareWith } from '../../data/folderSort';
 import {
   DENSITY_LEVELS as DENSITIES,
   getFolderSort, setFolderSort, defaultSortDirection, getFolderDensity, setFolderDensity
@@ -49,23 +51,6 @@ function fitStorageKey(sourceId, relativePath) {
   return `pav.fit.v1:${sourceId}:${relativePath}`;
 }
 
-function compareWith(key, direction) {
-  const sign = direction === 'desc' ? -1 : 1;
-  return (left, right) => {
-    const a = key === 'kind' ? fileKindLabel(left) : left[key];
-    const b = key === 'kind' ? fileKindLabel(right) : right[key];
-    if (key === 'name' || key === 'kind') {
-      return sign * String(a ?? '').localeCompare(String(b ?? ''), 'zh-Hans-CN', { numeric: true });
-    }
-    const missingA = a === undefined || a === null || Number.isNaN(a);
-    const missingB = b === undefined || b === null || Number.isNaN(b);
-    if (missingA && missingB) return 0;
-    if (missingA) return 1;
-    if (missingB) return -1;
-    return sign * (a - b);
-  };
-}
-
 export default function FolderPage({
   source,
   relativePath,
@@ -80,8 +65,10 @@ export default function FolderPage({
   onOpenInNewWindow,
   selectionScope = ''
 }) {
-  const { status, snapshot, items, error, reload, sourceId: snapshotSourceId, relativePath: snapshotPath } =
-    useFolderSnapshot(source, relativePath);
+  const {
+    status, snapshot, items, error, reload, refreshGeneration, refreshPending,
+    sourceId: snapshotSourceId, relativePath: snapshotPath
+  } = useFolderSnapshot(source, relativePath);
   const breakpoint = useBreakpoint();
   const windowWidth = useWindowWidth();
   const settings = useSettings();
@@ -112,7 +99,6 @@ export default function FolderPage({
   // 排序：文件夹层与照片层各用自己可用的字段；文件夹始终置顶；缺失值排最后。
   const sorted = useMemo(() => {
     const { field, direction } = sortState;
-    const folderField = ['name', 'imageCount', 'childCount', 'mtimeMs'].includes(field) ? field : 'name';
     const imageField = ['name', 'size', 'mtimeMs'].includes(field) ? field : 'name';
 
     // 「混合」分组：只有名称/日期这类两层都有的字段才允许文件夹与图片混排；
@@ -120,7 +106,7 @@ export default function FolderPage({
     if (settings.homeSortGrouping === 'mixed' && (field === 'name' || field === 'mtimeMs')) {
       return [...items].sort(compareWith(field, direction));
     }
-    const folders = items.filter((item) => item.kind === 'folder').sort(compareWith(folderField, direction));
+    const folders = items.filter((item) => item.kind === 'folder').sort(compareFolders(sortState));
     const images = items.filter((item) => item.kind === 'image').sort(compareWith(imageField, direction));
     return [...folders, ...images];
   }, [items, sortState, settings.homeSortGrouping]);
@@ -225,7 +211,7 @@ export default function FolderPage({
       return;
     }
     if (typeof crumb.relativePath === 'string') {
-      onOpenFolder(crumb.relativePath, { siblings: folderSiblings });
+      onOpenFolder(crumb.relativePath, { siblings: null });
     }
   };
   const formatCount = (value) => Number(value).toLocaleString('zh-CN');
@@ -256,9 +242,15 @@ export default function FolderPage({
     [sorted]
   );
 
-  const openFolder = (target) => {
-    const keepSiblings = Array.isArray(siblings) && siblings.includes(target);
-    onOpenFolder(target, { siblings: keepSiblings ? siblings : folderSiblings });
+  const openFolder = (target) => onOpenFolder(target, { siblings: folderSiblings });
+
+  const {
+    paths: siblingPaths, index: siblingIndex, canPrev, canNext
+  } = useFolderSiblings(source, relativePath, siblings, refreshGeneration, refreshPending);
+  const switchFolder = (step) => {
+    if ((step < 0 && canPrev) || (step > 0 && canNext)) {
+      onOpenFolder(siblingPaths[siblingIndex + Math.sign(step)], { siblings: siblingPaths });
+    }
   };
 
   const handleOpen = (item) => {
@@ -284,14 +276,11 @@ export default function FolderPage({
 
   const albumPath = albumImageAbsolutePath(source.rootPath, relativePath);
   const isAlbum = totalImages > 0 && folders === 0;
-  const siblingIndex = siblings ? siblings.indexOf(relativePath) : -1;
-  const canPrev = siblingIndex > 0;
-  const canNext = siblingIndex >= 0 && siblingIndex < siblings.length - 1;
 
   useMenuCapabilities({
     copyPath: ready && Boolean(multi.actionItems.length || fallbackPath),
-    previousSet: isAlbum && canPrev,
-    nextSet: isAlbum && canNext
+    previousSet: canPrev,
+    nextSet: canNext
   });
 
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
@@ -438,26 +427,24 @@ export default function FolderPage({
   };
 
   useEffect(() => {
-    const switchAlbum = (step) => {
-      if (!isAlbum) return;
-      const target = siblings?.[siblingIndex + step];
-      if (target) openFolder(target);
+    const canHandleBrowsingEvent = (event) => !viewerOpen && !menu && !ignoreSelectionKey(event);
+    const onAdjacentSet = (event) => {
+      if (canHandleBrowsingEvent(event)) switchFolder(event.detail.step);
     };
-    const onAdjacentSet = ({ detail }) => switchAlbum(detail.step);
     const onKey = (event) => {
-      if (viewerOpen || !ready || menu || ignoreSelectionKey(event)) return;
+      if (!canHandleBrowsingEvent(event)) return;
+      const step = adjacentSetStep(event);
+      if (step && siblingIndex >= 0) {
+        event.preventDefault();
+        if (!event.repeat) switchFolder(step);
+        return;
+      }
+      if (!ready) return;
       if (isTrashKey(event)) {
         if (multi.actionItems.length) {
           event.preventDefault();
           if (!event.repeat) void trashSelection();
         }
-        return;
-      }
-
-      const step = adjacentSetStep(event);
-      if (step && isAlbum) {
-        event.preventDefault();
-        if (!event.repeat) switchAlbum(step);
         return;
       }
 
@@ -504,13 +491,13 @@ export default function FolderPage({
 
   const controls = (
     <>
-      {isAlbum ? (
+      {siblingIndex >= 0 ? (
         <div className="album-nav">
-          <button className="icon-button" type="button" aria-label="上一套" disabled={!canPrev}
-            onClick={() => canPrev && openFolder(siblings[siblingIndex - 1])}><ChevronLeftIcon /></button>
-          <span className="album-pos">{siblingIndex >= 0 ? `${siblingIndex + 1} / ${siblings.length}` : ''}</span>
-          <button className="icon-button" type="button" aria-label="下一套" disabled={!canNext}
-            onClick={() => canNext && openFolder(siblings[siblingIndex + 1])}><ChevronRightIcon /></button>
+          <button className="icon-button" type="button" aria-label="上一个文件夹" disabled={!canPrev}
+            onClick={() => switchFolder(-1)}><ChevronLeftIcon /></button>
+          <span className="album-pos">{`${siblingIndex + 1} / ${siblingPaths.length}`}</span>
+          <button className="icon-button" type="button" aria-label="下一个文件夹" disabled={!canNext}
+            onClick={() => switchFolder(1)}><ChevronRightIcon /></button>
         </div>
       ) : null}
       <button className={`icon-button${favorited ? ' favorited' : ''}`} type="button"

@@ -74,6 +74,13 @@ test.each([
   expect(onNavigateSet).not.toHaveBeenCalled();
   fireEvent.keyDown(window, { key: inner, altKey: true });
   await waitFor(() => expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'set-b' })));
+  onNavigateSet.mockClear();
+  const alias = inner === 'ArrowLeft' ? 'A' : 'd';
+  fireEvent.keyDown(window, { key: alias, repeat: true });
+  await act(async () => {});
+  expect(onNavigateSet).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: alias });
+  await waitFor(() => expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'set-b' })));
   expect(edge).toHaveClass('selected');
   fireEvent.keyDown(window, { key: 'Enter' });
   expect(within(await screen.findByRole('dialog', { name: '大图查看器' })).getByAltText(name)).toBeInTheDocument();
