@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { DENSITY_LEVELS, defaultSortDirection } from '../../data/prefs';
+
+import { PagePreferencesContext } from '../../hooks/useScrollMemory';
 
 const DENSITY_KEY = 'pav.cos.density.v1';
 const SORT_KEY = (pageKey) => `pav.cos.sort.v1:${pageKey}`;
@@ -57,7 +59,8 @@ export function minWidthForDensity(density, windowWidth = Number.POSITIVE_INFINI
 }
 
 /** 排序偏好：每类页面各记一份（全部作品 / 某个署名下的套图 / 某套照片）。 */
-export function useCosSort(pageKey, field = 'name', legacyPageKey = null, memory = null) {
+export function useCosSort(pageKey, field = 'name', legacyPageKey = null) {
+  const memory = useContext(PagePreferencesContext);
   const readSort = () => {
     if (memory?.cosSort) return memory.cosSort;
     const fields = pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
@@ -84,7 +87,12 @@ export function useCosSort(pageKey, field = 'name', legacyPageKey = null, memory
       // 存储不可用时只在本页生效
     }
   }, [pageKey, memory]);
-  if (memory) memory.cosSort = sort;
+  useEffect(() => {
+    if (memory && !memory.cosSort) {
+      memory.cosSort = sort;
+      memory.onChange();
+    }
+  }, [memory, sort]);
   return [sort, setSort];
 }
 
@@ -116,13 +124,19 @@ export function useCosFit(setId) {
 }
 
 /** Source choice belongs to the person, while scroll positions remain tab-local. */
-export function useCosSource(personId, memory = null) {
+export function useCosSource(personId) {
+  const memory = useContext(PagePreferencesContext);
   const key = `pav.cos.source.v1:${personId}`;
   const [source, setSourceState] = useState(() => {
     if (memory?.cosSource !== undefined) return memory.cosSource;
     try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
   });
   const setSource = next => { setSourceState(next); if (memory) { memory.cosSource = next; memory.onChange?.(); } write(key, next); };
-  if (memory) memory.cosSource = source;
+  useEffect(() => {
+    if (memory && memory.cosSource === undefined) {
+      memory.cosSource = source;
+      memory.onChange();
+    }
+  }, [memory, source]);
   return [source, setSource];
 }

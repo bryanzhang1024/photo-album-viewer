@@ -1,5 +1,6 @@
+import { useHasOverlay } from '../hooks/useUILayers';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { isHandledKey, OVERLAY_SELECTOR } from '../hooks/interactionKeys';
+import { isHandledKey } from '../hooks/interactionKeys';
 import useScrollMemory from '../hooks/useScrollMemory';
 import './card.css';
 
@@ -31,6 +32,7 @@ export default function VirtualGrid({
   preservePositionScope = null,
   renderItem
 }) {
+  const hasOverlay = useHasOverlay();
   const ref = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -195,7 +197,7 @@ export default function VirtualGrid({
       resetClick();
       const active = drag.current;
       if (event.key !== 'Escape' || !active?.moved || active.cancelled
-        || isHandledKey(event) || document.querySelector(OVERLAY_SELECTOR)) return;
+        || isHandledKey(event) || hasOverlay()) return;
       event.preventDefault();
       event.stopPropagation();
       active.cancelled = true;
@@ -230,7 +232,7 @@ export default function VirtualGrid({
       blockNativeDrag.current = false;
       resetClick();
     };
-  }, [canSelect, selectionScope]);
+  }, [canSelect, selectionScope, hasOverlay]);
 
   const firstRow = Math.max(0, rowAtOffset(scrollTop) - 2);
   const lastRow = Math.min(rows, rowAtOffset(scrollTop + size.h) + 3);

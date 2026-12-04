@@ -1,4 +1,4 @@
-import { resolvePortableRelativePath } from '../../common/path-codec';
+import { isPortableRelativePath, resolvePortableRelativePath } from '../../common/path-codec';
 import { CHANNELS, invoke } from './ipc';
 
 /** 相簿图片的绝对路径。 */
@@ -23,4 +23,16 @@ export function mediaContentVersion(file) {
 
 export function loadImageVersion(absolutePath) {
   return invoke(CHANNELS.GET_IMAGE_METADATA, absolutePath, { versionOnly: true }).catch(() => null);
+}
+
+/** Snapshot cover paths are relative to the registered source, not to the album. */
+export function favoriteFolderEntry(rootPath, { relativePath, name, kind, imageCount, samples = [] }) {
+  const previewImages = (samples || [])
+    .filter(sample => sample && isPortableRelativePath(sample))
+    .slice(0, 4)
+    .map(sample => ({ path: albumImageAbsolutePath(rootPath, sample), name: sample.split('/').pop() }));
+  return {
+    path: albumImageAbsolutePath(rootPath, relativePath), name, kind, imageCount,
+    previewImages, previewImagePath: previewImages[0]?.path || ''
+  };
 }

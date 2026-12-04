@@ -15,6 +15,7 @@ function cosSetParent(location) {
   const origin = location.origin || {};
   const viewKind = origin.viewKind || 'all';
   if (viewKind === 'favorites') return { kind: 'favorites' };
+  if (viewKind === 'recent') return { kind: 'cos-home' };
   if ((viewKind === 'characters' || viewKind === 'cosers') && !origin.entityId) {
     return { kind: ENTRANCE_KIND[viewKind] };
   }
@@ -31,6 +32,7 @@ export default function parentLocation(location) {
   if (!location || typeof location.kind !== 'string') return null;
   switch (location.kind) {
     case 'folder': {
+      if (location.origin?.viewKind === 'favorites') return { kind: 'favorites' };
       const segments = String(location.relativePath || '').split('/').filter(Boolean);
       if (segments.length === 0) return { kind: 'roots' };
       return {

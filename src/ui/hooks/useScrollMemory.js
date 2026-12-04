@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 
 // 由 App 按标签和页面持有并随标签会话持久化。
 export const ScrollMemoryContext = createContext(null);
+export const PagePreferencesContext = createContext(null);
 
 /** 在虚拟列表完成测量和数据加载后恢复锚点，同时同步它的可视行计算。 */
 export default function useScrollMemory(ref, {

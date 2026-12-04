@@ -828,3 +828,22 @@ button.list-head-cell.active {
 .header-popover-panel p { margin: 6px 0; color: var(--text-dim); }
 .header-popover-panel .btn-primary { margin: 6px 0; }
 .header-popover-panel details { margin-top: 7px; color: var(--text-dim); }
+
+/* Window-level feedback without taking height from the toolbar or the page. */
+.main {
+  position: relative;
+}
+
+.page-notice {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 14px;
+  bottom: 16px;
+  max-width: calc(100% - 28px);
+  padding: 8px 12px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+  background: var(--panel-strong);
+  color: var(--text);
+  pointer-events: none;
+}

@@ -1,8 +1,11 @@
-import { isEditable, isHandledKey, isKeyboardControl, isPlainKey, OVERLAY_SELECTOR } from './interactionKeys';
+import { useCallback } from 'react';
+import { useHasOverlay } from './useUILayers';
+import { isEditable, isHandledKey, isKeyboardControl, isPlainKey } from './interactionKeys';
 
-export function ignoreSelectionKey(event) {
-  return isHandledKey(event) || isEditable(event.target) || isEditable(document.activeElement)
-    || Boolean(document.querySelector(OVERLAY_SELECTOR));
+export function useIgnoreSelectionKey() {
+  const hasOverlay = useHasOverlay();
+  return useCallback(event => isHandledKey(event) || isEditable(event.target)
+    || isEditable(document.activeElement) || hasOverlay(), [hasOverlay]);
 }
 
 /** The page owns opening and scrolling; vertical moves use the rendered column count. */

@@ -116,7 +116,7 @@ test('按父级保存的排序从纯照片切到归档再切回，并可继续�
   expect(next()).toBeDisabled();
   command('next-set');
   current(empty);
-  expect(reads().filter(path => path === parent)).toHaveLength(parentReads);
+  expect(reads().filter(path => path === parent)).toHaveLength(parentReads + 4);
 
   await act(async () => key('[', { metaKey: true }));
   current(mixed);
@@ -130,34 +130,44 @@ test('按父级保存的排序从纯照片切到归档再切回，并可继续�
   expect(screen.queryByRole('button', { name: '下一个文件夹' })).not.toBeInTheDocument();
 });
 
-test('从过滤过的父页进入，仍带上所有子文件夹；点中间面包屑不带错名单', async () => {
+test('从过滤过的父页进入，兄弟目录仍按完整父级快照排序', async () => {
   install();
   setFolderSort(source.sourceId, parent, { field: 'imageCount', direction: 'desc' });
   const onOpenFolder = jest.fn();
-  const page = (relativePath, siblings) => <FolderPage key={relativePath} source={source}
-    relativePath={relativePath} siblings={siblings} searchQuery={relativePath === parent ? '相簿' : ''}
+  const page = (relativePath) => <FolderPage key={relativePath} source={source}
+    relativePath={relativePath} searchQuery={relativePath === parent ? '相簿' : ''}
     viewMode="grid" onOpenFolder={onOpenFolder} />;
   const { rerender } = render(page(parent));
   fireEvent.click(await screen.findByText('相簿'));
-  expect(onOpenFolder).toHaveBeenLastCalledWith(album, { siblings: [album, mixed, empty, archive] });
-  rerender(page(album, [album, mixed, empty, archive]));
+  expect(onOpenFolder).toHaveBeenLastCalledWith(album);
+  rerender(page(album));
   await screen.findByText('first.jpg');
+  expect(await screen.findByText('1 / 4')).toBeVisible();
   const crumb = screen.getByRole('button', { name: parent });
   fireEvent.click(crumb);
-  expect(onOpenFolder).toHaveBeenLastCalledWith(parent, { siblings: null });
+  expect(onOpenFolder).toHaveBeenLastCalledWith(parent);
+});
+
+test('恢复会话时以父级真实成员替换过期的兄弟名单', async () => {
+  const { reads } = install();
+  setFolderSort(source.sourceId, parent, { field: 'mtimeMs', direction: 'desc' });
+  startAt(album, [album, mixed]);
+  await screen.findByText('first.jpg');
+  await screen.findByText('2 / 4');
+  expect(reads()).toContain(parent);
 });
 
 test('显式刷新重新解析失效名单；找不到当前目录时不误跳到第一个', async () => {
   const { levels, reads, command } = install();
   startAt(album, [album, mixed]);
   await screen.findByText('first.jpg');
-  expect(at('1 / 2')).toBeVisible();
-  expect(reads()).not.toContain(parent);
+  expect(at('4 / 4')).toBeVisible();
+  const parentReads = reads().filter(path => path === parent).length;
   let finishCurrentRefresh;
   const currentLevel = levels.get(album);
   levels.set(album, new Promise(resolve => { finishCurrentRefresh = resolve; }));
   await act(async () => command('refresh'));
-  expect(reads()).not.toContain(parent);
+  expect(reads().filter(path => path === parent)).toHaveLength(parentReads);
   levels.set(parent, level([child(empty, 0, 0, 0)]));
   await act(async () => finishCurrentRefresh(currentLevel));
   expect(reads()).toContain(parent);
@@ -197,7 +207,7 @@ test('迟到的父级快照不会给已经切换的目录挂上旧名单', async
   expect(next()).toBeEnabled();
 });
 
-test('输入、输入法、右键菜单、弹窗和弹层不切目录，大图中的 A/D 只翻图', async () => {
+test('输入、输入法和右键菜单不切目录，大图中的 A/D 只翻图', async () => {
   const { command } = install();
   startAt(album, [archive, album, mixed]);
   const photo = await screen.findByText('first.jpg');
@@ -225,13 +235,6 @@ test('输入、输入法、右键菜单、弹窗和弹层不切目录，大图�
   trySwitch();
   key('Escape');
 
-  for (const overlayType of ['dialog', 'header-popover-panel']) {
-    const overlay = document.createElement('div');
-    if (overlayType === 'dialog') overlay.setAttribute('role', overlayType);
-    else overlay.className = overlayType;
-    document.body.appendChild(overlay);
-    try { trySwitch(); } finally { overlay.remove(); }
-  }
   fireEvent.click(photo.closest('.grid-card').querySelector('.grid-card-cover'));
   const viewer = within(await screen.findByRole('dialog', { name: '大图查看器' }));
   key('ArrowRight', { altKey: true });

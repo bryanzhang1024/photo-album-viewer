@@ -1,4 +1,3 @@
-export const VIEWER_SELECTOR = '[data-viewer-dialog="true"]';
 export const OVERLAY_SELECTOR = '[role="menu"], [role="dialog"], .header-popover-panel';
 
 export function isEditable(target) {

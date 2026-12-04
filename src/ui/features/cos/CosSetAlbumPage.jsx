@@ -18,8 +18,9 @@ import {
   getSet, getSetImages, listSetIds, listRandomSetIds
 } from '../../data/cos';
 import { photoCardItems, setFavoriteEntry } from './cardItems';
+import useSettings from '../../hooks/useSettings';
 import useMenuCapabilities from '../../hooks/useMenuCapabilities';
-import { ignoreSelectionKey } from '../../hooks/selectionKeys';
+import { useIgnoreSelectionKey } from '../../hooks/selectionKeys';
 import { isTrashKey } from '../../hooks/interactionKeys';
 import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
@@ -40,8 +41,10 @@ const ENTRANCE = {
 /** 套内照片：网格 + 查看器；页头与文件夹照片层一致（上一套/下一套、收藏、完整显示、排序、密度）。 */
 export default function CosSetAlbumPage({
   setId, setName, options = null, origin = null, onNavigateSet, onNavigate,
-  searchQuery = '', onSearchChange, selectionScope = ''
+  searchQuery = '', onSearchChange, selectionScope = '', favoriteNavigation, requestNavigation
 }) {
+  const ignoreSelectionKey = useIgnoreSelectionKey();
+  const settings = useSettings();
   const scrollMemory = useContext(ScrollMemoryContext);
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
@@ -52,8 +55,11 @@ export default function CosSetAlbumPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
-  const [setIds, setSetIds] = useState([]);
-  const [position, setPosition] = useState(-1);
+  const [resolvedQueue, setResolvedQueue] = useState(null);
+  const queueKey = options && JSON.stringify(options);
+  const setIds = origin?.setIds || (resolvedQueue?.key === queueKey ? resolvedQueue.ids : []);
+  const position = favoriteNavigation?.index ?? setIds.indexOf(setId);
+  const queueLength = favoriteNavigation?.count ?? setIds.length;
   const [menu, setMenu] = useState(null);
   const [batchMessage, setBatchMessage] = useState('');
 
@@ -147,48 +153,45 @@ export default function CosSetAlbumPage({
 
   useEffect(() => {
     let alive = true;
-    if (!options) {
-      setSetIds([]);
-      setPosition(-1);
-      return () => { alive = false; };
-    }
+    if (!queueKey || origin?.setIds || origin?.viewKind === 'favorites') return undefined;
     listSetIds(options)
       .then((ids) => {
         if (!alive) return;
-        const list = Array.isArray(ids) ? ids : [];
-        setSetIds(list);
-        setPosition(list.indexOf(setId));
+        setResolvedQueue({ key: queueKey, ids: Array.isArray(ids) ? ids : [] });
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setId, JSON.stringify(options)]);
+  }, [queueKey, origin]);
 
-  const navigateTo = useCallback(async (targetId) => {
-    if (!targetId) return;
-    const record = await getSet(targetId).catch(() => null);
-    onNavigateSet?.({
-      setId: targetId,
-      name: record?.displayName || '',
-      options,
-      origin
-    });
-  }, [onNavigateSet, options, origin]);
+  const navigateTo = useCallback(async (resolveId, targetOrigin = origin) => {
+    const resolve = async () => {
+      const targetId = await resolveId();
+      if (!targetId) return null;
+      const record = await getSet(targetId).catch(() => null);
+      return { setId: targetId, name: record?.displayName || '', options, origin: targetOrigin };
+    };
+    if (requestNavigation) await requestNavigation(resolve, onNavigateSet);
+    else {
+      const target = await resolve();
+      if (target) onNavigateSet?.(target);
+    }
+  }, [requestNavigation, onNavigateSet, options, origin]);
 
   const goRelative = useCallback((offset) => {
-    if (position < 0) return;
-    const target = setIds[position + offset];
-    if (target) navigateTo(target);
-  }, [position, setIds, navigateTo]);
+    if (favoriteNavigation) return favoriteNavigation.move(offset);
+    if (position >= 0) navigateTo(() => setIds[position + offset]);
+  }, [favoriteNavigation, position, setIds, navigateTo]);
 
-  const openRandom = async () => {
-    const pool = await listRandomSetIds(options || {}).catch(() => []);
-    if (!Array.isArray(pool) || pool.length === 0) return;
-    const candidates = pool.filter((id) => id !== setId);
-    const pick = candidates[Math.floor(Math.random() * candidates.length)];
-    navigateTo(pick);
+  const openRandom = () => {
+    navigateTo(async () => {
+      const pool = origin?.setIds || await listRandomSetIds(options || {}).catch(() => []);
+      if (!Array.isArray(pool)) return null;
+      const candidates = pool.filter(id => id !== setId);
+      return candidates[Math.floor(Math.random() * candidates.length)];
+    });
   };
 
   const loadMore = useCallback((target = images.length) => {
@@ -251,7 +254,7 @@ export default function CosSetAlbumPage({
     mtimeMs: image.mtimeMs
   })), [images, setId]);
   const canPrev = position > 0;
-  const canNext = position >= 0 && position < setIds.length - 1;
+  const canNext = position >= 0 && position < queueLength - 1;
   const albumEntry = setFavoriteEntry(set);
   const albumFavorited = albumEntry ? isAlbumFavorited(albumEntry.path, albumEntry.cosSetId) : false;
   const albumPath = albumEntry?.path || '';
@@ -276,17 +279,9 @@ export default function CosSetAlbumPage({
   useMenuCapabilities({
     copyPath: Boolean(multi.actionItems.length),
     previousSet: canPrev,
-    nextSet: canNext
+    nextSet: canNext,
+    moveAdjacent: goRelative
   });
-
-  useEffect(() => {
-    if (viewerOpen || menu || error) return undefined;
-    const onAdjacentSet = (event) => {
-      if (!ignoreSelectionKey(event)) goRelative(event.detail.step);
-    };
-    window.addEventListener('pav:adjacent-set', onAdjacentSet);
-    return () => window.removeEventListener('pav:adjacent-set', onAdjacentSet);
-  }, [goRelative, viewerOpen, menu, error]);
 
   const closeViewer = (lastIndex) => {
     setViewerIndex(null);
@@ -363,17 +358,21 @@ export default function CosSetAlbumPage({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menu, multi.selectedKeys.size, selectedPhotos, trashPhotos, viewerOpen]);
+  }, [ignoreSelectionKey, menu, multi.selectedKeys.size, selectedPhotos, trashPhotos, viewerOpen]);
 
   const viewKind = origin?.viewKind || 'all';
   const fromFavorites = viewKind === 'favorites';
   const entrance = ENTRANCE[viewKind] || null;
   const crumbs = [{ label: fromFavorites ? '我的收藏' : 'Cos 图库', clickable: true }];
-  if (!fromFavorites) crumbs.push({ label: entrance?.label || '全部作品', clickable: true });
+  if (!fromFavorites) crumbs.push({ label: viewKind === 'recent' ? '最近添加' : entrance?.label || '全部作品', clickable: true });
   if (origin?.entityName) crumbs.push({ label: origin.entityName, clickable: true });
   const handleCrumbClick = (index) => {
     if (index === 0) {
       onNavigate?.({ kind: fromFavorites ? 'favorites' : 'cos-home' });
+      return;
+    }
+    if (index === 1 && viewKind === 'recent') {
+      onNavigate?.({ kind: 'cos-home' });
       return;
     }
     if (index === 1) {
@@ -402,13 +401,15 @@ export default function CosSetAlbumPage({
           <div className="album-nav">
             <button className="icon-button" type="button" aria-label="上一套" disabled={!canPrev}
               onClick={() => goRelative(-1)}><ChevronLeftIcon /></button>
-            <span className="album-pos">{position >= 0 ? `${position + 1} / ${setIds.length}` : ''}</span>
+            <span className="album-pos">{position >= 0 ? `${position + 1} / ${queueLength}` : ''}</span>
             <button className="icon-button" type="button" aria-label="下一套" disabled={!canNext}
               onClick={() => goRelative(1)}><ChevronRightIcon /></button>
           </div>
-          <button className="icon-button" type="button" aria-label="随机一套" onClick={openRandom}>
-            <ShuffleIcon />
-          </button>
+          {!fromFavorites ? (
+            <button className="icon-button" type="button" aria-label="随机一套" onClick={openRandom}>
+              <ShuffleIcon />
+            </button>
+          ) : null}
           <button
             className={`icon-button${albumFavorited ? ' favorited' : ''}`}
             type="button"
@@ -519,6 +520,7 @@ export default function CosSetAlbumPage({
                   selected={multi.selectedKeys.size ? multi.selectedKeys.has(card.key) : selectedKey === card.key}
                   contain={fit}
                   name={card.name}
+                  showName={settings.showFilename}
                   meta={card.meta}
                   cover={<Thumb absolutePath={image.path} mtimeMs={image.mtimeMs} size={image.size} lastModified={image.lastModified} />}
                   favorited={isPhotoFavorited(image.path)}

@@ -87,10 +87,10 @@ describe('文件夹页 · 面包屑', () => {
     expect(onOpenRoots).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole('button', { name: 'A-库' }));
-    expect(onOpenFolder).toHaveBeenCalledWith('', expect.anything());
+    expect(onOpenFolder).toHaveBeenCalledWith('');
 
     await userEvent.click(screen.getByRole('button', { name: 'a' }));
-    expect(onOpenFolder).toHaveBeenCalledWith('a', expect.anything());
+    expect(onOpenFolder).toHaveBeenCalledWith('a');
   });
 
   test('网格与列表渲染同一套面包屑结构', async () => {

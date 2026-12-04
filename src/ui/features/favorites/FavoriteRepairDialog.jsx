@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useUILayer } from '../../hooks/useUILayers';
 import {
   chooseFavoriteRepairLocation, commitFavoriteRepair, planFavoriteRepair
 } from '../../data/favorites';
@@ -133,6 +134,7 @@ export default function FavoriteRepairDialog({ target, onApplied, onClose }) {
   const occupied = new Map([...choices].map(([key, choice]) => [choice.path, key]));
   const unavailable = Boolean(busy);
   const closeDisabled = ['choose', 'apply'].includes(busy);
+  useUILayer('dialog', { onClose, blocksClose: closeDisabled });
   const allowNativeModal = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function';
   return (
     <dialog

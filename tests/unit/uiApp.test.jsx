@@ -64,9 +64,11 @@ describe('App · 标签页与照片来源', () => {
           name: '收藏的 Cos 套图',
           cosSetId: 'firefly',
           ...(hasSource ? { sourceId: SOURCE_A.sourceId, relativePath: 'firefly' } : {})
-        }]
+        }, { id: 'next-favorite', kind: 'photoSet', path: '/A/next', name: '下一套收藏', cosSetId: 'next' }]
       };
-      if (channel === 'open-favorite-folder') return { kind: 'cos-set', setId: 'firefly' };
+      if (channel === 'open-favorite-folder') {
+        return { kind: 'cos-set', setId: payload.id === 'cos-favorite' ? 'firefly' : 'next' };
+      }
       if (channel === 'cos-get-set-images') return { images: [], totalCount: 0 };
       if (channel === 'cos-get-set') return { id: payload, displayName: payload === 'firefly' ? '流萤套图' : '下一套作品' };
       if (channel === 'cos-list-set-ids') return ['firefly', 'next'];

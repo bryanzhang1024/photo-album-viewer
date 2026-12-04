@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Toolbar from './shell/Toolbar';
 import { GridIcon, ListIcon, SearchIcon } from './icons';
 import TabBar from './shell/TabBar';
@@ -6,13 +6,13 @@ import Sidebar from './shell/Sidebar';
 import Menu from './components/Menu';
 import useBreakpoint, { isNarrowBreakpoint } from './hooks/useBreakpoint';
 import useSettings from './hooks/useSettings';
-import useTabSession, { createTab, createTabId } from './hooks/useTabSession';
-import { ScrollMemoryContext } from './hooks/useScrollMemory';
+import useTabSession, { createTab } from './hooks/useTabSession';
+import { PagePreferencesContext, ScrollMemoryContext } from './hooks/useScrollMemory';
 import {
   listSourceRoots, selectDirectory, saveSourceRoot, removeSourceRoot, reorderSourceRoots, openInNewWindow,
   resolveDroppedFolders, subscribeSourceRoots
 } from './data/sources';
-import { getFolderView, setFolderView } from './data/prefs';
+import { getFavoritesView, getFolderView, setFavoritesView, setFolderView } from './data/prefs';
 import { recordLocation } from './data/recentLocations';
 import RootsPage from './features/roots/RootsPage';
 import FolderPage from './features/folder/FolderPage';
@@ -28,7 +28,8 @@ import { isPortableRelativePath } from '../common/path-codec';
 import { openFavoriteFolder } from './data/favorites';
 import { toggleWindowFullscreen } from './data/window';
 import { MenuCapabilitiesContext } from './hooks/useMenuCapabilities';
-import { isEditable, isHandledKey, isPlainKey, OVERLAY_SELECTOR, VIEWER_SELECTOR } from './hooks/interactionKeys';
+import { UILayersContext, useUILayers } from './hooks/useUILayers';
+import { isEditable, isHandledKey, isPlainKey } from './hooks/interactionKeys';
 
 /**
  * 4.1 外壳、导航与标签页。
@@ -87,17 +88,67 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const sourceRevision = useRef(0);
   const [sourceError, setSourceError] = useState('');
   const [viewMode, setViewMode] = useState('grid');
-  const [favoritesViewMode, setFavoritesViewMode] = useState('grid');
+  const [favoritesViewOverride, setFavoritesViewOverride] = useState(getFavoritesView);
   const {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
-    searchQuery, setSearchQuery, memoryKey, scrollMemory
+    searchQuery, setSearchQuery, memoryKey, scrollMemory, pagePreferences,
+    saveTabGroup: saveGroupSnapshot, restoreTabGroup: restoreGroupSnapshot, sessionWriteFailed
   } = useTabSession(startup);
+  const navigationScope = useRef(null);
+  useLayoutEffect(() => {
+    const scope = { tabId: activeTabId, entry: location, requestId: 0 };
+    navigationScope.current = scope;
+    return () => { navigationScope.current = null; };
+  }, [activeTabId, activeTab.historyIndex, location]);
+
+  // A result belongs to the exact visit that requested it, not merely to the
+  // same path (the user may leave and return before IPC finishes).
+  const requestNavigation = async (resolveTarget, openTarget) => {
+    const scope = navigationScope.current;
+    if (!scope || scope.tabId !== activeTabId || scope.entry !== location) return;
+    const id = ++scope.requestId;
+    const isCurrent = () => navigationScope.current === scope && scope.requestId === id;
+    let target;
+    try {
+      target = await resolveTarget();
+    } catch (error) {
+      if (isCurrent()) throw error;
+      return;
+    }
+    if (isCurrent() && target) openTarget(target);
+  };
+
+  const invalidateNavigation = () => {
+    if (navigationScope.current) navigationScope.current.requestId += 1;
+  };
+
   const [menu, setMenu] = useState(null);
+  const { registry: uiLayers, top: topLayer } = useUILayers();
   const [pageCapabilities, setPageCapabilities] = useState(null);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef(null);
   const breakpoint = useBreakpoint();
   const settings = useSettings();
+  const favoritesViewMode = favoritesViewOverride || settings.defaultViewMode;
+  const [notice, setNotice] = useState('');
+  const noticeTimer = useRef(null);
+  const showNotice = (message) => {
+    clearTimeout(noticeTimer.current);
+    setNotice(message);
+    noticeTimer.current = setTimeout(() => setNotice(''), 4500);
+  };
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
+  useEffect(() => {
+    if (sessionWriteFailed) showNotice('无法保存浏览会话，可继续浏览，但重启可能丢失最近的位置。');
+  }, [sessionWriteFailed]);
+  const changeFavoritesViewMode = mode => {
+    setFavoritesViewOverride(mode);
+    try {
+      setFavoritesView(mode);
+    } catch (_) {
+      showNotice('无法记住收藏视图，本次仍可使用。');
+    }
+  };
 
   const source = location.kind === 'folder'
     ? sources.find((item) => item.sourceId === location.sourceId)
@@ -139,7 +190,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (location.kind === 'folder' && source) {
       setViewMode(getFolderView(source.sourceId, location.relativePath || '', settings.defaultViewMode));
     }
@@ -163,6 +214,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   };
 
   const navigate = (next, options = {}) => {
+    invalidateNavigation();
     if (location.kind === 'cos-set' && location.origin?.returnToken && next.kind === 'cos-sets' && next.entity?.id === location.origin.entityId) {
       next = { ...next, returnSetId: location.setId, returnToken: `${location.origin.returnToken}:${location.setId}` };
     }
@@ -179,46 +231,58 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }));
   };
 
-  const jumpToHistoryIndex = (targetIndex) => {
-    setTabs((prev) => prev.map((tab) => (
-      tab.id === activeTabId
-        ? { ...tab, historyIndex: Math.min(tab.historyIndex, targetIndex) }
-        : tab
-    )));
+  const openFavorite = (queue, index) => requestNavigation(async () => {
+    const item = queue[index];
+    const target = await openFavoriteFolder(item.collection, item.id);
+    if (!target || (target.kind !== 'cos-set' && !target.source)) {
+      throw new Error('收藏位置暂不可用，请重试');
+    }
+    return { target, origin: { viewKind: 'favorites', queue, index }, name: item.name };
+  }, ({ target, origin, name }) => {
+    if (target.kind === 'cos-set') {
+      navigate({ kind: 'cos-set', setId: target.setId, name, origin });
+    } else {
+      upsertSource(target.source);
+      navigate({ kind: 'folder', sourceId: target.source.sourceId, relativePath: target.relativePath, origin });
+    }
+  });
+
+  const favoriteOrigin = location.origin?.viewKind === 'favorites' ? location.origin : null;
+  const favoriteQueue = favoriteOrigin?.queue;
+  const favoriteIndex = favoriteOrigin?.index;
+  const favoriteNavigation = favoriteOrigin ? {
+    index: favoriteIndex ?? -1,
+    count: favoriteQueue?.length || 0,
+    move: (step) => {
+      const index = favoriteIndex + step;
+      if (!favoriteQueue?.[index]) return;
+      openFavorite(favoriteQueue, index).catch(error => showNotice(error.message));
+    }
+  } : null;
+
+  const jumpToHistoryIndex = (index) => {
+    const target = Math.max(0, Math.min(activeTab.history.length - 1, index));
+    if (target === activeTab.historyIndex) return;
+    invalidateNavigation();
+    setTabs(prev => prev.map(tab => tab.id === activeTabId ? { ...tab, historyIndex: target } : tab));
   };
 
-  const openHistoryMenu = (anchor) => {
-    setMenu({ kind: 'history', anchor });
-  };
+  const openHistoryMenu = (anchor) => setMenu({ kind: 'history', anchor });
+  const goBack = () => jumpToHistoryIndex(activeTab.historyIndex - 1);
+  const goForward = () => jumpToHistoryIndex(activeTab.historyIndex + 1);
+  const openNewTab = () => navigate(location, { newTab: true });
 
-  const goBack = () => {
-    setTabs((prev) => prev.map((tab) => (
-      tab.id === activeTabId
-        ? { ...tab, historyIndex: Math.max(0, tab.historyIndex - 1) }
-        : tab
-    )));
+  const selectTab = (id) => {
+    if (id === activeTabId) return;
+    invalidateNavigation();
+    setActiveTabId(id);
   };
-
-  const goForward = () => {
-    setTabs((prev) => prev.map((tab) => (
-      tab.id === activeTabId
-        ? { ...tab, historyIndex: Math.min(tab.history.length - 1, tab.historyIndex + 1) }
-        : tab
-    )));
-  };
-
-  const openNewTab = () => {
-    const tab = createTab(location);
-    setTabs((prev) => [...prev, tab]);
-    setActiveTabId(tab.id);
-  };
-
-  const selectTab = (id) => setActiveTabId(id);
 
   const closeTab = (id) => {
     const index = tabs.findIndex((tab) => tab.id === id);
     if (index < 0) return;
     if (tabs.length === 1) {
+      invalidateNavigation();
       const tab = createTab({ kind: 'roots' });
       setTabs([tab]);
       setActiveTabId(tab.id);
@@ -226,7 +290,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }
     const next = tabs.filter((tab) => tab.id !== id);
     if (id === activeTabId) {
-      setActiveTabId(next[Math.max(0, index - 1)].id);
+      selectTab(next[Math.max(0, index - 1)].id);
     }
     setTabs(next);
   };
@@ -235,7 +299,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     const keep = tabs.find((tab) => tab.id === id);
     if (!keep) return;
     setTabs([keep]);
-    setActiveTabId(keep.id);
+    selectTab(keep.id);
   };
 
   const closeTabsToRight = (id) => {
@@ -243,7 +307,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (index < 0) return;
     const next = tabs.slice(0, index + 1);
     setTabs(next);
-    if (!next.some((tab) => tab.id === activeTabId)) setActiveTabId(id);
+    if (!next.some((tab) => tab.id === activeTabId)) selectTab(id);
   };
 
   const reorderTabs = (sourceId, targetId) => {
@@ -258,34 +322,23 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   const saveTabGroup = () => {
     try {
-      window.localStorage.setItem('pav.tabgroup.v1', JSON.stringify(tabs.map((tab) => ({
-        history: tab.history,
-        historyIndex: tab.historyIndex
-      }))));
-      setSourceError('已保存当前标签组');
+      saveGroupSnapshot();
+      showNotice('已保存当前标签组');
     } catch (_error) {
-      setSourceError('保存标签组失败');
+      showNotice('保存标签组失败');
     }
   };
 
   const restoreTabGroup = () => {
     try {
-      const raw = window.localStorage.getItem('pav.tabgroup.v1');
-      if (!raw) {
-        setSourceError('还没有保存过标签组');
-        return;
+      if (restoreGroupSnapshot()) {
+        invalidateNavigation();
+        showNotice('已恢复标签组');
+      } else {
+        showNotice('还没有保存过标签组');
       }
-      const saved = JSON.parse(raw);
-      if (!Array.isArray(saved) || saved.length === 0) return;
-      const restored = saved.map((entry) => ({
-        id: createTabId(),
-        history: entry.history,
-        historyIndex: Math.min(entry.historyIndex, entry.history.length - 1)
-      }));
-      setTabs(restored);
-      setActiveTabId(restored[0].id);
     } catch (_error) {
-      setSourceError('恢复标签组失败');
+      showNotice('恢复标签组失败');
     }
   };
 
@@ -303,12 +356,16 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const requestOpenFolder = async (anchor) => {
     setMenu(null);
     try {
-      const selectedPath = await selectDirectory();
-      if (!selectedPath) return;
-      const registered = await saveSourceRoot(selectedPath);
-      upsertSource(registered);
-      setSourceError('');
-      setMenu({ kind: 'open-folder', anchor, source: registered });
+      await requestNavigation(async () => {
+        const selectedPath = await selectDirectory();
+        if (!selectedPath) return null;
+        const registered = await saveSourceRoot(selectedPath);
+        upsertSource(registered);
+        return registered;
+      }, registered => {
+        setSourceError('');
+        setMenu({ kind: 'open-folder', anchor, source: registered });
+      });
     } catch (error) {
       setSourceError(error?.message || '打开文件夹失败');
     }
@@ -447,124 +504,138 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const up = parentLocation(cosOrigin === location.origin ? location : { ...location, origin: cosOrigin });
   const goUp = () => {
     if (!up) return;
-    if (sameLocation(activeTab.history[activeTab.historyIndex - 1], up)) goBack();
+    const { history, historyIndex } = activeTab;
+    let index = historyIndex - 1;
+    const entrance = favoriteOrigin?.viewKind || (cosOrigin?.viewKind === 'recent' ? 'recent' : null);
+    if (entrance) {
+      while (index >= 0 && history[index].origin?.viewKind === entrance) index -= 1;
+    }
+    if (sameLocation(history[index], up)) jumpToHistoryIndex(index);
     else navigate(up);
   };
 
-  const closeCurrent = () => {
-    if (document.querySelector(VIEWER_SELECTOR)) {
-      window.dispatchEvent(new CustomEvent('pav:close-viewer'));
-    } else if (tabs.length > 1) {
-      setMenu(null);
-      closeTab(activeTabId);
-    } else {
-      window.close();
-    }
+  const closeCurrent = (wholeWindow = false) => {
+    const layer = uiLayers.getTop();
+    if (layer?.blocksClose) return;
+    if (wholeWindow) window.close();
+    else if (layer) layer.close();
+    else if (tabs.length > 1) closeTab(activeTabId);
+    else window.close();
   };
 
-  useEffect(() => {
+  const commandHandler = useRef(null);
+  const keyHandler = useRef(null);
+  keyHandler.current = (event) => {
     const cycleTab = (step) => {
       const index = tabs.findIndex((tab) => tab.id === activeTabId);
       if (index < 0) return;
       const next = (index + step + tabs.length) % tabs.length;
-      setActiveTabId(tabs[next].id);
+      selectTab(tabs[next].id);
     };
-    const onKey = (event) => {
-      if (isHandledKey(event)) return;
-      const key = event.key.toLowerCase();
-      const command = (event.metaKey || event.ctrlKey) && !event.altKey;
-      if (command && (key === 'w' || (key === ',' && !event.shiftKey))) {
+    if (isHandledKey(event)) return;
+    const key = event.key.toLowerCase();
+    const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+    if (command && (key === 'w' || (key === ',' && !event.shiftKey))) {
+      event.preventDefault();
+      if (event.repeat) return;
+      const action = key === ',' ? 'open-settings' : event.shiftKey ? 'close-window' : 'close-tab';
+      commandHandler.current({ command: action });
+      return;
+    }
+    if (event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey && key === 'f') {
+      event.preventDefault();
+      if (!event.repeat) toggleWindowFullscreen();
+      return;
+    }
+    const layer = uiLayers.getTop();
+    const escape = key === 'escape' && isPlainKey(event) && !event.repeat;
+    if (layer) {
+      if (escape && layer.type !== 'viewer') {
         event.preventDefault();
-        if (event.repeat) return;
-        if (key === ',') invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
-        else if (event.shiftKey) window.close();
-        else closeCurrent();
-        return;
+        if (!layer.blocksClose) layer.close();
       }
-      if (event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey && key === 'f') {
-        event.preventDefault();
-        if (!event.repeat) toggleWindowFullscreen();
-        return;
-      }
-      if (document.querySelector(OVERLAY_SELECTOR)) return;
+      return;
+    }
 
-      if (key === 'escape' && isPlainKey(event) && !event.repeat) {
-        if (searchQuery) {
-          event.preventDefault();
-          setSearchQuery('');
-          setSearchExpanded(false);
-          if (isEditable(event.target)) event.target.blur();
-        } else if (up) {
-          event.preventDefault();
-          if (isEditable(event.target)) event.target.blur();
-          goUp();
-        }
-        return;
-      }
-
-      if (isEditable(event.target) || isEditable(document.activeElement)) return;
-      if (isPlainKey(event) && (key === 'q' || key === 'e')) {
+    if (escape) {
+      if (searchQuery && up?.kind !== 'favorites') {
         event.preventDefault();
-        if (!event.repeat) cycleTab(key === 'q' ? -1 : 1);
-        return;
-      }
-      if (!command || event.repeat) return;
-      if (event.shiftKey) {
-        if (key === '{' || key === '[') {
-          event.preventDefault();
-          cycleTab(-1);
-        } else if (key === '}' || key === ']') {
-          event.preventDefault();
-          cycleTab(1);
-        }
-        return;
-      }
-      if (key === '[') {
+        setSearchQuery('');
+        setSearchExpanded(false);
+        if (isEditable(event.target)) event.target.blur();
+      } else if (up) {
         event.preventDefault();
-        goBack();
-      } else if (key === ']') {
-        event.preventDefault();
-        goForward();
-      } else if (key === 'arrowup' && up) {
-        event.preventDefault();
+        if (isEditable(event.target)) event.target.blur();
         goUp();
-      } else if (key === 'f' && searchable) {
-        event.preventDefault();
-        focusSearchInput();
       }
-    };
+      return;
+    }
+
+    if (isEditable(event.target) || isEditable(document.activeElement)) return;
+    if (isPlainKey(event) && (key === 'q' || key === 'e')) {
+      event.preventDefault();
+      if (!event.repeat) cycleTab(key === 'q' ? -1 : 1);
+      return;
+    }
+    if (!command || event.repeat) return;
+    if (event.shiftKey) {
+      if (key === '{' || key === '[') {
+        event.preventDefault();
+        cycleTab(-1);
+      } else if (key === '}' || key === ']') {
+        event.preventDefault();
+        cycleTab(1);
+      }
+      return;
+    }
+    if (key === '[') {
+      event.preventDefault();
+      commandHandler.current({ command: 'back' });
+    } else if (key === ']') {
+      event.preventDefault();
+      commandHandler.current({ command: 'forward' });
+    } else if (key === 'arrowup' && up) {
+      event.preventDefault();
+      commandHandler.current({ command: 'up' });
+    } else if (key === 'f' && searchable) {
+      event.preventDefault();
+      commandHandler.current({ command: 'focus-search' });
+    }
+  };
+  useEffect(() => {
+    const onKey = event => keyHandler.current(event);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, []);
 
-  // 菜单命令：通过 ref 持有最新处理器，避免 App 每次重渲染反复解绑/重绑 IPC 监听
-  const menuCommandHandlerRef = useRef(null);
-  menuCommandHandlerRef.current = (payload) => {
+  // Keyboard and native menu commands share the same close and navigation destinations.
+  commandHandler.current = (payload) => {
     const command = payload?.command;
     if (command === 'open-settings' || command === 'open-shortcuts') {
       if (command === 'open-shortcuts') invoke(CHANNELS.OPEN_SETTINGS_WINDOW, 'shortcuts').catch(() => {});
       else invoke(CHANNELS.OPEN_SETTINGS_WINDOW).catch(() => {});
       return;
     }
-    if (command === 'close-window') {
-      window.close();
+    if (command === 'close-window' || command === 'close-tab') {
+      closeCurrent(command === 'close-window');
       return;
     }
-    if (command === 'close-tab') {
-      closeCurrent();
-      return;
-    }
-    const hasViewer = Boolean(document.querySelector(VIEWER_SELECTOR));
+    const layer = uiLayers.getTop();
+    const hasViewer = layer?.type === 'viewer';
     if (command === 'view-grid' && hasViewer) {
       window.dispatchEvent(new CustomEvent('pav:viewer-zoom', { detail: { command: 'zoom-actual' } }));
       return;
     }
     if (command === 'select-all') {
-      const selectText = window.dispatchEvent(new CustomEvent('pav:select-all-images', { cancelable: true }));
-      if (selectText) document.execCommand?.('selectAll');
+      if (!layer) {
+        const selectText = window.dispatchEvent(new CustomEvent('pav:select-all-images', { cancelable: true }));
+        if (selectText) document.execCommand?.('selectAll');
+      } else if (isEditable(document.activeElement)) {
+        document.execCommand?.('selectAll');
+      }
       return;
     }
-    if (document.querySelector(OVERLAY_SELECTOR)) {
+    if (layer) {
       const viewerCommands = ['copy', 'copy-path', 'zoom-in', 'zoom-out', 'zoom-reset'];
       if (!(hasViewer && viewerCommands.includes(command))) {
         if (command === 'copy' && isEditable(document.activeElement)) document.execCommand?.('copy');
@@ -595,8 +666,10 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       case 'previous-set':
       case 'next-set':
         if (!isEditable(document.activeElement)) {
-          const step = command === 'previous-set' ? -1 : 1;
-          window.dispatchEvent(new CustomEvent('pav:adjacent-set', { detail: { step } }));
+          const previous = command === 'previous-set';
+          if (previous ? pageCapabilities?.previousSet : pageCapabilities?.nextSet) {
+            pageCapabilities.moveAdjacent(previous ? -1 : 1);
+          }
         }
         break;
       case 'open-folder':
@@ -610,7 +683,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         if (!hasViewToggle) break;
         const mode = command === 'view-grid' ? 'grid' : 'list';
         if (location.kind === 'favorites') {
-          setFavoritesViewMode(mode);
+          changeFavoritesViewMode(mode);
         } else {
           changeViewMode(mode);
         }
@@ -648,7 +721,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   useEffect(() => {
     const api = window.electronAPI;
     if (typeof api?.on !== 'function') return undefined;
-    const onCommand = (payload) => menuCommandHandlerRef.current?.(payload);
+    const onCommand = (payload) => commandHandler.current?.(payload);
     const off = api.on(CHANNELS.MENU_COMMAND, onCommand);
     return () => {
       if (typeof off === 'function') off();
@@ -667,18 +740,20 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const isFavorites = location.kind === 'favorites';
   const hasViewToggle = (location.kind === 'folder' && Boolean(source)) || isFavorites;
   const toolbarViewMode = isFavorites ? favoritesViewMode : viewMode;
-  const changeToolbarView = isFavorites ? setFavoritesViewMode : changeViewMode;
+  const changeToolbarView = isFavorites ? changeFavoritesViewMode : changeViewMode;
 
   const lastMenuSnapshot = useRef('');
   useEffect(() => {
     const publish = () => {
-      const viewer = Boolean(document.querySelector(VIEWER_SELECTOR));
-      const overlay = Boolean(document.querySelector(OVERLAY_SELECTOR));
+      const viewer = topLayer?.type === 'viewer';
+      const overlay = Boolean(topLayer);
       const editable = isEditable(document.activeElement);
       const state = {
         kind: location.kind,
         viewer,
         overlay,
+        layer: topLayer?.type || null,
+        closeBlocked: Boolean(topLayer?.blocksClose),
         singleTab: tabs.length === 1,
         back: activeTab.historyIndex > 0,
         forward: activeTab.historyIndex < activeTab.history.length - 1,
@@ -696,22 +771,14 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       invoke(CHANNELS.UPDATE_APP_MENU, state).catch(() => { lastMenuSnapshot.current = ''; });
     };
     publish();
-    const observer = new MutationObserver((records) => {
-      const overlayChanged = records.some(({ addedNodes, removedNodes }) =>
-        [...addedNodes, ...removedNodes].some((node) => node.nodeType === 1
-          && (node.matches(OVERLAY_SELECTOR) || node.querySelector(OVERLAY_SELECTOR))));
-      if (overlayChanged) publish();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
     document.addEventListener('focusin', publish);
     document.addEventListener('focusout', publish);
     return () => {
-      observer.disconnect();
       document.removeEventListener('focusin', publish);
       document.removeEventListener('focusout', publish);
     };
   }, [location.kind, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
-    hasViewToggle, toolbarViewMode, searchable, refreshable, pageCapabilities]);
+    hasViewToggle, toolbarViewMode, searchable, refreshable, pageCapabilities, topLayer]);
 
   const menuItems = useMemo(() => {
     if (!menu) return [];
@@ -789,6 +856,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   }));
 
   return (
+    <UILayersContext.Provider value={uiLayers}>
     <div className="app">
       <Toolbar
         sidebarCollapsed={sidebarCollapsed}
@@ -860,25 +928,14 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           onReorderSource={moveSource}
         />
         <main className="main">
+          {notice ? <div className="page-notice" role="status">{notice}</div> : null}
           <MenuCapabilitiesContext.Provider value={setPageCapabilities}>
+          <PagePreferencesContext.Provider value={pagePreferences}>
           <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
             <FavoritesPage
               viewMode={favoritesViewMode}
-              onOpenFolder={async (item, collection) => {
-                const target = await openFavoriteFolder(collection, item.id);
-                if (!target) throw new Error('收藏位置暂不可用，请重试');
-                if (target.kind === 'cos-set') {
-                  navigate({ kind: 'cos-set', setId: target.setId, name: item.name, options: {}, origin: { viewKind: 'favorites' } });
-                } else if (target.source) {
-                  upsertSource(target.source);
-                  navigate({
-                    kind: 'folder',
-                    sourceId: target.source.sourceId,
-                    relativePath: target.relativePath
-                  });
-                }
-              }}
+              onOpenFolder={(_item, _collection, queue, index) => openFavorite(queue, index)}
             />
           ) : location.kind === 'cos-home' ? (
             <CosHomePage onNavigate={navigate} />
@@ -935,7 +992,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               setName={location.name}
               options={location.options || null}
               origin={cosOrigin || null}
-              onNavigate={navigate}
+              favoriteNavigation={favoriteNavigation}
+              requestNavigation={requestNavigation}
+              onNavigate={target => sameLocation(up, target) ? goUp() : navigate(target)}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onNavigateSet={(next) => navigate({
@@ -964,7 +1023,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               relativePath={location.relativePath}
               viewMode={viewMode}
               onViewModeChange={changeViewMode}
-              siblings={location.siblings || null}
+              favoriteNavigation={favoriteNavigation}
+              onOpenFavorites={favoriteOrigin ? goUp : undefined}
+              onOpenOriginal={favoriteOrigin ? () => navigate({
+                kind: 'folder', sourceId: source.sourceId, relativePath: location.relativePath
+              }) : undefined}
               onOpenRoots={() => navigate({ kind: 'roots' })}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -977,11 +1040,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
                 openInNewWindow({ sourceId: target.sourceId, relativePath: target.relativePath })
                   .catch((error) => setSourceError(error?.message || '创建新窗口失败'));
               }}
-              onOpenFolder={(relativePath, context) => navigate({
+              onOpenFolder={(relativePath) => navigate({
                 kind: 'folder',
                 sourceId: source.sourceId,
                 relativePath,
-                siblings: context?.siblings || null
+                ...(favoriteOrigin ? { origin: favoriteOrigin } : {})
               })}
             />
           ) : (
@@ -992,6 +1055,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             </div>
           )}
           </ScrollMemoryContext.Provider>
+          </PagePreferencesContext.Provider>
           </MenuCapabilitiesContext.Provider>
         </main>
       </div>
@@ -1006,5 +1070,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             : (menu?.kind === 'history' ? '后退历史' : '选择打开方式'))}
       />
     </div>
+    </UILayersContext.Provider>
   );
 }

@@ -6,6 +6,7 @@ test('旧会话的同级提示不再隔离文件夹的搜索与滚动；历史�
   const legacy = { ...folder, siblings: ['parent/archive', folder.relativePath] };
   const archive = { ...folder, relativePath: 'parent/archive' };
   const history = [{ kind: 'favorites' }, legacy, archive, folder];
+  const restoredHistory = [{ kind: 'favorites' }, folder, archive, folder];
   const grid = { anchor: 'image:a', index: 1, count: 60, top: 45, offset: 5 };
   const list = { ...grid, top: 160 };
   localStorage.setItem('pav.tabs.v1', JSON.stringify({
@@ -20,7 +21,7 @@ test('旧会话的同级提示不再隔离文件夹的搜索与滚动；历史�
     activeIndex: 0
   }));
   const { result, unmount } = renderHook(() => useTabSession({ ephemeral: false }));
-  expect(result.current.activeTab.history).toEqual(history);
+  expect(result.current.activeTab.history).toEqual(restoredHistory);
   expect(result.current.searchQuery).toBe('old query');
   expect(result.current.scrollMemory).toMatchObject({ grid, list });
   const { memoryKey, setTabs } = result.current;
@@ -30,7 +31,7 @@ test('旧会话的同级提示不再隔离文件夹的搜索与滚动；历史�
   expect(result.current.scrollMemory).toMatchObject({ grid, list });
   unmount();
   expect(JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0]).toMatchObject({
-    history, historyIndex: 3,
+    history: restoredHistory, historyIndex: 3,
     browsing: { queries: [[folder, 'old query']], memories: [[folder, 'old query', { grid, list }]] }
   });
 });

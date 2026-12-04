@@ -12,14 +12,15 @@ import useImageMultiSelection from '../../hooks/useImageMultiSelection';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 import useMenuCapabilities from '../../hooks/useMenuCapabilities';
 import { adjacentSetStep, isPlainKey, isTrashKey } from '../../hooks/interactionKeys';
-import { handleSelectionKey, ignoreSelectionKey } from '../../hooks/selectionKeys';
+import { handleSelectionKey, useIgnoreSelectionKey } from '../../hooks/selectionKeys';
 import VirtualGrid from '../../components/VirtualGrid';
 import FolderList from './FolderList';
 import GridCard from './GridCard';
 import ImageViewer from '../../components/ImageViewer';
 import Menu from '../../components/Menu';
 import { confirmAction } from '../../data/dialog';
-import { albumImageAbsolutePath } from '../../data/album';
+import { loadFolderCover } from '../../data/directory';
+import { albumImageAbsolutePath, favoriteFolderEntry } from '../../data/album';
 import {
   useFavoritesSnapshot,
   setFolderFavorite, setImageFavorite
@@ -58,7 +59,7 @@ export default function FolderPage({
   onViewModeChange,
   onOpenFolder,
   onOpenRoots,
-  siblings = null,
+  favoriteNavigation, onOpenFavorites, onOpenOriginal,
   searchQuery = '',
   onSearchChange,
   onOpenInNewTab,
@@ -71,6 +72,7 @@ export default function FolderPage({
   } = useFolderSnapshot(source, relativePath);
   const breakpoint = useBreakpoint();
   const windowWidth = useWindowWidth();
+  const ignoreSelectionKey = useIgnoreSelectionKey();
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
   const ready = status === 'ready';
@@ -192,7 +194,7 @@ export default function FolderPage({
   const segments = relativePath.split('/').filter(Boolean);
   const title = segments.length > 0 ? segments[segments.length - 1] : (source?.label || '文件夹');
   // 面包屑每一级都可点：文件夹 → 照片来源根 → 中间各层；当前层只用标题展示。
-  const crumbs = [
+  const crumbs = favoriteNavigation ? [{ label: '我的收藏', clickable: true }] : [
     { label: '文件夹', clickable: true },
     ...(segments.length > 0 ? [{ label: source?.label || '来源', clickable: true }] : []),
     ...segments.slice(0, -1).map((segment, index) => ({
@@ -206,15 +208,16 @@ export default function FolderPage({
     const crumb = crumbs[index];
     if (!crumb) return;
     if (index === 0) {
-      onOpenRoots?.();
+      if (favoriteNavigation) onOpenFavorites?.();
+      else onOpenRoots?.();
       return;
     }
     if (index === 1) {
-      onOpenFolder('', { siblings: null });
+      onOpenFolder('');
       return;
     }
     if (typeof crumb.relativePath === 'string') {
-      onOpenFolder(crumb.relativePath, { siblings: null });
+      onOpenFolder(crumb.relativePath);
     }
   };
   const formatCount = (value) => Number(value).toLocaleString('zh-CN');
@@ -240,19 +243,17 @@ export default function FolderPage({
     if (index >= 0) setViewerIndex(index);
   };
 
-  const folderSiblings = useMemo(
-    () => sorted.filter((item) => item.kind === 'folder').map((item) => item.relativePath),
-    [sorted]
-  );
+  const openFolder = (target) => onOpenFolder(target);
 
-  const openFolder = (target) => onOpenFolder(target, { siblings: folderSiblings });
-
-  const {
-    paths: siblingPaths, index: siblingIndex, canPrev, canNext
-  } = useFolderSiblings(source, relativePath, siblings, refreshGeneration, refreshPending);
+  const siblings = useFolderSiblings(source, favoriteNavigation ? '' : relativePath, refreshGeneration, refreshPending);
+  const siblingIndex = favoriteNavigation?.index ?? siblings.index;
+  const siblingCount = favoriteNavigation?.count ?? siblings.paths.length;
+  const canPrev = siblingIndex > 0;
+  const canNext = siblingIndex >= 0 && siblingIndex < siblingCount - 1;
   const switchFolder = (step) => {
     if ((step < 0 && canPrev) || (step > 0 && canNext)) {
-      onOpenFolder(siblingPaths[siblingIndex + Math.sign(step)], { siblings: siblingPaths });
+      if (favoriteNavigation) favoriteNavigation.move(step);
+      else onOpenFolder(siblings.paths[siblingIndex + Math.sign(step)]);
     }
   };
 
@@ -283,7 +284,8 @@ export default function FolderPage({
   useMenuCapabilities({
     copyPath: ready && Boolean(multi.actionItems.length || fallbackPath),
     previousSet: canPrev,
-    nextSet: canNext
+    nextSet: canNext,
+    moveAdjacent: switchFolder
   });
 
   const itemAbsolutePath = (item) => albumImageAbsolutePath(source.rootPath, item.relativePath);
@@ -319,14 +321,10 @@ export default function FolderPage({
     startImageDrag(pathsForImage(item));
   };
 
-  const folderEntry = {
-    path: albumPath,
-    name: title,
-    kind: isAlbum ? 'photoSet' : 'folder',
-    imageCount: images.length,
-    previewImages: images.slice(0, 4).map((image) => ({ path: image.path, name: image.name })),
-    previewImagePath: images[0]?.path || ''
-  };
+  const folderEntry = favoriteFolderEntry(source.rootPath, {
+    relativePath, name: title, kind: isAlbum ? 'photoSet' : 'folder', imageCount: images.length,
+    samples: images.length ? images.slice(0, 4).map(image => image.relativePath) : snapshot?.approximate?.coverSamples
+  });
   const favorited = favoritesLookup.folderPaths.has(albumPath);
   const isItemFavorited = (item) => (
     item.kind === 'image'
@@ -353,14 +351,12 @@ export default function FolderPage({
           liked
         );
       } else {
-        await setFolderFavorite({
-          path: itemAbsolutePath(item),
-          name: item.name,
-          kind: item.childCount > 0 ? 'folder' : 'photoSet',
-          imageCount: item.imageCount || 0,
-          previewImages: (item.coverSamples || []).map((sample) => ({ path: sample, name: sample })),
-          previewImagePath: item.coverSamples?.[0] || ''
-        }, liked);
+        const samples = liked && !item.coverSamples?.length && item.childCount !== 0
+          ? await loadFolderCover(source, item.relativePath, item.mtimeMs) : item.coverSamples;
+        await setFolderFavorite(favoriteFolderEntry(source.rootPath, {
+          relativePath: item.relativePath, name: item.name,
+          kind: item.childCount > 0 ? 'folder' : 'photoSet', imageCount: item.imageCount || 0, samples
+        }), liked);
       }
     } catch {
       setFavoriteNotice('未能保存收藏，请重试。');
@@ -435,9 +431,6 @@ export default function FolderPage({
 
   useEffect(() => {
     const canHandleBrowsingEvent = (event) => !viewerOpen && !menu && !ignoreSelectionKey(event);
-    const onAdjacentSet = (event) => {
-      if (canHandleBrowsingEvent(event)) switchFolder(event.detail.step);
-    };
     const onKey = (event) => {
       if (!canHandleBrowsingEvent(event)) return;
       const step = adjacentSetStep(event);
@@ -489,10 +482,8 @@ export default function FolderPage({
       }
     };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('pav:adjacent-set', onAdjacentSet);
     return () => {
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pav:adjacent-set', onAdjacentSet);
     };
   });
 
@@ -502,11 +493,12 @@ export default function FolderPage({
         <div className="album-nav">
           <button className="icon-button" type="button" aria-label="上一个文件夹" disabled={!canPrev}
             onClick={() => switchFolder(-1)}><ChevronLeftIcon /></button>
-          <span className="album-pos">{`${siblingIndex + 1} / ${siblingPaths.length}`}</span>
+          <span className="album-pos">{`${siblingIndex + 1} / ${siblingCount}`}</span>
           <button className="icon-button" type="button" aria-label="下一个文件夹" disabled={!canNext}
             onClick={() => switchFolder(1)}><ChevronRightIcon /></button>
         </div>
       ) : null}
+      {onOpenOriginal ? <button className="text-button" type="button" onClick={onOpenOriginal}>在原位置打开</button> : null}
       <button className={`icon-button${favorited ? ' favorited' : ''}`} type="button"
         aria-label={isAlbum ? '收藏这个相簿' : '收藏这个文件夹'}
         aria-pressed={favorited} onClick={toggleFavorite}><HeartIcon /></button>

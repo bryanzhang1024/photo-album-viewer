@@ -24,13 +24,19 @@ const SNAPSHOT = {
   approximate: { coverSamples: [] }
 };
 
-function install(snapshot = SNAPSHOT) {
+function install(snapshot = SNAPSHOT, siblingPaths = null) {
   const calls = [];
+  if (siblingPaths) localStorage.setItem('pav.sort.v1:src_a:', JSON.stringify({ field: 'mtimeMs', direction: 'asc' }));
   window.electronAPI = {
     platform: 'darwin',
-    invoke: jest.fn(async (channel) => {
+    invoke: jest.fn(async (channel, payload) => {
       calls.push(channel);
-      if (channel === 'get-directory-level-v1') return { ok: true, data: snapshot };
+      if (channel === 'get-directory-level-v1') {
+        const data = siblingPaths && !payload.ref.relativePath
+          ? { ...SNAPSHOT, children: siblingPaths.map((relativePath, index) => ({ ref: { relativePath }, name: relativePath, mtimeMs: index })) }
+          : snapshot;
+        return { ok: true, data };
+      }
       if (channel === 'list-directory-files-v1') return { success: true, files: [] };
       if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
       if (channel === 'save-favorites') return { success: true };
@@ -91,7 +97,7 @@ describe('P2 列表键盘导航与单键', () => {
 
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'Enter' });
-    await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('a-文件夹', expect.anything()));
+    await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('a-文件夹'));
   });
 
   test('列表单键：C 收藏、O 在 Finder 显示、⌘⌫ 移到废纸篓', async () => {
@@ -171,15 +177,13 @@ const ALBUM_SNAPSHOT = {
 
 describe('P2 套图界面左右键切上一套/下一套', () => {
   test('←/→ 切相邻套图，不移动选中', async () => {
-    install(ALBUM_SNAPSHOT);
+    install(ALBUM_SNAPSHOT, ['上一套', '当前套', '下一套']);
     const onOpenFolder = jest.fn();
-    const siblings = ['上一套', '当前套', '下一套'];
     render(
       <FolderPage
         source={SOURCE}
         relativePath="当前套"
         viewMode="grid"
-        siblings={siblings}
         onOpenFolder={onOpenFolder}
         onOpenRoots={jest.fn()}
       />
@@ -189,10 +193,10 @@ describe('P2 套图界面左右键切上一套/下一套', () => {
     expect(first).toHaveClass('selected');
 
     fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
-    await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('下一套', expect.anything()));
+    await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('下一套'));
 
     fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
-    await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('上一套', expect.anything()));
+    await waitFor(() => expect(onOpenFolder).toHaveBeenCalledWith('上一套'));
     expect(first).toHaveClass('selected');
   });
 
@@ -200,9 +204,9 @@ describe('P2 套图界面左右键切上一套/下一套', () => {
     ['首套', ['当前套', '下一套'], 'End', 'ArrowLeft', 'c.jpg'],
     ['尾套', ['上一套', '当前套'], 'Home', 'ArrowRight', 'b.jpg']
   ])('%s的外侧方向键不翻套，也不移动现有高亮', async (_edge, siblings, jump, arrow, name) => {
-    install(ALBUM_SNAPSHOT);
+    install(ALBUM_SNAPSHOT, siblings);
     const onOpenFolder = jest.fn();
-    renderList({ relativePath: '当前套', viewMode: 'grid', siblings, onOpenFolder });
+    renderList({ relativePath: '当前套', viewMode: 'grid', onOpenFolder });
     const other = (await screen.findByText(name)).closest('.grid-card');
     fireEvent.keyDown(window, { key: jump });
     expect(other).toHaveClass('selected');

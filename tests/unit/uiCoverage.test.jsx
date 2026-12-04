@@ -113,13 +113,16 @@ describe('能力矩阵证据补齐', () => {
   });
 
   test('R29 相簿页头有同级文件夹导航与收藏', async () => {
-    installMock();
+    installMock(imageSnapshot(), { 'get-directory-level-v1': ([request]) => ({
+      ok: true, data: request.ref.relativePath ? imageSnapshot() : {
+        ...imageSnapshot([]), children: ['a', 'b', 'c'].map(relativePath => ({ name: relativePath, ref: { relativePath } }))
+      }
+    }) });
     render(
       <FolderPage
         source={SOURCE}
         relativePath="a"
         viewMode="grid"
-        siblings={['a', 'b', 'c']}
         onOpenFolder={jest.fn()}
         onOpenRoots={jest.fn()}
       />
