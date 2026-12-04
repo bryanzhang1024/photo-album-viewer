@@ -88,43 +88,77 @@ export default function ImageViewer({
   const dragRef = useRef(null);
   const clickRef = useRef(null);
   const pendingAdvanceRef = useRef(null);
+  const [pageError, setPageError] = useState(null);
+  const previousSpreads = useRef(new Map());
+  const singleSteps = useRef(new Map());
   const trackedIndex = images[position.index]?.path === position.path
     ? position.index
     : images.findIndex((item) => item.path === position.path);
   const safeIndex = trackedIndex >= 0 ? trackedIndex : Math.max(0, Math.min(position.index, images.length - 1));
   const first = images[safeIndex];
   const candidate = dual ? images[safeIndex + 1] : null;
-  const { entryFor, isWide, complete, decodeFailed } = useViewerPreloads(images, safeIndex, safeIndex + Number(Boolean(candidate)), hasMore);
-  const canPair = (left, right) => right && right.path !== spreadAnchor.current && !isWide(left) && !isWide(right);
-  const next = canPair(first, candidate) ? candidate : null;
+  const { entryFor, sizeFor, complete, decodeFailed } = useViewerPreloads(
+    images, safeIndex, safeIndex + Number(Boolean(candidate)), hasMore
+  );
+  const rotationOf = (image, pose) => pose?.rotation
+    ?? (settings.autoRotateVerticalImages && sizeFor(image)?.height > sizeFor(image)?.width ? 90 : 0);
+  // Q/E is a temporary view pose; it must not reflow an already displayed spread.
+  const canShareSpread = (image) => {
+    const size = sizeFor(image);
+    if (!size) return false;
+    const turned = Math.abs(rotationOf(image) % 180) === 90;
+    return (turned ? size.height <= size.width : size.width <= size.height);
+  };
+  const canPair = (index) => {
+    const left = images[index];
+    const right = images[index + 1];
+    return Boolean(left && right && right.path !== spreadAnchor.current
+      && singleSteps.current.get(left.path) !== right.path
+      && canShareSpread(left) && canShareSpread(right));
+  };
+  const next = candidate && canPair(safeIndex) ? candidate : null;
   const activeRight = Boolean(next && next.path === activePath);
   const current = activeRight ? next : first;
   const activeIndex = activeRight ? safeIndex + 1 : safeIndex;
   const currentAlbumPath = current?.albumPath || albumPath;
   const currentAlbumName = current?.albumName || albumName;
-  const history = useRef(new Map());
   const displayTotal = Number.isFinite(totalCount) && totalCount > images.length ? totalCount : images.length;
+
+  const rememberStep = useCallback((from, to, step) => {
+    const left = images[from];
+    if (!left) return;
+    const adjacent = images[from + 1]?.path;
+    if (step === 1 && adjacent) singleSteps.current.set(left.path, adjacent);
+    else singleSteps.current.delete(left.path);
+    previousSpreads.current.set(images[to]?.path, { source: left.path, adjacent, step });
+  }, [images]);
 
   const selectImage = useCallback((index) => {
     pendingAdvanceRef.current = null;
+    setPageError(null);
     setPosition({ index, path: images[index]?.path });
   }, [images]);
 
   useLayoutEffect(() => {
     const pending = pendingAdvanceRef.current;
-    if (pending && (pending.path !== first?.path || pending.dual !== dual)) {
-      pendingAdvanceRef.current = null;
-    } else if (pending && images.length > pending.target) {
-      selectImage(pending.target);
-      return;
-    } else if (!hasMore) {
-      pendingAdvanceRef.current = null;
+    if (pending) {
+      const target = pending.step ? safeIndex + pending.step : pending.target;
+      if (pending.path !== first?.path || pending.dual !== dual) {
+        pendingAdvanceRef.current = null;
+      } else if (images.length > target) {
+        if (dual && pending.step) rememberStep(safeIndex, target, pending.step);
+        selectImage(target);
+        return;
+      } else if (!hasMore) {
+        pendingAdvanceRef.current = null;
+      }
     }
     // Keep the stable path on reorder, using the nearest surviving slot after deletion.
     if (first && (position.index !== safeIndex || position.path !== first.path)) {
       setPosition({ index: safeIndex, path: first.path });
     }
-  }, [first, dual, hasMore, images.length, position, safeIndex, selectImage]);
+  }, [first, dual, hasMore, images.length, position, safeIndex, rememberStep, selectImage]);
+  useLayoutEffect(() => () => { pendingAdvanceRef.current = null; }, []);
 
   const hasCurrent = Boolean(current);
 
@@ -176,42 +210,73 @@ export default function ImageViewer({
     return () => document.body.classList.remove('viewer-open');
   }, []);
 
+  const requestPage = async ({ target, step }) => {
+    if (target < images.length) {
+      if (dual && step) rememberStep(safeIndex, target, step);
+      selectImage(target);
+      return;
+    }
+    if (typeof onLoadMore !== 'function') return;
+    const existing = pendingAdvanceRef.current;
+    if (existing?.target === target && existing.step === step && existing.dual === dual
+      && existing.path === first?.path) return;
+    const request = { path: first?.path, dual, target, step };
+    pendingAdvanceRef.current = request;
+    setPageError(null);
+    try {
+      if (await onLoadMore(target) !== false) return;
+    } catch {
+      // Preserve the current image and let the viewer retry the same navigation.
+    }
+    if (pendingAdvanceRef.current === request) {
+      pendingAdvanceRef.current = null;
+      setPageError(request);
+    }
+  };
+
   const go = delta => {
     const total = images.length;
     if (!total) return;
     const startOfPreviousSpread = (end) => {
       if (!dual) return end - 1;
-      const remembered = history.current.get(images[end]?.path);
-      const prior = remembered && images[end - remembered.step];
-      if (remembered && prior?.path === remembered.path) return end - remembered.step;
-
+      const destination = images[end % total]?.path;
+      const remembered = previousSpreads.current.get(destination);
+      if (remembered) {
+        const start = end - remembered.step;
+        if (images[start]?.path === remembered.source
+          && (remembered.step === 1 || images[start + 1]?.path === remembered.adjacent)) return start;
+      }
       let start = 0;
       for (let index = 0; index < end;) {
         start = index;
-        index += index + 1 < end && canPair(images[index], images[index + 1]) ? 2 : 1;
+        index += index + 1 < end && canPair(index) ? 2 : 1;
       }
       return start;
     };
-    const step = next && (!localImageUrl(next.path, next) || entryFor(next)?.ready) ? 2 : 1;
+    const step = next ? 2 : 1;
     const target = delta > 0 ? safeIndex + step : startOfPreviousSpread(safeIndex);
+    if (delta > 0 && target >= total && hasMore) {
+      void requestPage({ target, step });
+      return;
+    }
     pendingAdvanceRef.current = null;
+    setPageError(null);
     if (delta < 0 && safeIndex === 0) {
       if (hasMore) {
         setNotice('已到开头，尚未加载全部图片');
         return;
       }
       setNotice('已到开头，已回到最后一张');
-      selectImage(startOfPreviousSpread(total));
-    } else if (target >= total && hasMore) {
-      if (typeof onLoadMore === 'function') {
-        pendingAdvanceRef.current = { path: first?.path, dual, target };
-        onLoadMore();
-      }
+      const previous = startOfPreviousSpread(total);
+      if (dual) rememberStep(previous, 0, total - previous);
+      selectImage(previous);
     } else if (target >= total) {
       setNotice('已到末尾，已回到第一张');
+      if (dual) rememberStep(safeIndex, 0, step);
       selectImage(0);
     } else {
-      if (dual && delta > 0) history.current.set(images[target].path, { path: first.path, step });
+      if (dual && delta > 0) rememberStep(safeIndex, target, step);
+      if (dual && delta < 0) rememberStep(target, safeIndex, safeIndex - target);
       selectImage(target);
     }
   };
@@ -276,9 +341,7 @@ export default function ImageViewer({
     onClose?.(index >= 0 ? index : Math.min(presented.index, images.length - 1));
   }, [onClose, images]);
   const viewport = { width: stageSize.width / (next ? 2 : 1), height: stageSize.height };
-  const imageSize = (image) => entryFor(image)?.size;
-  const rotationOf = (image, pose) => pose?.rotation
-    ?? (settings.autoRotateVerticalImages && imageSize(image)?.height > imageSize(image)?.width ? 90 : 0);
+  const imageSize = sizeFor;
   const geometryOf = (image, pose) => pageGeometry(imageSize(image), viewport, rotationOf(image, pose),
     pose || POSE_FIT, stageSize.pixelRatio);
   const pages = [first, next].filter(Boolean).map(image => {
@@ -569,13 +632,7 @@ export default function ImageViewer({
         selectImage(target);
         return;
       }
-      const pending = { path: first?.path, dual, target };
-      pendingAdvanceRef.current = pending;
-      try {
-        // Paged callers can load through this absolute index rather than just the next page.
-        if (await onLoadMore(target) !== false) return;
-      } catch { /* Keep showing the current photo if loading fails. */ }
-      if (pendingAdvanceRef.current === pending) pendingAdvanceRef.current = null;
+      await requestPage({ target });
     }
   };
 
@@ -771,6 +828,15 @@ export default function ImageViewer({
           ))}
         </div>
         {loading ? <div className="viewer-loading" role="status">正在加载…</div> : null}
+        {pageError?.path === first?.path && pageError?.dual === dual ? (
+          <div className="viewer-page-error" role="alert">
+            <span>加载后续图片失败</span>
+            <button className="btn-primary" type="button" onClick={() => void requestPage({
+              target: pageError.step ? safeIndex + pageError.step : pageError.target,
+              step: pageError.step
+            })}>重试</button>
+          </div>
+        ) : null}
         <button className={`viewer-nav left${navSide === 'left' ? ' visible' : ''}`} type="button" aria-label="上一张"
           title={hasMore ? '上一张（←）' : '上一张（←，到头会回到最后一张）'} onClick={() => go(-1)}>
           <ChevronLeftIcon />

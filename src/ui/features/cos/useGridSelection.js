@@ -4,7 +4,7 @@ import { adjacentSetStep, isPlainKey } from '../../hooks/interactionKeys';
 
 /** Keep keyboard selection independent of the click-to-open gesture and mounted rows. */
 export default function useGridSelection({
-  items = [], onOpen, onPreview, switchSet, onRandom, onNavigate, enabled = true
+  items = [], sectionIndex, onOpen, onPreview, switchSet, onRandom, onNavigate, enabled = true
 }) {
   const ignoreSelectionKey = useIgnoreSelectionKey();
   const [selectedKey, setSelectedKey] = useState('');
@@ -42,13 +42,13 @@ export default function useGridSelection({
         callback(item);
       };
       handleSelectionKey(event, {
-        keys, columns, selectedKey, onNavigate, onSelect: select,
+        keys, columns, sectionIndex, selectedKey, onNavigate, onSelect: select,
         onOpen: open(onOpen), onPreview: open(onPreview)
       });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, keys, columns, selectedKey, onOpen, onPreview, switchSet, onRandom, onNavigate, enabled]);
+  }, [items, keys, columns, sectionIndex, selectedKey, onOpen, onPreview, switchSet, onRandom, onNavigate, enabled]);
 
   return { selectedKey, setSelectedKey, select, setColumns, scrollRequest };
 }

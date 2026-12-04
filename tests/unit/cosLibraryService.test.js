@@ -285,7 +285,14 @@ describe('CosLibraryService', () => {
     expect(refreshed.images[0]).toMatchObject({ path: imagePath, mtimeMs: fs.statSync(imagePath).mtimeMs });
     expect(refreshed.images[0].lastModified).not.toEqual(before.images[0].lastModified);
     expect(nextPage.images[0].name).toBe(path.join('nested', '02.jpg'));
+    expect(refreshed.snapshotRev).toEqual(expect.any(Number));
+    expect(nextPage.snapshotRev).toBe(refreshed.snapshotRev);
+    expect(before.snapshotRev).not.toBe(refreshed.snapshotRev);
     expect(service.getSet('set-one').imageCount).toBe(2);
+    service.invalidateMediaPath(imagePath);
+    const afterDelete = await service.getSetImagesPage('set-one', { locationId: refreshed.locationId });
+    expect(afterDelete.snapshotRev).not.toBe(refreshed.snapshotRev);
+    expect(afterDelete.images.map(image => image.name)).toEqual([path.join('nested', '02.jpg')]);
   });
 
   test('disambiguates configured roots that share the same folder name', async () => {

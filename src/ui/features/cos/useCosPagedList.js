@@ -16,60 +16,73 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const key = JSON.stringify(options);
-  const generation = useRef(0);
-  const revision = useRef(null);
+  const sessionRef = useRef(null);
 
   useEffect(() => {
-    let alive = true;
-    const currentGeneration = ++generation.current;
+    const session = { key, options: optionsRef.current, offset: 0, total: 0, flight: null };
+    sessionRef.current = session;
     setItems([]);
     setTotal(0);
     setLoading(true);
     setError('');
     // 切回已滚过多页的标签时，首个请求覆盖之前已加载的范围。
     const limit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0);
-    fetcher({ ...optionsRef.current, offset: 0, limit })
+    fetcher({ ...session.options, offset: 0, limit })
       .then((result) => {
-        if (!alive) return;
-        revision.current = result.orderInfo?.revision || null;
+        if (sessionRef.current !== session) return;
+        const firstPage = result.items || [];
+        session.revision = result.orderInfo?.revision ?? null;
+        session.offset = firstPage.length;
+        session.total = result.total || 0;
         setMetadata(result);
-        setItems(result.items || []);
-        setTotal(result.total || 0);
+        setItems(firstPage);
+        setTotal(session.total);
       })
       .catch((reason) => {
-        if (alive) setError(reason?.message || '加载失败');
+        if (sessionRef.current === session) setError(reason?.message || '加载失败');
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (sessionRef.current === session) setLoading(false);
       });
     return () => {
-      alive = false;
-      if (generation.current === currentGeneration) generation.current += 1;
+      if (sessionRef.current === session) sessionRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher, key, tick, scrollMemory]);
 
-  const loadMore = useCallback(() => {
-    setLoading((current) => {
-      if (current) return current;
-      return current;
-    });
-    if (loading || items.length >= total) return;
-    setLoading(true);
-    const currentGeneration = generation.current;
-    fetcher({ ...optionsRef.current, offset: items.length, limit: PAGE_SIZE })
-      .then((result) => {
-        if (generation.current !== currentGeneration) return;
-        if ((result.orderInfo?.revision || null) !== revision.current) { setTick(value => value + 1); return; }
-        setMetadata(result);
-        setItems((prev) => [...prev, ...(result.items || [])]);
-        setTotal(result.total || 0);
-      })
-      .catch((reason) => { if (generation.current === currentGeneration) setError(reason?.message || '加载失败'); })
-      .finally(() => { if (generation.current === currentGeneration) setLoading(false); });
-  }, [fetcher, items.length, total, loading]);
+  const reload = useCallback(() => {
+    sessionRef.current = null;
+    setTick(value => value + 1);
+  }, []);
 
-  const reload = useCallback(() => setTick((value) => value + 1), []);
+  const loadMore = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session || session.key !== key) return;
+    if (session.flight) return session.flight;
+    if (session.offset >= session.total) return;
+    setLoading(true);
+    setError('');
+    session.flight = Promise.resolve()
+      .then(() => fetcher({ ...session.options, offset: session.offset, limit: PAGE_SIZE }))
+      .then((result) => {
+        if (sessionRef.current !== session) return;
+        if ((result.orderInfo?.revision ?? null) !== session.revision) {
+          reload();
+          return;
+        }
+        const page = result.items || [];
+        session.offset += page.length;
+        session.total = page.length ? (result.total || 0) : session.offset;
+        setMetadata(result);
+        setItems(previous => [...previous, ...page]);
+        setTotal(session.total);
+      })
+      .catch((reason) => { if (sessionRef.current === session) setError(reason?.message || '加载失败'); })
+      .finally(() => {
+        session.flight = null;
+        if (sessionRef.current === session) setLoading(false);
+      });
+    return session.flight;
+  }, [fetcher, key, reload]);
 
   return { metadata, items, total, loading, error, loadMore, reload, hasMore: items.length < total };
 }

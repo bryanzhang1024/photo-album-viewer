@@ -1,3 +1,4 @@
+import { mockOrientationProbes, testImageUrl } from '../helpers/viewerOrientationMock';
 import React from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -175,27 +176,34 @@ describe('能力矩阵收尾', () => {
 
   test('R13 双页模式下前进按跨页步进', async () => {
     installMock(baseHandler);
-    const { container } = render(
-      <ImageViewer
-        images={[
-          { path: '/A/1.jpg', name: '1.jpg' },
-          { path: '/A/2.jpg', name: '2.jpg' },
-          { path: '/A/3.jpg', name: '3.jpg' },
-          { path: '/A/4.jpg', name: '4.jpg' }
-        ]}
-        initialIndex={0}
-        title="套图"
-        albumPath="/A"
-        albumName="套图"
-        onClose={jest.fn()}
-      />
-    );
+    window.electronAPI.getLocalImageUrl = testImageUrl;
+    const probe = mockOrientationProbes();
+    try {
+      const { container } = render(
+        <ImageViewer
+          images={[
+            { path: '/A/1.jpg', name: '1.jpg' },
+            { path: '/A/2.jpg', name: '2.jpg' },
+            { path: '/A/3.jpg', name: '3.jpg' },
+            { path: '/A/4.jpg', name: '4.jpg' }
+          ]}
+          initialIndex={0}
+          title="套图"
+          albumPath="/A"
+          albumName="套图"
+          onClose={jest.fn()}
+        />
+      );
 
-    await userEvent.keyboard('v');
-    expect(screen.getAllByText(/1–2 \/ 4/).length).toBeGreaterThan(0);
-    await userEvent.keyboard('{ArrowRight}');
-    await waitFor(() => expect(screen.getAllByText(/3–4 \/ 4/).length).toBeGreaterThan(0));
-    expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+      await userEvent.keyboard('v');
+      await probe.complete('1.jpg', '2.jpg', '3.jpg', '4.jpg');
+      expect(screen.getAllByText(/1–2 \/ 4/).length).toBeGreaterThan(0);
+      await userEvent.keyboard('{ArrowRight}');
+      await waitFor(() => expect(screen.getAllByText(/3–4 \/ 4/).length).toBeGreaterThan(0));
+      expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+    } finally {
+      probe.restore();
+    }
   });
 
   test('R16 全屏按钮调用系统全屏并在再次点击时退出', async () => {

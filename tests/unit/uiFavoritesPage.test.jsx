@@ -374,3 +374,57 @@ test('收藏页接受从备份恢复的较低版本，并重新显示失效标�
   });
   expect(await screen.findByText('位置已失效')).toBeVisible();
 });
+
+test('收藏单图框选可复制而不能批量丢废纸篓，关大图后只复制最后看过的图', async () => {
+  window.localStorage.clear();
+  installMock();
+  const images = Array.from({ length: 3 }, (_, index) => ({
+    id: `box-${index}`, path: `/box/${index}.jpg`, name: `box-${index}.jpg`, addedAt: 3 - index
+  }));
+  const invoke = window.electronAPI.invoke;
+  invoke.mockImplementation(async (channel, paths) => {
+    if (channel === 'load-favorites') return { ...DATA, images };
+    if (channel === 'copy-images-to-clipboard') return { success: true, count: paths.length };
+    return { success: true };
+  });
+  const spies = [
+    jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500),
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500),
+    jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0 })
+  ];
+  try {
+    render(<FavoritesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '单张图片 3' }));
+    const grid = screen.getByLabelText('文件网格');
+    const pointer = (target, type, x, y) => fireEvent(target, new MouseEvent(type, {
+      bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0
+    }));
+    pointer(grid, 'pointerdown', 3, 10);
+    pointer(window, 'pointermove', 490, 210);
+    pointer(window, 'pointerup', 490, 210);
+    expect(screen.getByText('已选 2 张')).toBeInTheDocument();
+    fireEvent.copy(grid);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('copy-images-to-clipboard', images.slice(0, 2).map(image => image.path)));
+    fireEvent.keyDown(grid, { key: 'Delete' });
+    expect(invoke).not.toHaveBeenCalledWith('trash-image', expect.anything());
+
+    // A new pointer gesture ends the drag's synthetic-click suppression.
+    pointer(grid, 'pointerdown', 3, 10);
+    pointer(window, 'pointerup', 3, 10);
+    screen.getByRole('combobox', { name: '排序' }).focus();
+    fireEvent.click(screen.getByText('box-0.jpg'));
+    const viewer = await screen.findByRole('dialog', { name: '大图查看器' });
+    fireEvent.keyDown(viewer, { key: 'ArrowRight' });
+    fireEvent.keyDown(viewer, { key: 'ArrowRight' });
+    expect(within(viewer).getByAltText('box-2.jpg')).toBeInTheDocument();
+    fireEvent.contextMenu(viewer);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(grid).toHaveFocus();
+    expect(grid.querySelector('.grid-card.selected')).toHaveAttribute('data-key', 'box-2');
+    expect(grid.querySelectorAll('.grid-card.selected')).toHaveLength(1);
+    fireEvent.copy(grid);
+    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('copy-images-to-clipboard', [images[2].path]));
+  } finally {
+    spies.forEach(spy => spy.mockRestore());
+  }
+});

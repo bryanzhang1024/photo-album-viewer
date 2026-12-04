@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { gridRows } from '../components/gridRows';
 import { useHasOverlay } from './useUILayers';
 import { isEditable, isHandledKey, isKeyboardControl, isPlainKey } from './interactionKeys';
 
@@ -9,7 +10,7 @@ export function useIgnoreSelectionKey() {
 }
 
 /** The page owns opening and scrolling; vertical moves use the rendered column count. */
-export function handleSelectionKey(event, { keys, columns = 1, selectedKey, onSelect, onOpen, onPreview, onNavigate }) {
+export function handleSelectionKey(event, { keys, columns = 1, sectionIndex, selectedKey, onSelect, onOpen, onPreview, onNavigate }) {
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   const { key } = event;
   if (key === 'Enter' || key === ' ') {
@@ -35,6 +36,14 @@ export function handleSelectionKey(event, { keys, columns = 1, selectedKey, onSe
   if (!home && !end) {
     const current = keys.indexOf(selectedKey);
     next = current < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, current + step));
+    if (current >= 0 && !horizontal && sectionIndex != null) {
+      const { rows, rowStart, rowEnd, rowForIndex } = gridRows(keys.length, columns, sectionIndex);
+      const row = rowForIndex(current);
+      const targetRow = row + (up ? -1 : 1);
+      next = targetRow < 0 || targetRow >= rows
+        ? current
+        : Math.min(rowEnd(targetRow) - 1, rowStart(targetRow) + current - rowStart(row));
+    }
   }
   onSelect(keys[next], next);
   return true;

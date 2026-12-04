@@ -73,6 +73,9 @@ export default function CosSetAlbumPage({
   const boundCopy = useRef(null);
   const generationRef = useRef(0);
   const loadingMoreRef = useRef(null);
+  const reloadGeneration = useRef(null);
+  const imageSnapshot = useRef(null);
+  const randomPhotoRequest = useRef(null);
   const batchInProgress = useRef(false);
 
   const fetchPage = useCallback((offset, limit = PAGE_SIZE, force = false, refreshIfMissing = true) => {
@@ -89,35 +92,69 @@ export default function CosSetAlbumPage({
     });
   }, [setId, sort.field, sort.direction, searchQuery]);
 
+  const readImages = useCallback(async (generation, requestedCount, {
+    prefix = null, firstLimit = PAGE_SIZE, force = false, refreshIfMissing = true
+  } = {}) => {
+    let images = prefix ? [...prefix.images] : [];
+    let snapshotRev = prefix?.snapshotRev;
+    let locationId = prefix?.locationId;
+    let record;
+    let restarts = 0;
+    let page;
+    do {
+      const offset = images.length;
+      let limit = firstLimit;
+      if (offset) limit = prefix && !restarts ? PAGE_SIZE : requestedCount() - offset;
+      page = await fetchPage(offset, limit, !offset && !restarts && force, refreshIfMissing);
+      if (generationRef.current !== generation) return null;
+      if (page?.success === false) throw new Error(page.error || '套图目录当前不可用');
+      if (offset && page?.snapshotRev !== snapshotRev) {
+        // Never append an offset from an older snapshot. Read the entire needed prefix again.
+        if (++restarts > 3) throw new Error('套图正在变化，请重试');
+        firstLimit = Math.max(firstLimit, images.length, requestedCount());
+        images = [];
+        continue;
+      }
+      if (!offset) {
+        snapshotRev = page?.snapshotRev;
+        locationId = page?.locationId;
+        if (locationId) boundCopy.current = { setId, locationId };
+        record = page?.set;
+      }
+      const entries = page?.images || [];
+      images.push(...entries);
+      if (!page?.hasMore || !entries.length || images.length >= requestedCount()) break;
+    } while (true);
+    return {
+      images, snapshotRev, locationId, record,
+      total: page?.totalCount || 0,
+      hasMore: Boolean(page?.hasMore && page.images?.length)
+    };
+  }, [fetchPage, setId]);
+
+  const applyImages = useCallback((snapshot) => {
+    imageSnapshot.current = snapshot;
+    setImages(snapshot.images);
+    setTotal(snapshot.total);
+    setHasMore(snapshot.hasMore);
+  }, []);
+
   const reloadImages = useCallback(async (limit, force = false, refreshIfMissing = true) => {
     const generation = ++generationRef.current;
     if (force) manualRefreshRef.current = generation;
+    reloadGeneration.current = generation;
     loadingMoreRef.current = null;
     setLoading(true);
     setError('');
     try {
-      let page = await fetchPage(0, limit, force, refreshIfMissing);
-      if (generationRef.current !== generation) return;
-      if (page?.success === false) throw new Error(page.error || '套图目录当前不可用');
-      const locationId = page?.locationId;
-      if (locationId) boundCopy.current = { setId, locationId };
-      const setRecord = page?.set;
-      const loaded = [...(page?.images || [])];
-      // The service caps a single response; retain the prefix already loaded by the viewer.
-      while (page?.hasMore && loaded.length < limit && generationRef.current === generation) {
-        page = await fetchPage(loaded.length, limit - loaded.length);
-        if (page?.success === false) throw new Error(page.error || '套图目录当前不可用');
-        if (!page?.images?.length) break;
-        loaded.push(...page.images);
-      }
-      if (generationRef.current !== generation) return;
-      setImages(loaded);
-      setTotal(page?.totalCount || 0);
-      setHasMore(Boolean(page?.hasMore));
-      const record = setRecord ?? await getSet(setId, locationId).catch(() => null);
+      const snapshot = await readImages(generation, () => limit, { firstLimit: limit, force, refreshIfMissing });
+      if (!snapshot || generationRef.current !== generation) return;
+      applyImages(snapshot);
+      const record = snapshot.record ?? await getSet(setId, snapshot.locationId).catch(() => null);
       if (generationRef.current === generation) setSet(record);
     } catch (reason) {
       if (generationRef.current === generation) {
+        imageSnapshot.current = null;
         setImages([]);
         setTotal(0);
         setHasMore(false);
@@ -125,12 +162,14 @@ export default function CosSetAlbumPage({
       }
     } finally {
       if (manualRefreshRef.current === generation) manualRefreshRef.current = null;
+      if (reloadGeneration.current === generation) reloadGeneration.current = null;
       if (generationRef.current === generation) setLoading(false);
     }
-  }, [fetchPage, setId]);
+  }, [applyImages, readImages, setId]);
 
   const initialLimit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0);
   useEffect(() => {
+    imageSnapshot.current = null;
     setImages([]);
     setTotal(0);
     setHasMore(false);
@@ -194,46 +233,60 @@ export default function CosSetAlbumPage({
     });
   };
 
-  const loadMore = useCallback((target = images.length) => {
+  const loadMore = useCallback((target = imageSnapshot.current?.images.length) => {
     const active = loadingMoreRef.current;
     if (active) {
       active.target = Math.max(active.target, target);
       return active.promise;
     }
-    if (loading || !hasMore || batchInProgress.current) return false;
+    const generation = generationRef.current;
+    const prefix = imageSnapshot.current;
+    if (!prefix || reloadGeneration.current === generation || batchInProgress.current) return false;
+    if (target < prefix.images.length) return prefix;
+    if (!prefix.hasMore) return false;
+
     const request = { target };
     loadingMoreRef.current = request;
-    const generation = generationRef.current;
     setLoading(true);
-    setError('');
     request.promise = (async () => {
-      const loaded = [];
-      let page;
       try {
-        do {
-          page = await fetchPage(images.length + loaded.length);
-          if (generationRef.current !== generation) return false;
-          if (page?.success === false) throw new Error(page.error || '加载失败');
-          if (!page?.images?.length) break;
-          loaded.push(...page.images);
-        } while (page.hasMore && images.length + loaded.length <= request.target);
-
-        setImages((prev) => [...prev, ...loaded]);
-        setTotal(page?.totalCount || 0);
-        setHasMore(Boolean(page?.hasMore && page.images?.length));
-        return true;
-      } catch (reason) {
-        if (generationRef.current === generation) setError(reason?.message || '加载失败');
+        const snapshot = await readImages(generation, () => request.target + 1, { prefix });
+        if (!snapshot || generationRef.current !== generation) return false;
+        applyImages(snapshot);
+        setError('');
+        if (snapshot.record) setSet(snapshot.record);
+        return snapshot;
+      } catch {
+        // The initiating surface owns the feedback (grid or viewer).
         return false;
       } finally {
-        if (generationRef.current === generation) {
+        if (loadingMoreRef.current === request) {
           loadingMoreRef.current = null;
           setLoading(false);
         }
       }
     })();
     return request.promise;
-  }, [loading, hasMore, fetchPage, images.length]);
+  }, [applyImages, readImages]);
+
+  const loadMoreInGrid = useCallback(async () => {
+    const generation = generationRef.current;
+    if (!imageSnapshot.current?.hasMore || reloadGeneration.current === generation || batchInProgress.current) return;
+    if (!await loadMore() && generationRef.current === generation && !batchInProgress.current) {
+      setError('加载后续图片失败，请刷新后重试');
+    }
+  }, [loadMore]);
+
+  const openRandomPhoto = async () => {
+    const generation = generationRef.current;
+    const request = {};
+    randomPhotoRequest.current = request;
+    const target = Math.floor(Math.random() * total);
+    const snapshot = target < images.length ? imageSnapshot.current : await loadMore(target);
+    if (generationRef.current !== generation || randomPhotoRequest.current !== request) return;
+    if (snapshot?.images.length) setViewerIndex(Math.min(target, snapshot.images.length - 1));
+    else if (!batchInProgress.current) setError('加载随机图片失败，请刷新后重试');
+  };
 
   const title = set?.displayName || setName || '套图';
   const countText = loading && images.length === 0
@@ -259,14 +312,20 @@ export default function CosSetAlbumPage({
   const albumFavorited = albumEntry ? isAlbumFavorited(albumEntry.path, albumEntry.cosSetId) : false;
   const albumPath = albumEntry?.path || '';
 
-  const openPhoto = useCallback((card) => setViewerIndex(card.payload.index), []);
+  const openPhoto = useCallback((card) => {
+    randomPhotoRequest.current = null;
+    setViewerIndex(card.payload.index);
+  }, []);
   const { selectedKey, setSelectedKey, select, setColumns, scrollRequest } = useGridSelection({
     items: cards,
     enabled: !viewerOpen && !menu && !error,
     onOpen: openPhoto,
     onPreview: openPhoto,
-    onRandom: () => setViewerIndex(Math.floor(Math.random() * images.length)),
-    onNavigate: () => multi.clear(),
+    onRandom: openRandomPhoto,
+    onNavigate: () => {
+      randomPhotoRequest.current = null;
+      multi.clear();
+    },
     switchSet: goRelative
   });
   const multi = useImageMultiSelection({
@@ -301,10 +360,15 @@ export default function CosSetAlbumPage({
     const deleted = new Set(paths);
     generationRef.current += 1;
     loadingMoreRef.current = null;
-    setImages((previous) => previous.filter((image) => !deleted.has(image.path)));
-    setTotal((value) => Math.max(0, value - deleted.size));
+    if (imageSnapshot.current) {
+      applyImages({
+        ...imageSnapshot.current,
+        images: imageSnapshot.current.images.filter(image => !deleted.has(image.path)),
+        total: Math.max(0, imageSnapshot.current.total - deleted.size)
+      });
+    }
     setLoading(false);
-  }, []);
+  }, [applyImages]);
 
   const selectedPhotos = multi.actionItems;
   const trashPhotos = async (photos) => {
@@ -352,13 +416,12 @@ export default function CosSetAlbumPage({
     if (viewerOpen || menu || selectedPhotos.length === 0) return undefined;
     const onKey = (event) => {
       if (!isTrashKey(event) || ignoreSelectionKey(event)) return;
-      if (multi.selectedKeys.size && !document.activeElement?.closest?.('.image-selection-grid')) return;
       event.preventDefault();
       if (!event.repeat) void trashPhotos(selectedPhotos);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [ignoreSelectionKey, menu, multi.selectedKeys.size, selectedPhotos, trashPhotos, viewerOpen]);
+  }, [ignoreSelectionKey, menu, selectedPhotos, trashPhotos, viewerOpen]);
 
   const viewKind = origin?.viewKind || 'all';
   const fromFavorites = viewKind === 'favorites';
@@ -486,7 +549,7 @@ export default function CosSetAlbumPage({
         onCrumbClick={handleCrumbClick}
       />
       <div className="folder-body">
-        {error ? <div className="folder-state error">{error}</div> : null}
+        {!viewerOpen && error ? <div className="folder-state error">{error}</div> : null}
         {!error && cards.length === 0 ? (
           <div className="folder-state">
             {loading ? '读取中…' : (searchQuery ? `没有找到「${searchQuery}」` : '这套图里没有照片')}
@@ -499,9 +562,9 @@ export default function CosSetAlbumPage({
             scrollToIndex={scrollRequest}
             selection={{ ...multi, clear: () => { multi.clear(); setSelectedKey(''); } }}
             minItemWidth={minItemWidth}
-            hasMore={hasMore && !error}
+            hasMore={hasMore && !error && !viewerOpen}
             loadingMore={loading}
-            onLoadMore={loadMore}
+            onLoadMore={loadMoreInGrid}
             renderItem={(card, width, coverHeight) => {
               const image = card.payload.image;
               const imageEntry = {

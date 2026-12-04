@@ -122,6 +122,21 @@ body.viewer-open {
   pointer-events: none;
 }
 
+.viewer-page-error {
+  position: absolute;
+  bottom: 64px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #222226;
+  color: var(--text);
+}
+
+.viewer-page-error .btn-primary { margin-top: 0; }
+
 .viewer-nav {
   position: absolute;
   top: 50%;

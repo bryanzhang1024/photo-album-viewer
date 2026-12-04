@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
@@ -110,4 +110,29 @@ describe('网格与卡片一致性（S1）', () => {
     expect(card.querySelector('.grid-card-name').textContent).toBe('流萤');
     expect(card.querySelector('.grid-card-meta').textContent).toBe('8 张');
   });
+});
+
+test('署名列表的上下方向键按分段后的真实行移动，短行取最近列', async () => {
+  window.localStorage.clear();
+  const items = Array.from({ length: 7 }, (_, index) => ({ id: String(index), displayName: `作品${index}`, imageCount: 8 }));
+  installMock(channel => channel === 'cos-list-sets'
+    ? { items, total: items.length, orderInfo: { knownCount: 4, unknownCount: 3 } }
+    : base(channel));
+  const width = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(530);
+  try {
+    const { container } = render(<CosSetListPage viewKind="cosers" entity={{ id: 'coser:visual', name: '署名' }} />);
+    await screen.findByText('未编号 3 套');
+    const grid = screen.getByLabelText('文件网格');
+    expect(container.querySelectorAll('.vg-row')[1]).toHaveTextContent('作品3');
+    const press = key => fireEvent.keyDown(grid, { key });
+    ['Home', 'ArrowRight', 'ArrowRight', 'ArrowDown'].forEach(press);
+    expect(screen.getByText('作品3').closest('.grid-card')).toHaveClass('selected');
+    press('ArrowDown');
+    expect(screen.getByText('作品4').closest('.grid-card')).toHaveClass('selected');
+    press('ArrowRight');
+    press('ArrowUp');
+    expect(screen.getByText('作品3').closest('.grid-card')).toHaveClass('selected');
+  } finally {
+    width.mockRestore();
+  }
 });
