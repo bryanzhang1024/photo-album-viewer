@@ -420,6 +420,7 @@ export default function CosSetAlbumPage({
             className={`icon-button${fit ? ' active' : ''}`}
             type="button"
             aria-label="完整显示"
+            title={fit ? '完整显示（点击切换为铺满裁切）' : '完整显示'}
             aria-pressed={fit}
             onClick={() => setFit(!fit)}
           >

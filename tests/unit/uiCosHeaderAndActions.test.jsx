@@ -185,7 +185,13 @@ describe('Cos 页头与操作（S2/S3）', () => {
 
     await screen.findByText('001.jpg');
     expect(screen.getByRole('button', { name: '收藏这个套图' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '完整显示' })).toBeInTheDocument();
+    const fit = screen.getByRole('button', { name: '完整显示' });
+    const cover = container.querySelector('.grid-card-cover');
+    expect(fit).toHaveAttribute('title', '完整显示');
+    expect(cover).not.toHaveClass('contain');
+    await userEvent.click(fit);
+    expect(fit).toHaveAttribute('title', '完整显示（点击切换为铺满裁切）');
+    expect(cover).toHaveClass('contain');
     expect(screen.getByRole('combobox', { name: '排序' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: '缩略图大小' })).toBeInTheDocument();
 

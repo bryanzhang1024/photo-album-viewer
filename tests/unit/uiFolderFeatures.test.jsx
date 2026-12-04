@@ -53,8 +53,8 @@ function installMock({ data = snapshot(), files = [], favorites = { folders: [],
   return { calls };
 }
 
-function renderPage(extra = {}) {
-  return render(
+function folderPage(extra = {}) {
+  return (
     <FolderPage
       source={SOURCE}
       relativePath=""
@@ -67,6 +67,50 @@ function renderPage(extra = {}) {
     />
   );
 }
+
+function renderPage(extra = {}) {
+  return render(folderPage(extra));
+}
+
+describe('文件夹页 · 完整显示', () => {
+  beforeEach(() => window.localStorage.clear());
+
+  test('按钮提示切换效果，只让图片卡片完整显示', async () => {
+    installMock({ data: snapshot({ folders: ['套图一'], images: ['1.jpg'] }) });
+    renderPage();
+
+    const imageCover = (await screen.findByText('1.jpg')).closest('.grid-card').querySelector('.grid-card-cover');
+    const folderCover = screen.getByText('套图一').closest('.grid-card').querySelector('.grid-card-cover');
+    const fit = screen.getByRole('button', { name: '完整显示' });
+    expect(imageCover).not.toHaveClass('contain');
+    expect(fit).toHaveAttribute('title', '完整显示');
+
+    await userEvent.click(fit);
+    expect(fit).toHaveAttribute('aria-pressed', 'true');
+    expect(fit).toHaveAttribute('title', '完整显示（点击切换为铺满裁切）');
+    expect(imageCover).toHaveClass('contain');
+    expect(folderCover).not.toHaveClass('contain');
+  });
+
+  test('不卸载页面时，切换目录或来源会恢复各自的完整显示偏好', async () => {
+    installMock({ data: snapshot({ images: ['1.jpg'] }) });
+    const otherSource = { sourceId: 'src_b', label: 'B-库', rootPath: '/B' };
+    window.localStorage.setItem('pav.fit.v1:src_b:', '1');
+    const { rerender } = renderPage();
+    const fitButton = () => screen.findByRole('button', { name: '完整显示' });
+    await userEvent.click(await fitButton());
+
+    rerender(folderPage({ relativePath: '另一个目录' }));
+    expect(await fitButton()).toHaveAttribute('aria-pressed', 'false');
+
+    rerender(folderPage({ source: otherSource }));
+    expect(await fitButton()).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(await fitButton());
+
+    rerender(folderPage());
+    expect(await fitButton()).toHaveAttribute('aria-pressed', 'true');
+  });
+});
 
 describe('文件夹页 · 收藏入口', () => {
   beforeEach(() => window.localStorage.clear());

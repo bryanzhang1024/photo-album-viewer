@@ -122,6 +122,15 @@
   display: block;
 }
 
+/* 网格「完整显示」模式：不裁切，按原比例放进卡片 */
+.grid-card-cover.contain {
+  background: var(--canvas);
+}
+
+.grid-card-cover.contain .thumb {
+  object-fit: contain;
+}
+
 .thumb-empty {
   display: grid;
   place-items: center;
