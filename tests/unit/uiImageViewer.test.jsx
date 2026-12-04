@@ -1,3 +1,4 @@
+import { mockOrientationProbes, testImageUrl } from '../helpers/viewerOrientationMock';
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
@@ -12,15 +13,18 @@ const IMAGES = [
   { path: '/A/a/3.jpg', name: '3.jpg', size: 4096, mtimeMs: 0 }
 ];
 
-function renderViewer(onClose = jest.fn(), images = IMAGES) {
+function renderViewer(onClose = jest.fn(), images = IMAGES, props = {}) {
   window.electronAPI = {
     platform: 'darwin',
+    ...(activeOrientationProbe && {
+      getLocalImageUrl: testImageUrl
+    }),
     invoke: jest.fn(async (channel) => {
       if (channel === 'load-favorites') return { ok: true, data: { folders: [], albums: [], images: [] } };
       return { ok: true, data: {} };
     })
   };
-  render(
+  const view = render(
     <ImageViewer
       images={images}
       initialIndex={0}
@@ -28,9 +32,10 @@ function renderViewer(onClose = jest.fn(), images = IMAGES) {
       albumPath="/A/a"
       albumName="套图"
       onClose={onClose}
+      {...props}
     />
   );
-  return onClose;
+  return { ...view, onClose };
 }
 
 test('the local-image URL changes when a replacement at the same path has a different size', () => {
@@ -162,7 +167,7 @@ describe('查看器 · 慢图过渡期', () => {
 
 describe('查看器 · Esc 分层与输入', () => {
   test('Esc 三级：先关信息面板，再关查看器', async () => {
-    const onClose = renderViewer();
+    const { onClose } = renderViewer();
 
     await userEvent.click(screen.getByRole('button', { name: '图片信息' }));
     expect(screen.getByRole('button', { name: '图片信息' })).toHaveAttribute('aria-pressed', 'true');
@@ -189,7 +194,7 @@ describe('查看器 · Esc 分层与输入', () => {
   });
 
   test('右键关闭查看器', async () => {
-    const onClose = renderViewer();
+    const { onClose } = renderViewer();
     fireEvent.contextMenu(screen.getByRole('dialog', { name: '大图查看器' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -236,8 +241,10 @@ describe('查看器 · Esc 分层与输入', () => {
   });
 
   test('V 切换双页，标题显示跨页序号', async () => {
+    const probe = prepareOrientationProbes();
     renderViewer();
     await userEvent.keyboard('v');
+    await probe.complete('1.jpg', '2.jpg');
 
     const title = screen.getByText(/1–2 \/ 3/);
     expect(title).toBeInTheDocument();
@@ -250,8 +257,11 @@ describe('查看器 · Esc 分层与输入', () => {
     const images = Array.from({ length: count }, (_, index) => ({
       path: `/A/a/${index + 1}.jpg`, name: `${index + 1}.jpg`
     }));
+    const probe = prepareOrientationProbes();
     renderViewer(jest.fn(), images);
-    await userEvent.keyboard('v{ArrowLeft}');
+    await userEvent.keyboard('v');
+    await probe.complete(...images.map(image => image.name));
+    await userEvent.keyboard('{ArrowLeft}');
     expect(screen.getByText(`· ${lastSpread}`)).toBeInTheDocument();
     await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByText(`· 1–2 / ${count}`)).toBeInTheDocument();
@@ -437,7 +447,7 @@ describe('查看器 · Esc 分层与输入', () => {
   });
 
   test('裸 Backspace 不关闭或删除，Del 和 ⌘⌫ 确认一次且不误关', async () => {
-    const onClose = renderViewer();
+    const { onClose } = renderViewer();
     const confirm = mockConfirmDialog().mockResolvedValue(false);
     await userEvent.keyboard('{Backspace}');
     fireEvent.keyDown(document.activeElement, { key: 'Delete', repeat: true });
@@ -615,4 +625,102 @@ describe('查看器 · 单击逐级放大与双击实际像素', () => {
     fireEvent.click(screen.getByRole('button', { name: '缩小' }));
     expect(zoomText()).toBe('100%');
   });
+});
+
+let activeOrientationProbe;
+const prepareOrientationProbes = dimensions => {
+  activeOrientationProbe = mockOrientationProbes(dimensions);
+  return activeOrientationProbe;
+};
+
+afterEach(() => {
+  activeOrientationProbe?.restore();
+  activeOrientationProbe = null;
+  window.localStorage.clear();
+});
+
+test('双页只配对方向已确认的图片，走过单双页后可原样翻回', async () => {
+  const probe = prepareOrientationProbes();
+  const images = [...IMAGES, { path: '/A/a/4.jpg', name: '4.jpg' }];
+  const { container } = renderViewer(jest.fn(), images);
+  const right = () => container.querySelector('[data-viewer-page="right"] img');
+  const press = key => fireEvent.keyDown(window, { key });
+  press('v');
+  expect(right()).toBeNull();
+  await probe.complete('1.jpg');
+  expect(right()).toBeNull();
+
+  press('ArrowRight');
+  await probe.complete('2.jpg', '3.jpg', '4.jpg');
+  expect(right()).toHaveAttribute('alt', '3.jpg');
+  press('ArrowRight');
+  expect(screen.getByAltText('4.jpg')).toBeInTheDocument();
+  press('ArrowLeft');
+  expect(right()).toHaveAttribute('alt', '3.jpg');
+  press('ArrowLeft');
+  expect(screen.getByAltText('1.jpg')).toBeInTheDocument();
+  expect(right()).toBeNull();
+  press('ArrowRight');
+  expect(screen.getByAltText('2.jpg')).toBeInTheDocument();
+  expect(right()).toHaveAttribute('alt', '3.jpg');
+});
+
+test('双页判断自动旋转后的显示方向，而不是文件原始宽高', async () => {
+  const probe = prepareOrientationProbes({ '2.jpg': [1000, 1000] });
+  window.localStorage.setItem('photoViewerSettings', JSON.stringify({ autoRotateVerticalImages: true }));
+  const { container } = renderViewer();
+  fireEvent.keyDown(window, { key: 'v' });
+  await probe.complete('1.jpg', '2.jpg');
+  expect(container.querySelector('[data-viewer-page="right"]')).toBeNull();
+  expect(container.querySelector('.viewer-image').style.transform).toContain('rotate(90deg)');
+});
+
+test.each(['false', 'reject'])('查看器内直接提示翻页加载失败（%s），重试后到下一张', async failure => {
+  const loadMore = jest.fn();
+  if (failure === 'false') loadMore.mockResolvedValueOnce(false);
+  else loadMore.mockRejectedValueOnce(new Error('offline'));
+  loadMore.mockResolvedValue(true);
+  const props = { totalCount: IMAGES.length, hasMore: true, onLoadMore: loadMore };
+  const { rerender } = renderViewer(jest.fn(), IMAGES.slice(0, 1), props);
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  expect(await screen.findByRole('alert')).toHaveTextContent('加载后续图片失败');
+  expect(screen.getByAltText('1.jpg')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(loadMore.mock.calls).toEqual([[1], [1]]);
+  rerender(<ImageViewer images={IMAGES} {...props} hasMore={false} />);
+  expect(screen.getByAltText('2.jpg')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('从已访问过的双页正向进入同一目标，再后退使用最近的实际跨页步长', async () => {
+  const probe = prepareOrientationProbes();
+  renderViewer();
+  const press = key => fireEvent.keyDown(window, { key });
+  const random = jest.spyOn(Math, 'random');
+  try {
+    press('v');
+    await probe.complete('1.jpg', '2.jpg');
+    random.mockReturnValue(0);
+    press('r'); // 1 -> 2; 3 has no confirmed orientation yet.
+    press('ArrowRight'); // 2 -> 3 as a single page.
+    await probe.complete('3.jpg');
+    press('r'); // 3 -> 1.
+    press('ArrowRight'); // 1–2 -> 3.
+    press('ArrowLeft'); // Return to 1–2, not the older one-page predecessor.
+    expect(screen.getByText('· 1–2 / 3')).toBeInTheDocument();
+  } finally {
+    random.mockRestore();
+  }
+});
+
+test('重试时目标已由刷新补齐，直接翻过去而不再请求旧页', async () => {
+  const onLoadMore = jest.fn().mockResolvedValue(false);
+  const props = { totalCount: IMAGES.length, hasMore: true, onLoadMore };
+  const { rerender } = renderViewer(jest.fn(), IMAGES.slice(0, 1), props);
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  await screen.findByRole('alert');
+  rerender(<ImageViewer images={IMAGES} {...props} hasMore={false} />);
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(screen.getByAltText('2.jpg')).toBeInTheDocument();
+  expect(onLoadMore).toHaveBeenCalledTimes(1);
 });

@@ -7,6 +7,9 @@ const OVERSCAN = 6;
 export default function FavoritesList({ items, columns, sort, onSort, jump, renderRow }) {
   const ref = useRef(null);
   const completedJump = useRef(null);
+  useLayoutEffect(() => {
+    if (jump?.focus) ref.current?.focus({ preventScroll: true });
+  }, [jump]);
   const [height, setHeight] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const offsetForIndex = index => index * ROW_HEIGHT;

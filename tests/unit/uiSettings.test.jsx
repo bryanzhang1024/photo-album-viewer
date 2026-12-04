@@ -1,3 +1,4 @@
+import { mockOrientationProbes, testImageUrl } from '../helpers/viewerOrientationMock';
 import React from 'react';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -31,23 +32,30 @@ describe('设置真的生效', () => {
     expect(screen.queryByText('套图一')).not.toBeInTheDocument();
   });
 
-  test('默认双页：查看器一打开就是双页', () => {
+  test('默认双页：不用按 V，方向确认后自动配对', async () => {
     setSettings({ defaultDualPageViewer: true });
-    render(
-      <ImageViewer
-        images={[
-          { path: '/A/1.jpg', name: '1.jpg' },
-          { path: '/A/2.jpg', name: '2.jpg' },
-          { path: '/A/3.jpg', name: '3.jpg' }
-        ]}
-        initialIndex={0}
-        title="套图"
-        albumPath="/A"
-        albumName="套图"
-        onClose={jest.fn()}
-      />
-    );
-    expect(screen.getByText(/1–2 \/ 3/)).toBeInTheDocument();
+    window.electronAPI.getLocalImageUrl = testImageUrl;
+    const probe = mockOrientationProbes();
+    try {
+      render(
+        <ImageViewer
+          images={[
+            { path: '/A/1.jpg', name: '1.jpg' },
+            { path: '/A/2.jpg', name: '2.jpg' },
+            { path: '/A/3.jpg', name: '3.jpg' }
+          ]}
+          initialIndex={0}
+          title="套图"
+          albumPath="/A"
+          albumName="套图"
+          onClose={jest.fn()}
+        />
+      );
+      await probe.complete('1.jpg', '2.jpg');
+      expect(screen.getByText(/1–2 \/ 3/)).toBeInTheDocument();
+    } finally {
+      probe.restore();
+    }
   });
 
   test('旧方向设置不影响自动右旋和 Q/E 的物理方向', async () => {

@@ -262,3 +262,76 @@ test('Cos End 可滚到未挂载的照片，Space 预览后恢复最后看的选
   expect((await screen.findByText('1.jpg')).closest('.grid-card')).toHaveClass('selected');
   expect(grid.scrollTop).toBeLessThanOrEqual(16);
 });
+
+test('Cos 在网格外的非输入控件仍能用 Del 删除多选', async () => {
+  const photos = makeImages(3);
+  const api = setup(photos);
+  mockConfirmDialog().mockResolvedValue(true);
+  await screen.findByText('1.jpg');
+  selectPhotos('1.jpg', '2.jpg');
+  const outside = screen.getByRole('button', { name: 'Cos 图库' });
+  outside.focus();
+  expect(outside).toHaveFocus();
+  fireEvent.keyDown(outside, { key: 'Delete' });
+  await waitFor(() => expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([
+    ['trash-image', photos[0].path], ['trash-image', photos[1].path]
+  ]));
+});
+
+test('Cos 分页期间前缀删图时从头重读，不跳过移动到旧 offset 之前的照片', async () => {
+  const photos = makeImages(122);
+  let reads = 0;
+  const api = setup([], {
+    'cos-get-set-images': (id, { offset, limit }) => {
+      const snapshot = reads++ === 0 ? photos : photos.slice(1);
+      return {
+        snapshotRev: reads === 1 ? 1 : 2, images: snapshot.slice(offset, offset + limit),
+        totalCount: snapshot.length, hasMore: offset + limit < snapshot.length
+      };
+    }
+  });
+  await screen.findByText('1.jpg');
+  fireEvent.keyDown(window, { key: 'End' });
+  fireEvent.keyDown(window, { key: 'Enter' });
+  const viewer = within(screen.getByRole('dialog', { name: '大图查看器' }));
+  expect(viewer.getByAltText('120.jpg')).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  expect(await viewer.findByAltText('121.jpg')).toBeInTheDocument();
+  expect(api.invoke.mock.calls.filter(([channel]) => channel === 'cos-get-set-images')
+    .map(([, , { offset }]) => offset)).toEqual([0, 120, 0]);
+});
+
+test('Cos 网格 R 可打开尚未加载的随机照片', async () => {
+  const api = setup(makeImages(300));
+  await screen.findByText('1.jpg');
+  jest.spyOn(Math, 'random').mockReturnValue(0.999);
+  fireEvent.keyDown(window, { key: 'r' });
+  const viewer = within(await screen.findByRole('dialog', { name: '大图查看器' }));
+  expect(viewer.getByAltText('300.jpg')).toBeInTheDocument();
+  expect(api.invoke.mock.calls.filter(([channel]) => channel === 'cos-get-set-images')
+    .map(([, , { offset }]) => offset)).toEqual([0, 120, 240]);
+});
+
+test('Cos 查看器翻页失败不把错误塞到底层网格，重试后继续留在查看器', async () => {
+  const photos = makeImages(122);
+  let failAppend = true;
+  setup([], {
+    'cos-get-set-images': (id, { offset, limit }) => {
+      if (offset && failAppend) {
+        failAppend = false;
+        return { success: false, error: '临时读取失败' };
+      }
+      return { images: photos.slice(offset, offset + limit), totalCount: photos.length, hasMore: offset + limit < photos.length };
+    }
+  });
+  await screen.findByText('1.jpg');
+  fireEvent.keyDown(window, { key: 'End' });
+  fireEvent.keyDown(window, { key: 'Enter' });
+  const viewer = within(screen.getByRole('dialog', { name: '大图查看器' }));
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  expect(await viewer.findByRole('alert')).toHaveTextContent('加载后续图片失败');
+  expect(document.querySelector('.folder-state.error')).toBeNull();
+  fireEvent.click(viewer.getByRole('button', { name: '重试' }));
+  expect(await viewer.findByAltText('121.jpg')).toBeInTheDocument();
+  expect(viewer.queryByRole('alert')).not.toBeInTheDocument();
+});

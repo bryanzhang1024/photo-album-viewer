@@ -2,6 +2,7 @@ import { useHasOverlay } from '../hooks/useUILayers';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isHandledKey } from '../hooks/interactionKeys';
 import useScrollMemory from '../hooks/useScrollMemory';
+import { gridRows } from './gridRows';
 import './card.css';
 
 const PAD_X = 22;
@@ -66,11 +67,7 @@ export default function VirtualGrid({
   const itemWidth = columns > 0 ? Math.max(0, (innerWidth - gapX * (columns - 1)) / columns) : minItemWidth;
   const coverHeight = (itemWidth * 4) / 3;
   const rowHeight = coverHeight + textHeight + gapY;
-  const boundary = Number.isInteger(sectionBoundary?.index) && sectionBoundary.index >= 0 && sectionBoundary.index < items.length ? sectionBoundary.index : null;
-  const splitRows = boundary === null ? 0 : Math.ceil(boundary / columns);
-  const rows = boundary === null ? Math.ceil(items.length / columns) : splitRows + Math.ceil((items.length - boundary) / columns);
-  const rowStart = row => boundary !== null && row >= splitRows ? boundary + (row - splitRows) * columns : row * columns;
-  const rowForIndex = index => boundary !== null && index >= boundary ? splitRows + Math.floor((index - boundary) / columns) : Math.floor(index / columns);
+  const { boundary, splitRows, rows, rowStart, rowEnd, rowForIndex } = gridRows(items.length, columns, sectionBoundary?.index);
   const rowTop = row => PAD_TOP + row * rowHeight + (boundary !== null && row >= splitRows ? 30 : 0);
   const rowAtOffset = top => Math.max(0, Math.floor((top - PAD_TOP - (boundary !== null && top >= PAD_TOP + splitRows * rowHeight ? 30 : 0)) / rowHeight));
   const totalHeight = rows * rowHeight + PAD_TOP + (boundary !== null ? 30 : 0);
@@ -100,6 +97,9 @@ export default function VirtualGrid({
     setScrollTop(el.scrollTop);
   }, [items, preservePositionScope, scrollTop, columns, rowHeight, boundary]);
   const completedJump = useRef(null);
+  useLayoutEffect(() => {
+    if (scrollToIndex?.focus) ref.current?.focus({ preventScroll: true });
+  }, [scrollToIndex]);
   useEffect(() => {
     const target = typeof scrollToIndex === 'object' ? scrollToIndex?.index : scrollToIndex;
     if (!Number.isInteger(target) || target < 0 || completedJump.current === scrollToIndex || !size.w) return;
@@ -149,7 +149,7 @@ export default function VirtualGrid({
     const endRow = Math.min(rows - 1, rowAtOffset(box.top + box.height));
     for (let row = startRow; row <= endRow; row++) {
       const start = rowStart(row);
-      const end = boundary !== null && row < splitRows ? Math.min(start + columns, boundary) : Math.min(start + columns, items.length);
+      const end = rowEnd(row);
       const top = rowTop(row);
       for (let column = 0; start + column < end; column++) {
         const item = items[start + column];
@@ -261,7 +261,7 @@ export default function VirtualGrid({
   const visible = [];
   for (let row = firstRow; row < lastRow; row += 1) {
     const start = rowStart(row);
-    const end = boundary !== null && row < splitRows ? Math.min(start + columns, boundary) : start + columns;
+    const end = rowEnd(row);
     const slice = items.slice(start, end);
     visible.push(
       <div

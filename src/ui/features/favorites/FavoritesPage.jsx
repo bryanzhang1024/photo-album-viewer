@@ -230,6 +230,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     items: imageRows,
     scopeKey: tab,
     fallbackKey: viewedKey,
+    setFallbackKey: setViewedKey,
     enabled: tab === 'images' && !viewerSelection && !menu && !repairTarget
   });
   useMenuCapabilities({ copyPath: tab === 'images' && Boolean(multi.actionItems.length) });
@@ -245,10 +246,11 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const closeViewer = (lastIndex) => {
     const image = viewableImages[lastIndex];
     setViewerSelection(null);
+    multi.clear();
     const key = image?.id || image?.path || '';
     setViewedKey(key);
     const index = imageRows.findIndex(row => row.key === key);
-    setJump(index < 0 ? null : { index, align: 'nearest' });
+    setJump(index < 0 ? null : { index, align: 'nearest', focus: true });
   };
 
   const previousView = useRef(viewMode);
@@ -485,6 +487,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
             </div>
           ) : viewMode === 'grid' ? (
             <VirtualGrid key={tab} items={rows} scrollToIndex={photoTab ? jump : null}
+              selection={photoTab ? { ...multi, clear: () => { multi.clear(); setViewedKey(''); } } : null}
               preservePositionScope={tab} renderItem={renderCard} />
           ) : (
             <FavoritesList key={tab} items={rows} jump={photoTab ? jump : null}

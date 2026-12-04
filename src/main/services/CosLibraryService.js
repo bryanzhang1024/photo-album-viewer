@@ -83,6 +83,7 @@ class CosLibraryService {
     this.initialized = false;
     this.listeners = new Set();
     this.revision = 0;
+    this.imageSnapshotRevision = 0;
     this.configChain = Promise.resolve();
     this.registerApprovedRoot = options.registerApprovedRoot;
     this.unregisterApprovedRoot = options.unregisterApprovedRoot;
@@ -646,17 +647,20 @@ class CosLibraryService {
         }
       }));
       location.imageMetadata = reading;
+      location.imageSnapshotRevision = ++this.imageSnapshotRevision;
       reading.then(() => {
         if (location.imageMetadata === reading) location.readingImageMetadata = false;
       });
     }
     const pendingMetadata = location.imageMetadata;
+    // This token follows the actual metadata used for slicing, not unrelated library changes.
+    const snapshotRev = location.imageSnapshotRevision;
     const metadata = await pendingMetadata;
     const page = await FileSystemService.getAlbumImagesPage(location.albumPath, options, metadata);
     if (location.imageMetadata !== pendingMetadata || this.catalog.sets.get(setId) !== record) {
       return this.getSetImagesPage(setId, { ...options, forceRefresh: false });
     }
-    return { ...page, locationId: location.locationId, ...(firstPage && { set: this.getSet(setId, { locationId: location.locationId }) }) };
+    return { ...page, snapshotRev, locationId: location.locationId, ...(firstPage && { set: this.getSet(setId, { locationId: location.locationId }) }) };
   }
 
   pruneDeletedMedia(deletedPaths) {

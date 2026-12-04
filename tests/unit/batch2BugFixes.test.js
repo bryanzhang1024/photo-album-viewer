@@ -1,3 +1,4 @@
+import { mockOrientationProbes } from '../helpers/viewerOrientationMock';
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 const fs = require('fs');
 const os = require('os');
@@ -334,11 +335,16 @@ test('viewer resets transforms and releases a broken right pane after deletion',
     const [images, setImages] = React.useState(photos.slice(0, 3));
     return <ImageViewer images={images} onDeleted={(deleted) => setImages(images.filter((image) => image !== deleted))} />;
   }
-  render(<Viewer />);
-  fireEvent.keyDown(window, { key: 'v' });
+  const probe = mockOrientationProbes();
+  try {
+    render(<Viewer />);
+    fireEvent.keyDown(window, { key: 'v' });
+    await probe.complete(...photos.slice(0, 3).map(photo => photo.name));
+  } finally {
+    probe.restore();
+  }
   fireEvent.keyDown(window, { key: '+' });
   fireEvent.keyDown(window, { key: 'e' });
-  fireEvent.load(screen.getByAltText(photos[0].name));
   fireEvent.error(screen.getByAltText(photos[1].name));
   await act(async () => fireEvent.keyDown(window, { key: 'Backspace', metaKey: true }));
   expect(screen.getByAltText(photos[2].name)).toHaveStyle({ transform: 'translate(0px, 0px) rotate(0deg)' });

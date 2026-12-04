@@ -4,11 +4,11 @@ import { localImageUrl, mediaContentVersion } from '../data/album';
 const mediaKey = image => `${image?.path || ''}\0${mediaContentVersion(image)}`;
 
 // Keep only the visible spread plus two neighbors on either side, including
-// wrapping for a fully loaded album. Only aspect ratios (not decoded pixels)
+// wrapping for a fully loaded album. Only dimensions (not decoded pixels)
 // survive eviction, so returning to a spread does not change its pairing.
 export default function useViewerPreloads(images, index, endIndex, hasMore) {
   const cache = useRef(new Map()).current;
-  const landscapes = useRef(new Map()).current;
+  const dimensions = useRef(new Map()).current;
   const [, refresh] = useReducer(value => value + 1, 0);
   const targets = new Map();
   const length = images.length;
@@ -27,7 +27,7 @@ export default function useViewerPreloads(images, index, endIndex, hasMore) {
       ? { width: image.naturalWidth, height: image.naturalHeight } : null;
     if (entry?.ready && entry.failed === failed && entry.size?.width === size?.width
       && entry.size?.height === size?.height) return;
-    if (size) landscapes.set(key, size.width / size.height > 1.2);
+    if (size) dimensions.set(key, size);
     cache.set(key, { ...entry, ready: true, size, failed });
     refresh();
   }
@@ -71,12 +71,12 @@ export default function useViewerPreloads(images, index, endIndex, hasMore) {
       if (entry.image && !entry.ready) entry.image.removeAttribute('src');
     }
     cache.clear();
-    landscapes.clear();
-  }, [cache, landscapes]);
+    dimensions.clear();
+  }, [cache, dimensions]);
 
   return {
     entryFor: file => cache.get(mediaKey(file)),
-    isWide: file => landscapes.get(mediaKey(file)) === true,
+    sizeFor: file => dimensions.get(mediaKey(file)),
     complete,
     decodeFailed
   };

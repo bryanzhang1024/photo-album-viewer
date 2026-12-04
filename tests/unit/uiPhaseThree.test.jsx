@@ -1,3 +1,4 @@
+import { mockOrientationProbes } from '../helpers/viewerOrientationMock';
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -140,12 +141,14 @@ test('双页右图活动时，收藏、复制、信息、Finder 与废纸篓都�
   const api = install();
   const onDeleted = jest.fn();
   mockConfirmDialog().mockResolvedValue(true);
-  render(<ImageViewer images={images} onDeleted={onDeleted} />);
-  key('v');
-  await act(async () => {
-    loadImage(screen.getByAltText(images[0].name), 800, 1000);
-    loadImage(screen.getByAltText(images[1].name), 800, 1000);
-  });
+  const probe = mockOrientationProbes();
+  try {
+    render(<ImageViewer images={images} onDeleted={onDeleted} />);
+    key('v');
+    await probe.complete(images[0].name, images[1].name);
+  } finally {
+    probe.restore();
+  }
   fireEvent.click(screen.getByAltText(images[1].name));
   key('c');
   key('c', { metaKey: true });
@@ -226,18 +229,23 @@ test('列表全选只选照片，裸退格不会删除，⌘⌫ 也不包含文�
 
 test('横图单独显示，返回时恢复原来的双页配对，右图旋转不改变左图', async () => {
   install();
-  const { container } = render(<ImageViewer images={images} />);
+  const probe = mockOrientationProbes({ [images[2].name]: [1200, 800] });
+  let container;
+  try {
+    ({ container } = render(<ImageViewer images={images} />));
+    key('v');
+    await probe.complete(...images.map(image => image.name));
+  } finally {
+    probe.restore();
+  }
   const first = screen.getByAltText(images[0].name);
-  loadImage(first, 800, 1200);
-  key('v');
   const right = screen.getByAltText(images[1].name);
-  loadImage(right, 800, 1200);
   fireEvent.click(right);
   key('e');
   expect(right.style.transform).toContain('rotate(90deg)');
   expect(first.style.transform).toContain('rotate(0deg)');
   key('ArrowRight');
-  loadImage(screen.getByAltText(images[2].name), 1200, 800);
+  expect(screen.getByAltText(images[2].name)).toBeInTheDocument();
   expect(container.querySelector('[data-viewer-page="right"]')).toBeNull();
   key('ArrowLeft');
   expect(container.querySelector('[data-viewer-page="right"] img')).toHaveAttribute('alt', images[1].name);

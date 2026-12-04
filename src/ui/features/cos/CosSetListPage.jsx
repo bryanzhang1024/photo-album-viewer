@@ -76,6 +76,9 @@ export default function CosSetListPage({
   const [revealError, setRevealError] = useState('');
   const bySource = Boolean(personPage && sort.field === 'sourceOrder');
   const hasNumbers = bySource && orderInfo?.knownCount > 0;
+  const sectionBoundary = hasNumbers && orderInfo.unknownCount > 0
+    ? { index: orderInfo.knownCount, title: `未编号 ${orderInfo.unknownCount} 套` }
+    : null;
   const liked = personPage && people.isLiked(entity.id, entity.liked);
   const changeSort = next => { setJumpIndex(null); setSort(next); };
   const changeSource = next => { setJumpIndex(null); setSequenceId(next); };
@@ -98,6 +101,7 @@ export default function CosSetListPage({
 
   const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
+    sectionIndex: sectionBoundary?.index,
     onOpen: (card) => openSet(card)
   });
 
@@ -195,7 +199,7 @@ export default function CosSetListPage({
             onColumnsChange={setColumns}
             items={cards}
             scrollToIndex={scrollRequest || jumpIndex}
-            sectionBoundary={hasNumbers && orderInfo.unknownCount > 0 ? { index: orderInfo.knownCount, title: `未编号 ${orderInfo.unknownCount} 套` } : null}
+            sectionBoundary={sectionBoundary}
             textHeight={hasNumbers ? 80 : 62}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
