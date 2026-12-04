@@ -1,29 +1,28 @@
 import { useSyncExternalStore } from 'react';
 import { invoke, CHANNELS, subscribe } from './ipc';
-import { getFavoriteCosSetId } from '../../common/favorite-locator';
+import { favoriteFolderDisplayKey, getFavoriteCosSetId } from '../../common/favorite-locator';
 
-/** 文件夹与相簿共用路径去重；保留胜出记录的原始集合和身份，用于按 ID 修复。 */
+/** 合并同身份的目录收藏，不合并曾占用同一路径的不同 Cos 套图。 */
 function mergeFolderCollections(data) {
   if (!data || typeof data !== 'object') return data;
   const folders = Array.isArray(data.folders) ? data.folders : [];
   const albums = Array.isArray(data.albums) ? data.albums : [];
   if (folders.length === 0 && albums.length === 0) return data;
 
-  const byPath = new Map();
+  const byIdentity = new Map();
   Object.entries({ folders, albums }).forEach(([collection, entries]) => {
     entries.forEach((entry) => {
       if (!entry || typeof entry.path !== 'string') return;
-      const existing = byPath.get(entry.path)?.entry;
+      const key = favoriteFolderDisplayKey(entry);
+      const existing = byIdentity.get(key)?.entry;
       if (!existing) {
-        byPath.set(entry.path, { collection, entry });
+        byIdentity.set(key, { collection, entry });
         return;
       }
-      const cosSetId = getFavoriteCosSetId(entry) || getFavoriteCosSetId(existing);
       const { identity: _otherIdentity, ...other } = existing;
-      byPath.set(entry.path, { collection, entry: {
+      byIdentity.set(key, { collection, entry: {
         ...other,
         ...entry,
-        ...(cosSetId ? { cosSetId } : {}),
         imageCount: Math.max(existing.imageCount || 0, entry.imageCount || 0),
         previewImages: (entry.previewImages?.length || 0) >= (existing.previewImages?.length || 0)
           ? entry.previewImages
@@ -33,7 +32,7 @@ function mergeFolderCollections(data) {
     });
   });
 
-  const merged = [...byPath.values()];
+  const merged = [...byIdentity.values()];
   return {
     ...data,
     folders: merged.filter(({ collection }) => collection === 'folders').map(({ entry }) => entry),
@@ -45,10 +44,11 @@ export async function loadFavorites() {
   return mergeFolderCollections(await invoke(CHANNELS.LOAD_FAVORITES));
 }
 
-export async function persistFavorites(data, expectedVersion = data?.version) {
+export async function persistFavorites(data, expectedVersion = data?.version ?? null) {
   const store = getFavoritesStore();
   const before = store.getSnapshot();
-  const result = await invoke(CHANNELS.SAVE_FAVORITES, data, expectedVersion);
+  const { broadcastSeq: _sequence, ...payload } = data;
+  const result = await invoke(CHANNELS.SAVE_FAVORITES, payload, expectedVersion);
   if (result?.success) {
     if (result.data) store.apply(mergeFolderCollections(result.data), before);
     else await store.reload().catch(() => {});
@@ -103,9 +103,11 @@ function createFavoritesStore(bridge) {
   };
   const apply = (data, before = snapshot) => {
     if (!data || typeof data !== 'object') return;
-    const version = data.version ?? 0;
-    const currentVersion = snapshot.data?.version ?? 0;
-    if (version < currentVersion || (before !== snapshot && snapshot.data && version === currentVersion)) return;
+    // Disk versions may go backwards when a backup is restored. Only the
+    // main process's publication order can make a snapshot stale.
+    const currentSeq = snapshot.data?.broadcastSeq ?? -1;
+    const seq = data.broadcastSeq ?? -1;
+    if (seq < currentSeq || (seq === currentSeq && before !== snapshot)) return;
     publish({ data, lookup: createFavoritesLookup(data), error: false });
   };
   const reload = () => {
@@ -133,7 +135,11 @@ function createFavoritesStore(bridge) {
       listeners.add(listener);
       if (!unsubscribe) {
         // Keep listening for this renderer's lifetime, even between mounts or tab changes.
-        unsubscribe = subscribe(CHANNELS.FAVORITES_UPDATED, (data) => apply(mergeFolderCollections(data)));
+        unsubscribe = subscribe(CHANNELS.FAVORITES_UPDATED, (data) => {
+          // Legacy payloads lack a publication sequence.
+          if (data?.broadcastSeq === undefined && (data?.version ?? 0) < (snapshot.data?.version ?? 0)) return;
+          apply(mergeFolderCollections(data));
+        });
         if (!snapshot.data) reload().catch(() => {});
       }
       return () => listeners.delete(listener);
@@ -172,10 +178,10 @@ async function saveWithRetry(buildNext, maxRetries = 3) {
   let favorites = getFavoritesStore().getSnapshot().data;
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
     favorites ??= await reloadFavorites();
-    const { next, outcome } = buildNext(favorites);
+    const next = buildNext(favorites);
     const result = await persistFavorites(next, favorites?.version);
     if (result?.success) {
-      return outcome;
+      return;
     }
     if (result?.conflict || result?.currentVersion !== undefined) {
       favorites = null;
@@ -186,71 +192,67 @@ async function saveWithRetry(buildNext, maxRetries = 3) {
   throw new Error('收藏保存失败：版本冲突次数过多');
 }
 
-/** 切换单张图片收藏，写回同一份 favorites.json（遇并发版本冲突自动重读重试）。 */
-export async function toggleImageFavorite(image, albumPath, albumName) {
+/** 写入点击时确定的意图；版本冲突重试不会改变添加/取消的方向。 */
+export function setImageFavorite(image, albumPath, albumName, liked) {
   return saveWithRetry((favorites) => {
     const images = Array.isArray(favorites.images) ? favorites.images : [];
-    const exists = images.some((item) => item.path === image.path);
-    const nextImages = exists
-      ? images.filter((item) => item.path !== image.path)
-      : [...images, {
-        id: globalThis.crypto.randomUUID(),
-        path: image.path,
-        name: image.name,
-        size: image.size || 0,
-        lastModified: image.lastModified || Date.now(),
-        albumPath: albumPath || '',
-        albumName: albumName || '',
-        ...(image.cosSetId ? { cosSetId: image.cosSetId } : {}),
-        addedAt: Date.now()
-      }];
-    return {
-      next: { ...favorites, images: nextImages },
-      outcome: !exists
-    };
+    if (!liked) return { ...favorites, images: images.filter((item) => item.path !== image.path) };
+    if (images.some((item) => item.path === image.path)) return favorites;
+    return { ...favorites, images: [...images, {
+      id: globalThis.crypto.randomUUID(),
+      path: image.path,
+      name: image.name,
+      size: image.size || 0,
+      lastModified: image.lastModified || Date.now(),
+      albumPath: albumPath || '',
+      albumName: albumName || '',
+      ...(image.cosSetId ? { cosSetId: image.cosSetId } : {}),
+      addedAt: Date.now()
+    }] };
   });
 }
 
-/** 在 folders 与 albums 两个数组里按路径查找，二者视为同一身份。 */
-function findFolderFavorite(favorites, folderPath) {
-  if (!folderPath) return null;
-  const inAlbums = (favorites?.albums || []).find((item) => item.path === folderPath);
-  if (inAlbums) return inAlbums;
-  return (favorites?.folders || []).find((item) => item.path === folderPath) || null;
+function folderFavorites(favorites) {
+  return [...(favorites?.albums || []), ...(favorites?.folders || [])];
 }
 
 export function isFolderFavorited(favorites, folderPath) {
-  return Boolean(findFolderFavorite(favorites, folderPath));
+  return Boolean(folderPath && folderFavorites(favorites).some((item) => item.path === folderPath));
 }
 
 export function findCosAlbumFavorite(favorites, albumPath, cosSetId) {
-  return findFolderFavorite(favorites, albumPath) || (cosSetId
-    ? [...(favorites?.albums || []), ...(favorites?.folders || [])]
-      .find((entry) => getFavoriteCosSetId(entry) === cosSetId)
-    : null);
+  const entries = folderFavorites(favorites);
+  if (!cosSetId) return entries.find((item) => item.path === albumPath) || null;
+
+  const exact = entries.find((item) => getFavoriteCosSetId(item) === cosSetId);
+  if (exact) return exact;
+  const samePath = entries.filter((item) => item.path === albumPath);
+  // Older records have no stable ID. Fall back only when no identified
+  // favorite already claims that directory.
+  return samePath.some(getFavoriteCosSetId) ? null : samePath[0] || null;
 }
 
-/**
- * 切换文件夹/相簿收藏。Cos 套图额外提供 cosSetId，普通文件夹不需要。
- * kind 只影响分组展示：只有图片的目录用 'photoSet'，有子文件夹的用 'folder'。
- */
-export async function toggleFolderFavorite(entry, { matchCosSetId = false } = {}) {
+export function setFolderFavorite(entry, liked, { matchCosSetId = false } = {}) {
+  const cosSetId = getFavoriteCosSetId(entry);
   return saveWithRetry((favorites) => {
-    const cosSetId = getFavoriteCosSetId(entry);
     const existing = matchCosSetId
       ? findCosAlbumFavorite(favorites, entry.path, cosSetId)
-      : findFolderFavorite(favorites, entry.path);
-    const targetPath = existing?.path || entry.path;
-    const folders = (favorites.folders || []).filter((item) => item.path !== targetPath);
-    const albums = (favorites.albums || []).filter((item) => item.path !== targetPath);
+      : folderFavorites(favorites).find((item) => item.path === entry.path);
+    const folders = favorites.folders || [];
+    const albums = favorites.albums || [];
 
-    if (existing) {
-      return {
-        next: { ...favorites, folders, albums },
-        outcome: false
+    if (!liked) {
+      if (!existing) return favorites;
+      const matchedId = matchCosSetId ? getFavoriteCosSetId(existing) : null;
+      const keep = (item) => {
+        if (matchedId) return getFavoriteCosSetId(item) !== matchedId;
+        if (item.path !== existing.path) return true;
+        return Boolean(matchCosSetId && cosSetId && getFavoriteCosSetId(item));
       };
+      return { ...favorites, folders: folders.filter(keep), albums: albums.filter(keep) };
     }
 
+    if (existing) return favorites;
     const kind = entry.kind === 'photoSet' ? 'photoSet' : 'folder';
     const record = {
       id: globalThis.crypto.randomUUID(),
@@ -263,9 +265,8 @@ export async function toggleFolderFavorite(entry, { matchCosSetId = false } = {}
       previewImagePath: entry.previewImagePath || '',
       addedAt: Date.now()
     };
-    const next = kind === 'photoSet'
-      ? { ...favorites, folders, albums: [...albums, record] }
-      : { ...favorites, albums, folders: [...folders, record] };
-    return { next, outcome: true };
+    return kind === 'photoSet'
+      ? { ...favorites, albums: [...albums, record] }
+      : { ...favorites, folders: [...folders, record] };
   });
 }

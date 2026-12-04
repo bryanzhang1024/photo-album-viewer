@@ -119,6 +119,41 @@ test.each([
   expect(await screen.findByText(summary)).toBeVisible();
 });
 
+test.each([
+  [{ success: false, deletedCount: 0, failedCount: 1, partial: false }, '未能清除缓存，请重试。', 3],
+  [{ success: false, deletedCount: 2, failedCount: 1, partial: true }, '已清除 2 项，另有 1 项未能删除。', 1]
+])('缩略图缓存清理明确反馈 %j', async (result, message, remaining) => {
+  let reads = 0;
+  window.electronAPI = { invoke: jest.fn(async (channel) => {
+    if (channel === 'clear-thumbnail-cache') return result;
+    if (channel === 'get-cache-stats') {
+      const count = reads++ === 0 ? 3 : remaining;
+      return { thumbnailService: { disk: { size: count * 100, count } } };
+    }
+    return null;
+  }) };
+  render(<SettingsPage />);
+  await userEvent.click(screen.getByRole('button', { name: '缓存' }));
+  expect(await screen.findByText('300 B · 3 项')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '清除缩略图缓存' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(message);
+  if (result.partial) expect(await screen.findByText('100 B · 1 项')).toBeVisible();
+});
+
+test('设置的图库页显示配置错误，不把读坏的配置当成空库', async () => {
+  const configError = '无法读取 Cos 图库位置配置，原文件已保留。';
+  window.electronAPI = { invoke: jest.fn(async (channel) => (
+    channel === 'cos-get-status'
+      ? { state: 'error', configError, summary: { setCount: 0, characterCount: 0, coserCount: 0 }, roots: [] }
+      : null
+  )) };
+  render(<SettingsPage />);
+  await userEvent.click(screen.getByRole('button', { name: '图库' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(configError);
+  expect(screen.queryByText(/0 套/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '刷新图库' })).not.toBeInTheDocument();
+});
+
 
 test('设置窗口在跟随系统时实时切换主题，固定主题不受系统变化影响', async () => {
   const originalMatchMedia = window.matchMedia;

@@ -61,8 +61,12 @@ export function getCacheStats() {
   return invoke(CHANNELS.GET_CACHE_STATS);
 }
 
-export function clearThumbnailCache() {
-  return invoke(CHANNELS.CLEAR_THUMBNAIL_CACHE);
+export async function clearThumbnailCache() {
+  const result = await invoke(CHANNELS.CLEAR_THUMBNAIL_CACHE);
+  if (result?.success !== true && result?.partial !== true) {
+    throw new Error(result?.error || '未能清除缩略图缓存');
+  }
+  return result;
 }
 
 export function formatBytes(bytes) {

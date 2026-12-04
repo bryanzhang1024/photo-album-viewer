@@ -770,8 +770,13 @@ class ThumbnailService {
 
     this.cacheClear = (async () => {
       await Promise.allSettled(this.cacheMutations.values());
-      await this.ensureCacheDir();
       let deletedCount = 0;
+      let failedCount = 0;
+      const recordFailure = (file, error) => {
+        if (error?.code === 'ENOENT') return; // Concurrent removal already got rid of this item.
+        failedCount++;
+        console.error(`删除缓存项目失败: ${file}`, error);
+      };
       const clearFiles = async (directory) => {
         const entries = await fs.promises.readdir(directory, { withFileTypes: true });
         for (const entry of entries) {
@@ -784,13 +789,19 @@ class ThumbnailService {
               deletedCount++;
             }
           } catch (error) {
-            if (error.code !== 'ENOENT') console.error(`删除缓存文件失败: ${file}`, error);
+            // If a subtree cannot be read, count its directory as one failed item.
+            recordFailure(file, error);
           }
         }
       };
 
-      await clearFiles(this.cacheDir);
-      return deletedCount;
+      try {
+        await this.ensureCacheDir();
+        await clearFiles(this.cacheDir);
+      } catch (error) {
+        recordFailure(this.cacheDir, error);
+      }
+      return { deletedCount, failedCount, partial: deletedCount > 0 && failedCount > 0 };
     })();
 
     try {

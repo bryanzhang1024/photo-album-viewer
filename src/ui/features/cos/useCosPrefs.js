@@ -4,6 +4,13 @@ import { DENSITY_LEVELS, defaultSortDirection } from '../../data/prefs';
 const DENSITY_KEY = 'pav.cos.density.v1';
 const SORT_KEY = (pageKey) => `pav.cos.sort.v1:${pageKey}`;
 const FIT_KEY = (setId) => `pav.cos.fit.v1:${setId}`;
+const SET_LIST_SORT_KEYS = ['sourceOrder', 'name', 'imageCount', 'lastModified'];
+export const COS_ALBUM_SORT_FIELDS = [
+  { key: 'name', label: '名称' },
+  { key: 'size', label: '大小' },
+  { key: 'lastModified', label: '修改日期' }
+];
+const ALBUM_SORT_KEYS = COS_ALBUM_SORT_FIELDS.map(({ key }) => key);
 
 function readNumber(key, fallback) {
   try {
@@ -51,21 +58,25 @@ export function minWidthForDensity(density, windowWidth = Number.POSITIVE_INFINI
 
 /** 排序偏好：每类页面各记一份（全部作品 / 某个署名下的套图 / 某套照片）。 */
 export function useCosSort(pageKey, field = 'name', legacyPageKey = null, memory = null) {
-  const [sort, setSortState] = useState(() => {
+  const readSort = () => {
     if (memory?.cosSort) return memory.cosSort;
+    const fields = pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
     try {
       const raw = window.localStorage.getItem(SORT_KEY(pageKey)) || (legacyPageKey ? window.localStorage.getItem(SORT_KEY(legacyPageKey)) : null);
       const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed && ['sourceOrder', 'name', 'imageCount', 'lastModified'].includes(parsed.field)) {
+      if (parsed && fields.includes(parsed.field)) {
         return { field: parsed.field, direction: parsed.direction === 'desc' ? 'desc' : 'asc' };
       }
     } catch (_error) {
       // 退回默认
     }
     return { field, direction: defaultSortDirection(field) };
-  });
+  };
+  const [stored, setStored] = useState(() => ({ pageKey, sort: readSort() }));
+  const sort = stored.pageKey === pageKey ? stored.sort : readSort();
+  if (stored.pageKey !== pageKey) setStored({ pageKey, sort });
   const setSort = useCallback((next) => {
-    setSortState(next);
+    setStored({ pageKey, sort: next });
     if (memory) { memory.cosSort = next; memory.onChange?.(); }
     try {
       window.localStorage.setItem(SORT_KEY(pageKey), JSON.stringify(next));

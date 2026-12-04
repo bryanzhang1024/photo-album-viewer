@@ -104,7 +104,7 @@ export default function SettingsPage() {
     let active = true;
     const read = tab === 2 ? getCacheStats : getStatus;
     read().then(value => {
-      if (!(tab === 2 ? value?.thumbnailService?.disk : value?.summary)) {
+      if (!(tab === 2 ? value?.thumbnailService?.disk : (value?.summary || value?.configError))) {
         throw new Error('Missing status response');
       }
       if (active) setReadResult({ tab, readAttempt, value });
@@ -131,6 +131,15 @@ export default function SettingsPage() {
     } finally {
       setOperation(null);
     }
+  }
+
+  function clearCache() {
+    return runOperation(async () => {
+      const { partial, deletedCount, failedCount } = await clearThumbnailCache();
+      if (partial) {
+        setActionError({ tab, message: `已清除 ${deletedCount} 项，另有 ${failedCount} 项未能删除。` });
+      }
+    }, '未能清除缓存，请重试。');
   }
 
   return (
@@ -222,7 +231,7 @@ export default function SettingsPage() {
                 className="btn-ghost"
                 type="button"
                 disabled={operation !== null}
-                onClick={() => runOperation(clearThumbnailCache, '未能清除缓存，请重试。')}
+                onClick={clearCache}
               >清除缩略图缓存</button>
             </Row>
             <Row label="刷新统计">
@@ -254,9 +263,12 @@ export default function SettingsPage() {
           </>
         ) : null}
 
-        {tab === 3 ? (
+        {tab === 3 ? <div className="set-title">Cos 图库</div> : null}
+        {tab === 3 && cosStatus?.configError ? (
+          <p className="set-error" role="alert">{cosStatus.configError}</p>
+        ) : null}
+        {tab === 3 && !cosStatus?.configError ? (
           <>
-            <div className="set-title">Cos 图库</div>
             <Row label="图库状态">
               <span className="set-value">
                 {cosStatus?.summary

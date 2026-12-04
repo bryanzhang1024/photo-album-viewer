@@ -32,6 +32,112 @@ function renderViewer(onClose = jest.fn(), images = IMAGES) {
   return onClose;
 }
 
+describe('查看器 · 慢图过渡期', () => {
+  async function renderSlowViewer(props = {}) {
+    const invoke = jest.fn(async (channel) => {
+      if (channel === 'load-favorites') return { version: 1, folders: [], albums: [], images: [] };
+      if (channel === 'get-image-metadata') return { success: false };
+      return { success: true };
+    });
+    window.electronAPI = {
+      platform: 'darwin',
+      invoke,
+      getLocalImageUrl: path => `local-image-protocol://${encodeURIComponent(path)}`
+    };
+    const onClose = jest.fn();
+    const view = render(<ImageViewer images={IMAGES} onClose={onClose} {...props} />);
+    const image = () => view.container.querySelector('.viewer-image');
+    const load = () => fireEvent.load(image());
+    const next = () => fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await act(async () => load());
+    return { ...view, invoke, load, next, onClose };
+  }
+
+  test('保留上一帧，拦截对象命令，直至目标图片可见', async () => {
+    const { container, invoke, load, next } = await renderSlowViewer();
+    const confirm = mockConfirmDialog().mockResolvedValue(false);
+    next();
+    expect(container.querySelector('.viewer-previous img')).toHaveAttribute('src', window.electronAPI.getLocalImageUrl(IMAGES[0].path));
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载');
+    fireEvent.keyDown(window, { key: 't' });
+    fireEvent.keyDown(window, { key: 'i' });
+
+    const buttons = ['收藏', '复制文件', '复制路径', '复制完整路径', '在 Finder 中显示', '移到废纸篓'];
+    for (const name of buttons) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'c', metaKey: true });
+      window.dispatchEvent(new Event('pav:copy-image'));
+      window.dispatchEvent(new Event('pav:copy-image-path'));
+      fireEvent.keyDown(window, { key: 'l' });
+      fireEvent.keyDown(window, { key: 'c' });
+      fireEvent.keyDown(window, { key: 'o' });
+      fireEvent.keyDown(window, { key: 'Delete' });
+      fireEvent.keyDown(window, { key: 'Backspace', metaKey: true });
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.filter(([channel]) => /^(copy-|save-favorites|show-in-folder|trash-image)/.test(channel))).toEqual([]);
+
+    load();
+    expect(screen.queryByText('正在加载…')).not.toBeInTheDocument();
+    for (const name of buttons) expect(screen.getByRole('button', { name })).toBeEnabled();
+    await userEvent.keyboard('l');
+    expect(invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
+      images: [expect.objectContaining({ path: IMAGES[1].path })]
+    }), 1);
+  });
+
+  test.each([
+    ['Esc', () => fireEvent.keyDown(window, { key: 'Escape' })],
+    ['右键', () => fireEvent.contextMenu(screen.getByRole('dialog', { name: '大图查看器' }))],
+    ['⌘W', () => fireEvent.keyDown(window, { key: 'w', metaKey: true })],
+    ['系统菜单', () => act(() => window.dispatchEvent(new Event('pav:close-viewer')))],
+    ['关闭按钮', () => fireEvent.click(screen.getByRole('button', { name: '关闭' }))]
+  ])('%s 在慢图过渡期间仍回到上一张实际呈现的图片', async (_name, close) => {
+    const { next, onClose } = await renderSlowViewer();
+    next();
+    close();
+    expect(onClose).toHaveBeenCalledWith(0);
+  });
+
+  test('关闭时返回新列表中实际呈现图片的位置，而不是旧下标', async () => {
+    const { next, onClose, rerender } = await renderSlowViewer();
+    next();
+    rerender(<ImageViewer images={[IMAGES[2], IMAGES[0], IMAGES[1]]} onClose={onClose} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledWith(1);
+  });
+
+  test('坏图占位不是实际呈现的图片', async () => {
+    const { next, onClose, container } = await renderSlowViewer();
+    next();
+    fireEvent.error(container.querySelector('.viewer-image'));
+    expect(screen.getByText('这张图片无法解码。')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledWith(0);
+  });
+
+  test('确认框显示并冻结要移入废纸篓的文件，即使确认期间翻页', async () => {
+    const onDeleted = jest.fn();
+    const { invoke, load, next } = await renderSlowViewer({ onDeleted });
+    let accept;
+    const confirm = mockConfirmDialog().mockImplementation(() => new Promise(resolve => { accept = resolve; }));
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: '将「1.jpg」移到废纸篓？' }));
+    next();
+    load();
+    await act(async () => accept(true));
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([
+      ['trash-image', IMAGES[0].path]
+    ]);
+    expect(onDeleted).toHaveBeenCalledWith(IMAGES[0]);
+    expect(screen.getByText(/2 \/ 3/)).toBeInTheDocument();
+  });
+});
+
 describe('查看器 · Esc 分层与输入', () => {
   test('Esc 三级：先关信息面板，再关查看器', async () => {
     const onClose = renderViewer();

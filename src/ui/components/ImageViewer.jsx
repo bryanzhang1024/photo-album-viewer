@@ -6,7 +6,7 @@ import {
 import { confirmAction } from '../data/dialog';
 import { revealInFinder } from '../data/files';
 import { localImageUrl } from '../data/album';
-import { useFavoritesSnapshot, toggleImageFavorite } from '../data/favorites';
+import { useFavoritesSnapshot, setImageFavorite } from '../data/favorites';
 import { invoke, CHANNELS } from '../data/ipc';
 import { isEditable, isHandledKey, isKeyboardControl, isPlainKey, isTrashKey } from '../hooks/interactionKeys';
 import { toggleWindowFullscreen } from '../data/window';
@@ -57,6 +57,7 @@ export default function ImageViewer({
     return { index, path: images[index]?.path };
   });
   const spreadAnchor = useRef(position.path);
+  const openingPosition = useRef(position);
   const [poses, setPoses] = useState({});
   const [activePath, setActivePath] = useState(null);
   const [metadata, setMetadata] = useState(null);
@@ -269,13 +270,35 @@ export default function ImageViewer({
     setBarVisible(manualBar.current === true || (nearBottom && !suppressBarHover.current));
   };
 
-  const close = useCallback(() => onClose?.(activeIndex), [onClose, activeIndex]);
+  const close = useCallback(() => {
+    const presented = lastFrame.current || openingPosition.current;
+    const index = images.findIndex(image => image.path === presented.path);
+    onClose?.(index >= 0 ? index : Math.min(presented.index, images.length - 1));
+  }, [onClose, images]);
   const viewport = { width: stageSize.width / (next ? 2 : 1), height: stageSize.height };
   const imageSize = (image) => cache.get(image?.path)?.size;
   const rotationOf = (image, pose) => pose?.rotation
     ?? (settings.autoRotateVerticalImages && imageSize(image)?.height > imageSize(image)?.width ? 90 : 0);
   const geometryOf = (image, pose) => pageGeometry(imageSize(image), viewport, rotationOf(image, pose),
     pose || POSE_FIT, stageSize.pixelRatio);
+  const pages = [first, next].filter(Boolean).map(image => {
+    const url = localImageUrl(image.path);
+    const entry = cache.get(image.path);
+    return { image, url, entry, style: geometryOf(image, poses[image.path]).style };
+  });
+  const loading = pages.some(page => page.url && !page.entry?.ready);
+  useLayoutEffect(() => {
+    if (loading) return;
+    const visible = pages.filter(page => !page.entry?.failed);
+    const presented = visible.find(page => page.image === current) || visible[0];
+    if (presented) {
+      lastFrame.current = {
+        pages,
+        path: presented.image.path,
+        index: presented.image === next ? safeIndex + 1 : safeIndex
+      };
+    }
+  });
   const updatePose = (image, change) => {
     if (!image) return;
     setPoses(previous => {
@@ -435,16 +458,16 @@ export default function ImageViewer({
 
   const favorited = Boolean(current && lookup.imagePaths.has(current.path));
   const toggleFavorite = async () => {
-    if (!current) return;
+    if (!current || loading) return;
     try {
-      await toggleImageFavorite(current, currentAlbumPath, currentAlbumName);
-    } catch (error) {
-      console.warn('收藏失败:', error.message);
+      await setImageFavorite(current, currentAlbumPath, currentAlbumName, !favorited);
+    } catch {
+      setNotice('未能更新收藏，请重试。');
     }
   };
 
   const copyCurrent = useCallback(async (mode) => {
-    if (!current) return;
+    if (!current || loading) return;
     const generation = ++copyGeneration.current;
     try {
       const result = mode === 'path'
@@ -455,16 +478,16 @@ export default function ImageViewer({
     } catch (error) {
       if (generation === copyGeneration.current) setNotice(`复制失败：${error?.message || '请重试'}`);
     }
-  }, [current]);
+  }, [current, loading]);
 
   const revealCurrent = useCallback(async () => {
-    if (!current) return;
+    if (!current || loading) return;
     try {
       await revealInFinder(current.path);
     } catch (error) {
       setNotice(error?.message || '无法在 Finder 中显示');
     }
-  }, [current]);
+  }, [current, loading]);
 
 
   useEffect(() => {
@@ -499,11 +522,13 @@ export default function ImageViewer({
   }, [close]);
 
   const deleteCurrent = async () => {
-    if (!current || trashInProgress.current) return;
+    if (!current || loading || trashInProgress.current) return;
+    const target = current;
+    const { path, name } = target;
     trashInProgress.current = true;
     try {
-      if (!await confirmAction('把这张图片移到废纸篓？', { confirmLabel: '移到废纸篓' })) return;
-      const result = await invoke(CHANNELS.TRASH_IMAGE, current.path);
+      if (!await confirmAction(`将「${name || path.split(/[\\/]/).pop()}」移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
+      const result = await invoke(CHANNELS.TRASH_IMAGE, path);
       if (!result?.success) throw new Error(result?.error || '移到废纸篓失败');
     } catch (error) {
       setNotice(error?.message || '移到废纸篓失败');
@@ -512,14 +537,14 @@ export default function ImageViewer({
       trashInProgress.current = false;
     }
     const nextCandidate = images[activeIndex + 1] || images[activeIndex - 1] || null;
-    pendingAdvanceRef.current = null;
-    onDeleted?.(current);
-    setActivePath(path => path === current.path ? null : path);
+    if (pendingAdvanceRef.current?.path === path) pendingAdvanceRef.current = null;
+    onDeleted?.(target);
+    setActivePath(previous => previous === path ? null : previous);
     if (images.length <= 1) {
       if (viewerRef.current) onClose?.(-1);
       return;
     }
-    setPosition((previous) => previous.path === current.path
+    setPosition((previous) => previous.path === path
       ? { index: Math.min(safeIndex, images.length - 2), path: nextCandidate?.path }
       : previous);
   };
@@ -622,7 +647,7 @@ export default function ImageViewer({
         actions.rotateBy(-1);
       } else if (lower === 'r' && !event.repeat) {
         actions.randomImage();
-      } else if (lower === 'c' && !event.repeat) {
+      } else if ((lower === 'c' || lower === 'l') && !event.repeat) {
         actions.toggleFavorite();
       } else if (lower === 't' && !event.repeat) {
         const visible = !actions.barVisible;
@@ -640,15 +665,6 @@ export default function ImageViewer({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const pages = [first, next].filter(Boolean).map(image => {
-    const url = localImageUrl(image.path);
-    const entry = cache.get(image.path);
-    return { image, url, entry, style: geometryOf(image, poses[image.path]).style };
-  });
-  const loading = pages.some(page => page.url && !page.entry?.ready);
-  useLayoutEffect(() => {
-    if (!loading && pages.length && pages.every(page => !page.entry?.failed)) lastFrame.current = pages;
-  });
   if (!current) return null;
 
   const pose = poses[current.path] || POSE_FIT;
@@ -697,7 +713,7 @@ export default function ImageViewer({
             onClick={() => setInfoOpen((value) => !value)}><InfoIcon /></button>
           <button className={`icon-button favorite-toggle${favorited ? ' favorited' : ''}`} type="button" aria-label="收藏"
             title={favorited ? '取消收藏' : '收藏这张图片'}
-            aria-pressed={favorited} onClick={toggleFavorite}><HeartIcon /></button>
+            aria-pressed={favorited} disabled={loading} onClick={toggleFavorite}><HeartIcon /></button>
         </div>
       </div>
 
@@ -714,11 +730,11 @@ export default function ImageViewer({
         }}
         style={{ marginRight: infoOpen ? 'min(300px, 42vw)' : 0 }}
       >
-        {loading && lastFrame.current?.length ? (
+        {loading && lastFrame.current ? (
           <div className="viewer-pages viewer-previous" aria-hidden="true">
-            {lastFrame.current.map(page => (
+            {lastFrame.current.pages.map(page => (
               <div className="viewer-pane" key={page.image.path}>
-                <img src={page.url} alt="" style={page.style} draggable={false} />
+                {!page.entry?.failed && page.url ? <img src={page.url} alt="" style={page.style} draggable={false} /> : null}
               </div>
             ))}
           </div>
@@ -773,7 +789,7 @@ export default function ImageViewer({
             <dt>位置</dt><dd className="path">{currentAlbumPath}</dd>
             <dt>完整路径</dt><dd className="path">{current.path}
               <button className="icon-button vi-copy" type="button" aria-label="复制完整路径"
-                title="复制完整路径" onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
+                title="复制完整路径" disabled={loading} onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
             </dd>
             {exifFields.map(([label, value]) => value ? (
               <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>
@@ -796,11 +812,11 @@ export default function ImageViewer({
           title="实际像素 1:1（⌘1 或双击图片）" onClick={() => actualPixels()}>1:1</button>
         <button className="icon-button" type="button" aria-label="全屏" title="进入 / 退出全屏（F）" aria-pressed={fullscreen} onClick={toggleWindowFullscreen}><FullscreenIcon /></button>
         <span className="viewer-sep" />
-        <button className="icon-button" type="button" aria-label="复制文件" title="复制原始文件，可粘贴到 Finder（⌘C）" onClick={() => copyCurrent('file')}><CopyIcon /></button>
-        <button className="icon-button" type="button" aria-label="复制路径" title="复制完整路径（⌥⌘C）" onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
-        <button className="icon-button" type="button" aria-label="在 Finder 中显示" title="在访达中显示这张图" onClick={revealCurrent}><RevealIcon /></button>
+        <button className="icon-button" type="button" aria-label="复制文件" title="复制原始文件，可粘贴到 Finder（⌘C）" disabled={loading} onClick={() => copyCurrent('file')}><CopyIcon /></button>
+        <button className="icon-button" type="button" aria-label="复制路径" title="复制完整路径（⌥⌘C）" disabled={loading} onClick={() => copyCurrent('path')}><CopyPathIcon /></button>
+        <button className="icon-button" type="button" aria-label="在 Finder 中显示" title="在访达中显示这张图" disabled={loading} onClick={revealCurrent}><RevealIcon /></button>
         <span className="viewer-spacer" />
-        <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="移到废纸篓（Del / ⌘⌫，需确认）" onClick={deleteCurrent}><TrashIcon /></button>
+        <button className="icon-button danger" type="button" aria-label="移到废纸篓" title="移到废纸篓（Del / ⌘⌫，需确认）" disabled={loading} onClick={deleteCurrent}><TrashIcon /></button>
       </div>
       {notice ? <div className="viewer-toast" role="status">{notice}</div> : null}
     </div>

@@ -1,6 +1,6 @@
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import CosSetAlbumPage from '../../src/ui/features/cos/CosSetAlbumPage';
 
@@ -48,6 +48,32 @@ const selectPhotos = (...names) => names.forEach((name) => {
 afterEach(() => {
   jest.restoreAllMocks();
   delete window.electronAPI;
+});
+
+test('Cos 套内重新进入时恢复「大小」排序和方向', async () => {
+  const api = setup();
+  await screen.findByText('1.jpg');
+  fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'size' } });
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-a',
+    expect.objectContaining({ sortBy: 'size', sortDirection: 'desc' })));
+  fireEvent.click(screen.getByRole('button', { name: '降序，点击改为升序' }));
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-a',
+    expect.objectContaining({ sortBy: 'size', sortDirection: 'asc' })));
+
+  cleanup();
+  api.invoke.mockClear();
+  const view = render(<CosSetAlbumPage setId="set-a" />);
+  await screen.findByText('1.jpg');
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('size');
+  expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-a',
+    expect.objectContaining({ sortBy: 'size', sortDirection: 'asc' }));
+
+  api.invoke.mockClear();
+  view.rerender(<CosSetAlbumPage setId="set-b" />);
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-b',
+    expect.objectContaining({ sortBy: 'name', sortDirection: 'asc' })));
+  expect(api.invoke).not.toHaveBeenCalledWith('cos-get-set-images', 'set-b',
+    expect.objectContaining({ sortBy: 'size' }));
 });
 
 test.each([

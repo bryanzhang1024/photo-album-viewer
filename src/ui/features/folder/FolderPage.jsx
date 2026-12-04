@@ -22,7 +22,7 @@ import { confirmAction } from '../../data/dialog';
 import { albumImageAbsolutePath } from '../../data/album';
 import {
   useFavoritesSnapshot,
-  toggleFolderFavorite, toggleImageFavorite
+  setFolderFavorite, setImageFavorite
 } from '../../data/favorites';
 import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
@@ -90,6 +90,7 @@ export default function FolderPage({
   const [deletedKeys, setDeletedKeys] = useState(() => new Set());
   const batchInProgress = useRef(false);
   const [batchMessage, setBatchMessage] = useState('');
+  const [favoriteNotice, setFavoriteNotice] = useState('');
   const fitKey = fitStorageKey(source.sourceId, relativePath);
   const [fitMode, setFitMode] = useState(() => window.localStorage.getItem(fitKey) === '1');
   useEffect(() => {
@@ -333,32 +334,36 @@ export default function FolderPage({
       : favoritesLookup.folderPaths.has(itemAbsolutePath(item))
   );
   const toggleFavorite = async () => {
+    setFavoriteNotice('');
     try {
-      await toggleFolderFavorite(folderEntry);
-    } catch (error) {
-      console.warn('收藏失败:', error.message);
+      await setFolderFavorite(folderEntry, !favorited);
+    } catch {
+      setFavoriteNotice('未能保存收藏，请重试。');
     }
   };
   const toggleItemFavorite = async (item) => {
+    const liked = !isItemFavorited(item);
+    setFavoriteNotice('');
     try {
       if (item.kind === 'image') {
-        await toggleImageFavorite(
+        await setImageFavorite(
           { path: itemAbsolutePath(item), name: item.name, size: item.size, lastModified: item.mtimeMs },
           albumPath,
-          title
+          title,
+          liked
         );
       } else {
-        await toggleFolderFavorite({
+        await setFolderFavorite({
           path: itemAbsolutePath(item),
           name: item.name,
           kind: item.childCount > 0 ? 'folder' : 'photoSet',
           imageCount: item.imageCount || 0,
           previewImages: (item.coverSamples || []).map((sample) => ({ path: sample, name: sample })),
           previewImagePath: item.coverSamples?.[0] || ''
-        });
+        }, liked);
       }
-    } catch (error) {
-      console.warn('收藏失败:', error.message);
+    } catch {
+      setFavoriteNotice('未能保存收藏，请重试。');
     }
   };
 
@@ -734,7 +739,7 @@ export default function FolderPage({
           />
         ) : null}
       </div>
-      <StatusBar>{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张` : null)}</StatusBar>
+      <StatusBar>{favoriteNotice || multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张` : null)}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

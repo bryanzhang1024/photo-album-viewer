@@ -443,3 +443,15 @@ describe('文件夹网格 · 多选文件操作', () => {
     ]);
   });
 });
+
+test('文件夹收藏写入失败在底栏提示，不打开查看器', async () => {
+  installMock({ data: snapshot({ images: ['1.jpg'] }) });
+  const invoke = window.electronAPI.invoke.getMockImplementation();
+  window.electronAPI.invoke.mockImplementation((channel, payload) => (
+    channel === 'save-favorites' ? Promise.reject(new Error('EACCES')) : invoke(channel, payload)
+  ));
+  renderPage();
+  await userEvent.click(await screen.findByRole('button', { name: '收藏' }));
+  expect(await screen.findByText('未能保存收藏，请重试。')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});

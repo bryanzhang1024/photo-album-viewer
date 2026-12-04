@@ -16,21 +16,25 @@ class CosPersonPreferencesService {
     this.personalError = null;
   }
 
-  async initialize() {
-    if (this.initialized) return;
-    if (this.initializing) return this.initializing;
-    this.initializing = (async () => {
-      try {
-        const value = JSON.parse(await this.fs.readFile(this.configPath, 'utf8'));
-        if (value.version !== 1 || !value.people || typeof value.people !== 'object' || Array.isArray(value.people)) throw new Error('不支持的人物偏好格式');
-        this.preferences = value;
-      } catch (e) {
-        if (e.code !== 'ENOENT') this.personalError = `人物喜欢未能读取，原文件已保留：${e.message}`;
-      }
-      await this.reloadMetadata();
-      this.initialized = true;
-    })();
-    try { await this.initializing; } finally { this.initializing = null; }
+  initialize() {
+    this.initialization ??= this.reloadMetadata();
+    return this.initialization;
+  }
+
+  async loadPreferences() {
+    try {
+      const value = JSON.parse(await this.fs.readFile(this.configPath, 'utf8'));
+      if (value.version !== 1 || !value.people || typeof value.people !== 'object' || Array.isArray(value.people)) throw new Error('不支持的人物偏好格式');
+      this.preferences = value;
+    } catch (e) {
+      if (e.code !== 'ENOENT') this.personalError = `人物喜欢未能读取，原文件已保留：${e.message}`;
+    }
+  }
+
+  enqueueWrite(write) {
+    const result = this.queue.then(write);
+    this.queue = result.catch(() => {});
+    return result;
   }
 
   validate(identity, order) {
@@ -50,6 +54,7 @@ class CosPersonPreferencesService {
   }
 
   async reloadMetadata() {
+    await (this.preferencesLoaded ??= this.loadPreferences());
     try {
       const receiptPath = path.join(this.metadataDir, '发布回执.json');
       const before = this.requireReceipt ? await this.fs.readFile(receiptPath, 'utf8') : null;
@@ -69,13 +74,23 @@ class CosPersonPreferencesService {
       }
       const identity = JSON.parse(rawIdentity), order = JSON.parse(rawOrder);
       this.validate(identity, order);
-      this.metadata = { identity, order, releaseId: publication?.release_id || null, fileHashes: publication?.files?.map(f => ({ name: f.name, sha256: f.published_sha256 })) || [], revision: crypto.createHash('sha256').update(rawIdentity).update(rawOrder).digest('hex'), readAt: new Date().toISOString() };
+      const revision = crypto.createHash('sha256').update(rawIdentity).update(rawOrder).digest('hex');
+      this.metadata = { identity, order, releaseId: publication?.release_id || null, fileHashes: publication?.files?.map(f => ({ name: f.name, sha256: f.published_sha256 })) || [], revision, readAt: new Date().toISOString() };
       this.error = null;
       if (!this.preferences.imported && !this.personalError) {
-        const next = { ...this.preferences, imported: true, importedFrom: this.metadata.revision, people: { ...this.preferences.people } };
-        for (const p of identity.people) if (p.liked === true && !Object.hasOwn(next.people, p.person_id)) next.people[p.person_id] = { liked: true, updatedAt: new Date().toISOString() };
-        await this.save(next);
-        this.preferences = next;
+        await this.enqueueWrite(async () => {
+          // An earlier import or explicit like may have committed while this waited.
+          if (this.preferences.imported) return;
+          const people = { ...this.preferences.people };
+          for (const person of identity.people) {
+            if (person.liked === true && !Object.hasOwn(people, person.person_id)) {
+              people[person.person_id] = { liked: true, updatedAt: new Date().toISOString() };
+            }
+          }
+          const next = { ...this.preferences, imported: true, importedFrom: revision, people };
+          await this.save(next);
+          this.preferences = next;
+        });
       }
     } catch (e) {
       this.error = e.message;
@@ -89,7 +104,7 @@ class CosPersonPreferencesService {
 
   async save(value) {
     await this.fs.mkdir(path.dirname(this.configPath), { recursive: true });
-    const temporary = `${this.configPath}.${process.pid}.tmp`;
+    const temporary = `${this.configPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
       await this.fs.writeFile(temporary, JSON.stringify(value, null, 2), 'utf8');
       await this.fs.rename(temporary, this.configPath);
@@ -99,19 +114,17 @@ class CosPersonPreferencesService {
     }
   }
 
-  setLiked(personId, liked) {
-    const run = async () => {
-      await this.initialize();
+  async setLiked(personId, liked) {
+    // Initialize outside the queue: the first metadata load can enqueue an import.
+    await this.initialize();
+    return this.enqueueWrite(async () => {
       if (this.personalError) throw new Error(this.personalError);
       if (typeof personId !== 'string' || !/^(person|coser):.+/.test(personId) || typeof liked !== 'boolean') throw new Error('无效的人物喜欢操作');
       const next = { ...this.preferences, people: { ...this.preferences.people, [personId]: { liked, updatedAt: new Date().toISOString() } } };
       await this.save(next);
       this.preferences = next;
       return this.getData();
-    };
-    const result = this.queue.then(run);
-    this.queue = result.catch(() => {});
-    return result;
+    });
   }
 
   getData() {

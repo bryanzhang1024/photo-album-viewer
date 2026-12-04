@@ -985,6 +985,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       <Menu
         open={Boolean(menu)}
         anchor={menu?.anchor}
+        point={menu?.point}
         items={menuItems}
         onClose={() => setMenu(null)}
         label={menu?.kind === 'remove-source' ? '移除照片来源'

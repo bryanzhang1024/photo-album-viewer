@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import Thumb from '../../components/Thumb';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
@@ -70,15 +70,19 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
   const narrow = isNarrowBreakpoint(breakpoint);
   const [activity, setActivity] = useState({});
   const [failed, setFailed] = useState({});
+  const [pendingSources, setPendingSources] = useState(sources.length);
   const [resume, setResume] = useState(null);
   const [resumeUnavailable, setResumeUnavailable] = useState(false);
-  const [tick, setTick] = useState(0);
+  const [refreshRequest, setRefreshRequest] = useState(null);
+  const refresh = useCallback(() => setRefreshRequest({ sources }), [sources]);
+  const refreshOptions = useMemo(() => (
+    refreshRequest?.sources === sources ? { forceRefresh: true } : null
+  ), [refreshRequest, sources]);
 
   useEffect(() => {
-    const refresh = () => setTick((value) => value + 1);
     window.addEventListener('pav:refresh', refresh);
     return () => window.removeEventListener('pav:refresh', refresh);
-  }, []);
+  }, [refresh]);
 
   const sourcesById = useMemo(() => {
     const map = new Map();
@@ -100,17 +104,20 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
       return () => { alive = false; };
     }
 
-    setResume(records.map(({ record, source }) => ({
-      ...record,
-      sourceId: record.sourceId,
-      name: segmentName(source, record.relativePath),
-      coverSamples: [],
-      imageCount: 0,
-      childCount: 0
-    })));
+    setResume((previous) => records.map(({ record }) => {
+      const existing = refreshOptions && previous?.find((item) => (
+        item.sourceId === record.sourceId && item.relativePath === record.relativePath
+      ));
+      return {
+        ...record,
+        coverSamples: existing?.coverSamples ?? [],
+        imageCount: existing?.imageCount ?? 0,
+        childCount: existing?.childCount ?? 0
+      };
+    }));
 
     records.forEach(({ record, source }) => {
-      getDirectoryLevel(source, record.relativePath)
+      getDirectoryLevel(source, record.relativePath, refreshOptions)
         .then((snapshot) => {
           if (!alive) return;
           setResume((prev) => (prev || []).map((item) => (
@@ -130,7 +137,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
 
           // ENOENT can mean either a deleted subfolder or an unmounted source.
           if (record.relativePath && (error?.code === 'ENOENT' || error?.code === 'ENOTDIR')) {
-            const root = await getDirectoryLevel(source, '').catch(() => null);
+            const root = await getDirectoryLevel(source, '', refreshOptions).catch(() => null);
             if (!alive) return;
             if (root && (!root.status || root.status === 'ready')) {
               forgetLocation(record.sourceId, record);
@@ -142,23 +149,25 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
     });
 
     return () => { alive = false; };
-  }, [sourcesById, tick]);
+  }, [sourcesById, refreshOptions]);
 
   // 最近有变化：每个来源根的首层快照，逐条填进来（不阻塞首屏）。
   useEffect(() => {
     if (sources.length === 0) {
       setActivity({});
       setFailed({});
+      setPendingSources(0);
       return undefined;
     }
     let alive = true;
-    setActivity({});
+    if (!refreshOptions) setActivity({});
     setFailed({});
+    setPendingSources(sources.length);
     const registeredPaths = registeredRootPaths(sources);
     const now = Date.now();
 
     sources.forEach((source) => {
-      getDirectoryLevel(source, '')
+      getDirectoryLevel(source, '', refreshOptions)
         .then((snapshot) => {
           if (!alive) return;
           setActivity((prev) => ({
@@ -168,22 +177,30 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
         })
         .catch((error) => {
           if (!alive) return;
+          setActivity((prev) => {
+            const next = { ...prev };
+            delete next[source.sourceId];
+            return next;
+          });
           setFailed((prev) => ({
             ...prev,
             [source.sourceId]: error?.message || '这个位置暂时读不到'
           }));
+        })
+        .finally(() => {
+          if (alive) setPendingSources((count) => count - 1);
         });
     });
 
     return () => { alive = false; };
-  }, [sources, tick]);
+  }, [sources, refreshOptions]);
 
   const allEntries = useMemo(() => mergeFeed(activity, Number.POSITIVE_INFINITY), [activity]);
   const feed = useMemo(() => allEntries.slice(0, FEED_LIMIT), [allEntries]);
   const todayCount = useMemo(() => countToday(allEntries), [allEntries]);
   const failedCount = Object.keys(failed).length;
-  const settledCount = Object.keys(activity).length + failedCount;
-  const scanning = sources.length > 0 && settledCount < sources.length;
+  const settledCount = sources.length - pendingSources;
+  const scanning = pendingSources > 0;
 
   const countText = useMemo(() => {
     if (sources.length === 0) return '';
@@ -306,7 +323,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
             {failedCount > 0 || resumeUnavailable ? (
               <div className="roots-foot">
                 <span>{failedCount ? `${failedCount} 个位置读不到` : '有上次打开的位置暂时读不到'}</span>
-                <button className="text-button" type="button" onClick={() => setTick((value) => value + 1)}>
+                <button className="text-button" type="button" onClick={refresh}>
                   重试
                 </button>
               </div>

@@ -1,6 +1,6 @@
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import FavoritesPage from '../../src/ui/features/favorites/FavoritesPage';
@@ -118,11 +118,13 @@ describe('收藏页', () => {
     expect(viewer.getByText('/A/x')).toBeInTheDocument();
 
     await userEvent.click(viewer.getByRole('button', { name: '下一张' }));
+    fireEvent.load(viewer.getByAltText('2.jpg'));
     await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
     await waitFor(() => expect(screen.queryByText('2.jpg')).not.toBeInTheDocument());
     expect(viewer.getByText('· 1 / 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '单张图片 1' })).toBeInTheDocument();
 
+    fireEvent.load(viewer.getByAltText('1.jpg'));
     await userEvent.keyboard('{Meta>}{Backspace}{/Meta}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByText('还没有收藏图片。')).toBeInTheDocument();
@@ -327,4 +329,45 @@ test.each(['grid', 'list'])('收藏 %s 退出查看器可跳回已离开渲染�
   } finally {
     mocks.forEach(mock => mock.mockRestore());
   }
+});
+
+test('收藏页取消同目录的新版 Cos 套图，只移除被点击的套图', async () => {
+  const old = { ...DATA.albums[0], name: '旧套图' };
+  const replacement = { ...old, name: '新套图', id: 'a2', cosSetId: 'cos:set:replacement' };
+  let data = { ...DATA, albums: [old, replacement], version: 1 };
+  window.electronAPI = { invoke: jest.fn(async (channel, payload) => {
+    if (channel === 'load-favorites') return data;
+    if (channel === 'save-favorites') {
+      data = { ...payload, version: 2 };
+      return { success: true, data };
+    }
+    return { items: [] };
+  }) };
+  render(<FavoritesPage />);
+  const card = (await screen.findByText('新套图')).closest('.grid-card');
+  await userEvent.click(within(card).getByRole('button', { name: '取消收藏' }));
+  expect(screen.getByText('旧套图')).toBeVisible();
+  expect(screen.queryByText('新套图')).not.toBeInTheDocument();
+  expect(data.albums).toEqual([old]);
+});
+
+test('收藏页接受从备份恢复的较低版本，并重新显示失效标记', async () => {
+  let emit;
+  let data = { ...DATA, version: 8, broadcastSeq: 3 };
+  let items = [];
+  window.electronAPI = {
+    on: (_channel, listener) => { emit = listener; },
+    invoke: jest.fn(async (channel) => (
+      channel === 'load-favorites' ? data : { version: data.version, items }
+    ))
+  };
+  render(<FavoritesPage />);
+  await screen.findByText('收藏的文件夹');
+  expect(screen.queryByText('位置已失效')).not.toBeInTheDocument();
+  await act(async () => {
+    data = { ...data, version: 2, broadcastSeq: 4 };
+    items = [{ collection: 'folders', id: 'f1', status: 'missing' }];
+    emit(data);
+  });
+  expect(await screen.findByText('位置已失效')).toBeVisible();
 });

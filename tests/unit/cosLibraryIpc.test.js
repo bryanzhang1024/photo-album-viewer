@@ -104,6 +104,7 @@ describe('CosLibraryIpc', () => {
     const ipcMain = createIpcMain();
     const service = {
       initialize: jest.fn().mockResolvedValue(),
+      assertRootConfigAvailable: jest.fn(),
       addRoot: jest.fn().mockResolvedValue({ state: 'ready' })
     };
     const registerApprovedRoot = jest.fn().mockResolvedValue(true);
@@ -119,6 +120,24 @@ describe('CosLibraryIpc', () => {
     await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)()).resolves.toEqual({ state: 'ready' });
     expect(registerApprovedRoot).toHaveBeenCalledWith('/library');
     expect(service.addRoot).toHaveBeenCalledWith('/library');
+  });
+
+  test('does not pick or approve directories while the Cos roots file is damaged', async () => {
+    const ipcMain = createIpcMain();
+    const service = new CosLibraryService({
+      configPath: '/unused/config.json',
+      cachePath: '/unused/cache.json',
+      fs: { readFile: jest.fn().mockResolvedValue('{broken') }
+    });
+    const showOpenDialog = jest.fn().mockResolvedValue({ canceled: true });
+    const registerApprovedRoot = jest.fn();
+    registerCosLibraryIpcHandlers({
+      ipcMain, service, dialog: { showOpenDialog }, registerApprovedRoot, getMainWindow: jest.fn()
+    });
+
+    await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)()).rejects.toThrow('原文件已保留');
+    expect(showOpenDialog).not.toHaveBeenCalled();
+    expect(registerApprovedRoot).not.toHaveBeenCalled();
   });
 
   test('reveals the set album in Finder', async () => {

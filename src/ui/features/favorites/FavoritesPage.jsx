@@ -16,6 +16,7 @@ import { applyFavorites, inspectFavorites, persistFavorites, reloadFavorites, un
 import { invoke, CHANNELS } from '../../data/ipc';
 import FavoriteRepairDialog, { favoriteKey, RepairResult } from './FavoriteRepairDialog';
 import './favorites.css';
+import { getFavoriteCosSetId } from '../../../common/favorite-locator';
 import { getRootPathFlavor } from '../../../common/path-codec';
 
 function coverSamples(item) {
@@ -39,9 +40,8 @@ function LocationBadge({ location }) {
   return text ? <span className="fav-location-badge" data-status={location.status}>{text}</span> : null;
 }
 
-function updateInspection(previous, version, checkedRows, order, partial = false) {
-  if (previous?.version > version) return previous;
-  const recent = previous?.version === version ? previous.items : new Map();
+function updateInspection(previous, snapshot, checkedRows, order, partial = false) {
+  const recent = previous?.snapshot === snapshot ? previous.items : new Map();
   const items = partial ? new Map(recent) : new Map();
   for (const row of checkedRows) {
     const key = favoriteKey(row);
@@ -52,7 +52,7 @@ function updateInspection(previous, version, checkedRows, order, partial = false
       if (row.order > order) items.set(key, row);
     }
   }
-  return { version, items };
+  return { snapshot, items };
 }
 
 function FavoriteCover({ samples, location, image = false }) {
@@ -103,7 +103,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   const [inspection, setInspection] = useState(null);
   const inspectionOrder = useRef(0);
   const lastImageOpen = useRef(0);
-  const latestVersion = useRef(null);
+  const latestSnapshot = useRef(null);
   const [locationNotice, setLocationNotice] = useState('');
   const [repairTarget, setRepairTarget] = useState(null);
   const [repairResult, setRepairResult] = useState(null);
@@ -115,7 +115,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   }, [sortKey, sortDir]);
 
   const version = data ? (data.version ?? 0) : null;
-  useLayoutEffect(() => { latestVersion.current = version; }, [version]);
+  useLayoutEffect(() => { latestSnapshot.current = data; }, [data]);
   useEffect(() => {
     if (version === null) return undefined;
     let request = 0;
@@ -124,9 +124,10 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       const order = ++inspectionOrder.current;
       try {
         const result = await inspectFavorites();
-        if (current !== request) return;
+        if (current !== request || latestSnapshot.current !== data
+          || (result?.version ?? version) !== version) return;
         const items = Array.isArray(result?.items) ? result.items : [];
-        setInspection((previous) => updateInspection(previous, result?.version ?? version, items, order));
+        setInspection((previous) => updateInspection(previous, data, items, order));
       } catch {
         // A failed check is not evidence of a broken link or an offline disk.
       }
@@ -137,12 +138,14 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       request += 1;
       window.removeEventListener('focus', refresh);
     };
-  }, [version]);
+  }, [data, version]);
 
   useEffect(() => () => { lastImageOpen.current += 1; }, []);
 
-  const locationOf = (item, collection) => inspection?.items.get(favoriteKey({ collection, id: item.id }));
-  const missingCount = inspection?.version === version
+  const locationOf = (item, collection) => inspection?.snapshot === data
+    ? inspection.items.get(favoriteKey({ collection, id: item.id }))
+    : undefined;
+  const missingCount = inspection?.snapshot === data
     ? [...inspection.items.values()].filter((item) => item.status === 'missing').length
     : 0;
 
@@ -167,21 +170,27 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     [data, imageSortKey, sortDir]
   );
 
-  // 收藏记录可能落在 folders 或 albums（kind 只影响分组），取消时按 id/路径在三组里都删。
+  // 套图按稳定 ID 取消，同一路径的另一套图不属于本次操作。
   const removeItems = async (items, imageOnly = false) => {
     if (!data || !items.length) return;
-    const ids = new Set(items.map(item => item.id).filter(Boolean));
-    const paths = new Set(items.map(item => item.path).filter(Boolean));
-    const keep = entry => !ids.has(entry.id) && !paths.has(entry.path);
+    const keepImage = entry => !items.some(item => (
+      item.id ? entry.id === item.id : !entry.id && entry.path === item.path
+    ));
+    const keepFolder = entry => !items.some(item => {
+      const cosSetId = getFavoriteCosSetId(item);
+      const entrySetId = getFavoriteCosSetId(entry);
+      return cosSetId ? cosSetId === entrySetId
+        : !entrySetId && ((item.id && entry.id === item.id) || entry.path === item.path);
+    });
     setLocationNotice('');
     let snapshot = data;
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const next = {
           ...snapshot,
-          folders: imageOnly ? snapshot.folders : (snapshot.folders || []).filter(keep),
-          albums: imageOnly ? snapshot.albums : (snapshot.albums || []).filter(keep),
-          images: (snapshot.images || []).filter(keep)
+          folders: imageOnly ? snapshot.folders : (snapshot.folders || []).filter(keepFolder),
+          albums: imageOnly ? snapshot.albums : (snapshot.albums || []).filter(keepFolder),
+          images: imageOnly ? (snapshot.images || []).filter(keepImage) : snapshot.images
         };
         if (['folders', 'albums', 'images'].every((key) => (next[key]?.length || 0) === (snapshot[key]?.length || 0))) return;
         const result = await persistFavorites(next, snapshot.version);
@@ -197,11 +206,11 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
 
   const imageRows = useMemo(() => images.map(item => ({
     item, collection: 'images', key: item.id || item.path,
-    path: inspection?.version === version ? locationOf(item, 'images')?.path || item.path : item.path
-  })), [images, inspection, version]);
+    path: locationOf(item, 'images')?.path || item.path
+  })), [images, inspection, data]);
   const viewableImages = useMemo(() => imageRows.flatMap(({ item, path }) => (
     path && !locationBadge(locationOf(item, 'images')) ? [withAlbumDetails({ ...item, path })] : []
-  )), [imageRows, inspection]);
+  )), [imageRows, inspection, data]);
   const multi = useImageMultiSelection({
     items: imageRows,
     scopeKey: tab,
@@ -254,7 +263,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
 
   async function openFolder(item, collection) {
     setLocationNotice('');
-    if (inspection?.version === version && handleUnavailable(item, collection, locationOf(item, collection))) return;
+    if (handleUnavailable(item, collection, locationOf(item, collection))) return;
     try {
       await onOpenFolder?.(item, collection);
     } catch (reason) {
@@ -270,7 +279,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       const response = await inspectFavorites({ collection: 'images', id: item.id });
       if (request !== lastImageOpen.current) return;
       const inspectedVersion = response?.version ?? version;
-      if (latestVersion.current !== inspectedVersion) {
+      if (latestSnapshot.current !== data || version !== inspectedVersion) {
         setLocationNotice('收藏已更新，请重新打开。');
         return;
       }
@@ -279,7 +288,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         setLocationNotice('找不到这条收藏，请刷新后重试。');
         return;
       }
-      if (location) setInspection((previous) => updateInspection(previous, inspectedVersion, [location], order, true));
+      if (location) setInspection((previous) => updateInspection(previous, data, [location], order, true));
       if (handleUnavailable(item, 'images', location || locationOf(item, 'images'))) return;
       if (location?.path || item.path) setViewerSelection({ id: item.id, path: location?.path || item.path });
     } catch (reason) {
@@ -338,7 +347,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   };
   const menuItems = row => {
     const { item, collection } = row;
-    const path = (inspection?.version === version && locationOf(item, collection)?.path) || item.path;
+    const path = locationOf(item, collection)?.path || item.path;
     const targets = photoTab && multi.selectedKeys.has(row.key) ? multi.actionItems : [row];
     return [
       { key: 'open', label: '打开', onSelect: () => openRow(row) },

@@ -30,7 +30,7 @@ describe('trash image IPC', () => {
 
   test('the single-file channel used for batch deletes cleans up only successful trash operations', async () => {
     const { electron } = setupMainProcess();
-    const { removeTrashedImages } = require('../../src/main/services/FavoritesService');
+    const { captureTrashedImageFavorites, removeTrashedImages } = require('../../src/main/services/FavoritesService');
     const moved = '/photos/trip/moved.jpg';
     const failed = '/photos/trip/failed.jpg';
     electron.shell.trashItem.mockResolvedValueOnce().mockRejectedValueOnce(new Error('trash unavailable'));
@@ -40,7 +40,10 @@ describe('trash image IPC', () => {
       expect(await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, moved)).toMatchObject({ success: true });
       expect(await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, failed)).toMatchObject({ success: false });
       expect(removeTrashedImages).toHaveBeenCalledTimes(1);
-      expect(removeTrashedImages).toHaveBeenCalledWith([moved]);
+      expect(captureTrashedImageFavorites).toHaveBeenCalledWith(moved, expect.anything());
+      expect(captureTrashedImageFavorites.mock.invocationCallOrder[0])
+        .toBeLessThan(electron.shell.trashItem.mock.invocationCallOrder[0]);
+      expect(removeTrashedImages).toHaveBeenCalledWith([]);
       expect(electron.shell.trashItem.mock.invocationCallOrder[0])
         .toBeLessThan(removeTrashedImages.mock.invocationCallOrder[0]);
     } finally {

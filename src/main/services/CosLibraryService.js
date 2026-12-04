@@ -75,6 +75,7 @@ class CosLibraryService {
     this.now = options.now || Date.now;
     this.catalog = options.catalog || new CosCatalogService({ fs: this.fs });
     this.roots = [];
+    this.configError = null;
     this.rootCatalogs = new Map();
     this.summary = { ...EMPTY_SUMMARY };
     this.lastIndexedAt = null;
@@ -126,25 +127,57 @@ class CosLibraryService {
 
   readRootConfig() {
     // Startup path authorization and lazy catalog initialization share one read.
-    this.startupRootConfig ??= readJson(this.fs, this.configPath).then(config => (
-      Array.isArray(config?.roots)
-        ? config.roots
-          .filter((root) => root && typeof root.id === 'string' && typeof root.path === 'string')
-          .map((root) => ({ id: root.id, path: path.resolve(root.path), label: root.label || path.basename(root.path),
-            kind: root.kind || (path.basename(root.path).startsWith('400') ? 'collections' : 'sets') }))
-        : []
-    )).catch(error => {
-      this.startupRootConfig = null;
-      throw error;
-    });
+    this.startupRootConfig ??= this.loadRootConfig();
     return this.startupRootConfig;
+  }
+
+  async loadRootConfig() {
+    let raw;
+    try {
+      raw = await this.fs.readFile(this.configPath, 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT') return [];
+      throw error;
+    }
+    const config = JSON.parse(raw);
+    // Legacy configurations omit the version, label and kind.
+    if (!Array.isArray(config?.roots) || (Object.hasOwn(config, 'version') && config.version !== 1)) {
+      throw new TypeError('Cos 图库位置配置格式无效');
+    }
+    const ids = new Set();
+    return config.roots.map((root) => {
+      if (!root || typeof root.id !== 'string' || !root.id.trim() || ids.has(root.id)
+        || typeof root.path !== 'string' || !path.isAbsolute(root.path) || root.path.includes('\0')
+        || (Object.hasOwn(root, 'label') && typeof root.label !== 'string')
+        || (Object.hasOwn(root, 'kind') && !['sets', 'collections'].includes(root.kind))) {
+        throw new TypeError('Cos 图库位置配置包含无效或重复的位置');
+      }
+      ids.add(root.id);
+      return {
+        id: root.id,
+        path: path.resolve(root.path),
+        label: root.label || path.basename(root.path),
+        kind: root.kind || (path.basename(root.path).startsWith('400') ? 'collections' : 'sets')
+      };
+    });
+  }
+
+  assertRootConfigAvailable() {
+    if (this.configError) throw new Error(this.configError);
   }
 
   async initializeOnce() {
     await this.people?.initialize();
     if (this.people) this.catalog.setPersonData(this.people.getData());
-    this.roots = await this.readRootConfig().catch(() => []);
-    this.startupRootConfig = null;
+    try {
+      this.roots = await this.readRootConfig();
+    } catch {
+      this.configError = '无法读取 Cos 图库位置配置，原文件已保留。恢复配置后请重新打开应用。';
+      this.initialized = true;
+      return this.getStatus();
+    } finally {
+      this.startupRootConfig = null;
+    }
     await this.updateRootStatuses();
 
     const cache = await readJson(this.fs, this.cachePath).catch(() => null);
@@ -211,6 +244,8 @@ class CosLibraryService {
 
   async addRoot(rootPath, options = {}) {
     return this.enqueueConfigOp(async () => {
+      if (!this.initialized || this.initializing) await this.initialize();
+      this.assertRootConfigAvailable();
       const normalizedPath = path.resolve(rootPath || '');
       if (!path.isAbsolute(rootPath || '')) throw new TypeError('Cos library root must be absolute');
       const stats = await this.fs.stat(normalizedPath);
@@ -234,6 +269,8 @@ class CosLibraryService {
 
   async removeRoot(rootId) {
     return this.enqueueConfigOp(async () => {
+      if (!this.initialized || this.initializing) await this.initialize();
+      this.assertRootConfigAvailable();
       const roots = this.roots.filter((root) => root.id !== rootId);
       await this.saveConfig(roots);
       while (this.refreshing) await this.refreshing.catch(() => {});
@@ -256,6 +293,7 @@ class CosLibraryService {
   }
 
   async refresh(options = {}) {
+    this.assertRootConfigAvailable();
     if (this.refreshing) return this.refreshing;
     this.refreshDeletes = new Set();
     this.refreshing = this.refreshOnce(options);
@@ -381,6 +419,7 @@ class CosLibraryService {
     if (this.roots.length === 0) state = 'empty';
     else if (rootReadErrors.length || this.roots.some((root) => root.status !== 'online')) state = 'partial';
     if (!this.cached && refreshing) state = 'indexing';
+    if (this.configError) state = 'error';
 
     const labelCounts = new Map();
     for (const root of this.roots) {
@@ -410,6 +449,7 @@ class CosLibraryService {
       lastIndexedAt: this.lastIndexedAt,
       cached: this.cached,
       refreshing,
+      configError: this.configError,
       refreshError: this.refreshError || null,
       intakeError: this.intakeError || null,
       revision: this.revision,

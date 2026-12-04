@@ -3,14 +3,14 @@ const path = require('path');
 const fs = require('fs');
 const { randomUUID } = require('crypto');
 const { isDeepStrictEqual, promisify } = require('util');
-const { inspectFavorite, captureFavoriteIdentity } = require('./FavoriteIdentity');
+const { inspectFavorite, captureFavoriteIdentity, matchesTrashedFile } = require('./FavoriteIdentity');
 const { createFavoriteRepair } = require('./FavoriteRepair');
 const CHANNELS = require(path.join(__dirname, '..', '..', 'common', 'ipc-channels.js'));
 const {
   attachFavoritesLocators,
+  favoriteFolderDisplayKey,
   materializeAlbumPreviewPaths,
-  materializeFavoritesData,
-  materializeFavoritePath
+  materializeFavoritesData
 } = require(path.join(__dirname, '..', '..', 'common', 'favorite-locator.js'));
 
 const readFile = promisify(fs.readFile);
@@ -32,7 +32,8 @@ let identitySweepRequested = false;
 let lastIdentitySweep = 0;
 let saveChain = Promise.resolve();
 let writeSequence = 0;
-let suppressWatchUntil = 0;
+let broadcastSeq = 0;
+let lastBroadcastData;
 
 function enqueueSave(task) {
   const next = saveChain.then(task, task);
@@ -43,7 +44,6 @@ function enqueueSave(task) {
 async function writeFavoritesAtomic(data) {
   const serialized = JSON.stringify(data, null, 2);
   const tempPath = `${FAVORITES_FILE_PATH}.${process.pid}.${++writeSequence}.tmp`;
-  suppressWatchUntil = Date.now() + 350;
   try {
     await writeFile(tempPath, serialized, 'utf8');
     await rename(tempPath, FAVORITES_FILE_PATH);
@@ -53,12 +53,15 @@ async function writeFavoritesAtomic(data) {
   }
 }
 
-function broadcastFavorites(payload) {
+function broadcastFavorites(projected, stored) {
+  const payload = { ...projected, broadcastSeq: ++broadcastSeq };
+  lastBroadcastData = stored;
   BrowserWindow.getAllWindows().forEach((window) => {
     if (window.webContents && !window.webContents.isDestroyed()) {
       window.webContents.send(CHANNELS.FAVORITES_UPDATED, payload);
     }
   });
+  return payload;
 }
 
 function scheduleWatcherRestart(delayMs = 1000) {
@@ -116,8 +119,9 @@ async function listSourceRoots() {
 }
 
 async function loadFavoritesForRenderer() {
+  const sequenceAtRead = broadcastSeq;
   const data = await loadFavoritesInternal();
-  return projectForRenderer(data, await listSourceRoots());
+  return { ...await projectForRenderer(data, await listSourceRoots()), broadcastSeq: sequenceAtRead };
 }
 
 function favoriteEntries(data) {
@@ -198,7 +202,7 @@ function transactFavorites(expectedVersion, mutate) {
   return enqueueSave(async () => {
     try {
       const current = await loadOrInitializeFavorites();
-      if (expectedVersion !== undefined && current.version !== expectedVersion) {
+      if (expectedVersion !== undefined && (current.version ?? null) !== expectedVersion) {
         return {
           success: false,
           conflict: true,
@@ -213,8 +217,8 @@ function transactFavorites(expectedVersion, mutate) {
       const next = { ...data, version: (current.version || 1) + 1, lastModified: Date.now() };
       const materialized = await projectForRenderer(next, roots);
       await writeFavoritesAtomic(next);
-      broadcastFavorites(materialized);
-      return { success: true, ...result, version: next.version, data: materialized };
+      const published = broadcastFavorites(materialized, next);
+      return { success: true, ...result, version: next.version, data: published };
     } catch (error) {
       return { success: false, error: error.message };
     }
@@ -224,17 +228,18 @@ function transactFavorites(expectedVersion, mutate) {
 // Renderer snapshots contain projected paths, and may merge folder/album
 // duplicates for display. Only an explicit repair may replace stored evidence.
 async function mergeRendererSave(current, incoming, roots) {
-  const located = attachFavoritesLocators(incoming, roots.filter((root) => root.sourceId));
+  const { broadcastSeq: _sequence, ...payload } = incoming;
+  const located = attachFavoritesLocators(payload, roots.filter((root) => root.sourceId));
   const next = { ...current, ...located };
   const existing = favoriteEntries(current);
   const recordKey = (collection, id) => `${collection}:${id}`;
   const byId = new Map(existing.map(({ collection, item }) => [recordKey(collection, item.id), item]));
-  const foldersByPath = new Set();
+  const folderKeys = new Set();
   const submittedIds = new Set();
   for (const collection of COLLECTIONS) {
     if (!Array.isArray(located[collection])) continue;
     next[collection] = located[collection].map((item) => {
-      if (collection !== 'images') foldersByPath.add(item?.path);
+      if (collection !== 'images' && typeof item?.path === 'string') folderKeys.add(favoriteFolderDisplayKey(item));
       const key = recordKey(collection, item?.id);
       const previous = byId.get(key);
       if (!previous) return item;
@@ -248,43 +253,42 @@ async function mergeRendererSave(current, incoming, roots) {
       return stored;
     });
   }
-  if (!foldersByPath.size) return next;
+  if (!folderKeys.size) return next;
   const projectedCurrent = await projectForRenderer(current, roots);
   for (const collection of ['folders', 'albums']) {
     if (!Array.isArray(located[collection])) continue;
     if (!Array.isArray(current[collection])) continue;
     for (const [index, item] of current[collection].entries()) {
       if (typeof item?.id !== 'string' || submittedIds.has(recordKey(collection, item.id))) continue;
-      if (foldersByPath.has(projectedCurrent[collection][index].path)) next[collection].push(item);
+      if (folderKeys.has(favoriteFolderDisplayKey(projectedCurrent[collection][index]))) next[collection].push(item);
     }
   }
   return next;
 }
 
-function removeTrashedImages(filePaths) {
-  const removedPaths = new Set(filePaths);
-  return enqueueSave(async () => {
-    const current = await loadOrInitializeFavorites();
-    if (!Array.isArray(current.images) || current.images.length === 0) return;
+// Inspect while the file still exists. Keep the original records so cleanup
+// can't remove another favorite that was added or repaired during the move.
+async function captureTrashedImageFavorites(filePath, stats) {
+  const current = await loadFavoritesInternal();
+  if (!Array.isArray(current.images) || !current.images.length) return [];
+  const projected = await projectForRenderer(current, await listSourceRoots());
+  const matched = [];
+  for (const [index, image] of projected.images.entries()) {
+    if (typeof image?.path !== 'string' || !path.isAbsolute(image.path)
+      || path.resolve(image.path) !== filePath) continue;
+    if (await matchesTrashedFile(image, filePath, stats)) matched.push(current.images[index]);
+  }
+  return matched;
+}
 
-    const roots = await listSourceRoots();
-    const images = current.images.filter((image) => {
-      const imagePath = materializeFavoritePath(image, roots)?.path;
-      return typeof imagePath !== 'string' || !path.isAbsolute(imagePath)
-        || !removedPaths.has(path.resolve(imagePath));
-    });
-    if (images.length === current.images.length) return;
-
-    const next = {
-      ...current,
-      images,
-      version: (current.version || 1) + 1,
-      lastModified: Date.now()
-    };
-    const projected = await projectForRenderer(next, roots);
-    await writeFavoritesAtomic(next);
-    broadcastFavorites(projected);
+async function removeTrashedImages(captured) {
+  if (!captured.length) return;
+  const result = await transactFavorites(undefined, (current) => {
+    if (!Array.isArray(current.images)) return {};
+    const images = current.images.filter(image => !captured.some(item => isDeepStrictEqual(image, item)));
+    return images.length === current.images.length ? {} : { data: { ...current, images } };
   });
+  if (!result.success) throw new Error(result.error);
 }
 
 async function startFavoritesWatcher() {
@@ -296,30 +300,26 @@ async function startFavoritesWatcher() {
     // 确保收藏文件存在后再监听，避免首次启动时 ENOENT
     await loadFavoritesInternal();
 
-    const watcher = fs.watch(FAVORITES_FILE_PATH, (eventType) => {
+    // Watch the containing directory so atomic replacements don't detach
+    // the listener from favorites.json or mask a quick external restore.
+    const watcher = fs.watch(path.dirname(FAVORITES_FILE_PATH), (_event, filename) => {
+      if (favoritesWatcher !== watcher || (filename && filename !== path.basename(FAVORITES_FILE_PATH))) return;
+      if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
+      watchDebounceTimer = setTimeout(() => {
+        watchDebounceTimer = null;
+        enqueueSave(async () => {
+          const current = await loadOrInitializeFavorites();
+          if (isDeepStrictEqual(current, lastBroadcastData)) return;
+          const projected = await projectForRenderer(current, await listSourceRoots());
+          broadcastFavorites(projected, current);
+        }).catch((error) => console.error('文件监听处理失败:', error));
+      }, 120);
+      watchDebounceTimer.unref?.();
+    });
+    watcher.on?.('error', (error) => {
       if (favoritesWatcher !== watcher) return;
-      if (eventType === 'rename') {
-        // 原子 rename 也会触发 rename 事件；重建监听并在非自身写入时同步
-        scheduleWatcherRestart(300);
-        if (Date.now() < suppressWatchUntil) return;
-      }
-
-      if (eventType === 'change' || eventType === 'rename') {
-        if (Date.now() < suppressWatchUntil) return;
-        if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
-        watchDebounceTimer = setTimeout(async () => {
-          watchDebounceTimer = null;
-          try {
-            const favoritesData = await loadFavoritesForRenderer();
-            broadcastFavorites(favoritesData);
-          } catch (error) {
-            console.error('文件监听处理失败:', error);
-          }
-        }, 120);
-        if (typeof watchDebounceTimer.unref === 'function') {
-          watchDebounceTimer.unref();
-        }
-      }
+      console.error('收藏文件监听失败:', error);
+      scheduleWatcherRestart();
     });
     favoritesWatcher = watcher;
   } catch (error) {
@@ -433,6 +433,7 @@ function registerIpcHandlers(options = {}) {
 module.exports = {
   startFavoritesWatcher,
   stopFavoritesWatcher,
+  captureTrashedImageFavorites,
   removeTrashedImages,
   registerIpcHandlers
 };

@@ -197,6 +197,11 @@ async function verifyEvidence(item, location, stats, type) {
   return isLastLocation && identity.dev !== stats.dev ? 'compatible' : 'conflict';
 }
 
+async function matchesTrashedFile(item, location, stats) {
+  const evidence = await verifyEvidence(item, location, stats, 'file');
+  return evidence !== 'conflict' && evidence !== 'unreadable';
+}
+
 function possibleLocations(item, sources) {
   const source = sources.find((entry) => sourceIdsEqualV1(entry.sourceId, item.sourceId));
   const locations = [];
@@ -412,7 +417,9 @@ module.exports = {
   fingerprintContainedFile,
   fingerprintFile,
   inspectFavorite,
+  matchesTrashedFile,
   probeFavoritePath,
   readFavoriteCosSetId,
+  sameFileSnapshot,
   sameObject
 };

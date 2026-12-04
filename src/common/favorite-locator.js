@@ -13,6 +13,11 @@ function getFavoriteCosSetId(item) {
   return typeof id === 'string' ? id.trim() || null : null;
 }
 
+// Distinct Cos sets can occupy the same directory at different times.
+function favoriteFolderDisplayKey(item) {
+  return JSON.stringify([item.path, getFavoriteCosSetId(item)]);
+}
+
 function hasFavoriteFolderLocation(item) {
   return Boolean(getFavoriteCosSetId(item)
     || (typeof item?.sourceId === 'string' && item.sourceId.trim()
@@ -142,6 +147,7 @@ function materializeFavoritesData(data, sources) {
 
 module.exports = {
   getFavoriteCosSetId,
+  favoriteFolderDisplayKey,
   hasFavoriteFolderLocation,
   attachFavoriteLocator,
   attachAlbumPreviewLocators,
