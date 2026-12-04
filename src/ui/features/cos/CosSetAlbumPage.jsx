@@ -278,10 +278,13 @@ export default function CosSetAlbumPage({
   });
 
   useEffect(() => {
-    const onAdjacentSet = ({ detail }) => goRelative(detail.step);
+    if (viewerOpen || menu || error) return undefined;
+    const onAdjacentSet = (event) => {
+      if (!ignoreSelectionKey(event)) goRelative(event.detail.step);
+    };
     window.addEventListener('pav:adjacent-set', onAdjacentSet);
     return () => window.removeEventListener('pav:adjacent-set', onAdjacentSet);
-  }, [goRelative]);
+  }, [goRelative, viewerOpen, menu, error]);
 
   const closeViewer = (lastIndex) => {
     setViewerIndex(null);

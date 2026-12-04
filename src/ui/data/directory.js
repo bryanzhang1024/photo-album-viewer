@@ -33,20 +33,23 @@ export async function getDirectoryLevel(source, relativePath = '', options = nul
   return snapshot;
 }
 
-/** 把快照摊平成卡片列表：子文件夹 + 当前层图片。 */
-export function toFolderItems(snapshot) {
-  const folders = snapshot.children.map((child) => ({
+export function toChildFolderItems(snapshot) {
+  return snapshot.children.map((child) => ({
     kind: 'folder',
     key: `folder:${child.ref.relativePath}`,
     name: child.name,
     relativePath: child.ref.relativePath,
     status: child.status,
-    imageCount: child.facts?.directMediaCount ?? 0,
-    childCount: child.facts?.childDirectoryCount ?? 0,
-    mtimeMs: Number.isFinite(child.mtimeMs) ? child.mtimeMs : 0,
+    imageCount: child.facts?.directMediaCount,
+    childCount: child.facts?.childDirectoryCount,
+    mtimeMs: Number.isFinite(child.mtimeMs) ? child.mtimeMs : undefined,
     coverSamples: child.approximate?.coverSamples || [],
     coverRevision: snapshot.revision
   }));
+}
+
+/** 把快照摊平成卡片列表：子文件夹 + 当前层图片。 */
+export function toFolderItems(snapshot) {
   const images = snapshot.directMedia.map((media) => ({
     kind: 'image',
     key: `image:${media.relativePath}`,
@@ -55,7 +58,7 @@ export function toFolderItems(snapshot) {
     size: media.size,
     mtimeMs: media.mtimeMs
   }));
-  return [...folders, ...images];
+  return [...toChildFolderItems(snapshot), ...images];
 }
 
 /** 监听当前文件夹；ref 传 null 表示停止监听。 */

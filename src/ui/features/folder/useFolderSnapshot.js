@@ -24,12 +24,12 @@ export default function useFolderSnapshot(source, relativePath) {
     getDirectoryLevel(source, relativePath, forceRefresh ? { forceRefresh: true } : null)
       .then((snapshot) => {
         if (alive) {
-          setState({ status: 'ready', snapshot, items: toFolderItems(snapshot), error: '', sourceId, relativePath });
+          setState({ status: 'ready', snapshot, items: toFolderItems(snapshot), error: '', sourceId, relativePath, settledTick: tick });
         }
       })
       .catch((error) => {
         if (alive) {
-          setState({ status: 'error', snapshot: null, items: [], error: error?.message || '目录扫描失败' });
+          setState({ status: 'error', snapshot: null, items: [], error: error?.message || '目录扫描失败', settledTick: tick });
         }
       });
     return () => {
@@ -37,5 +37,7 @@ export default function useFolderSnapshot(source, relativePath) {
     };
   }, [source, relativePath, tick]);
 
-  return { ...state, reload };
+  return {
+    ...state, reload, refreshGeneration: tick, refreshPending: tick > 0 && tick !== state.settledTick
+  };
 }

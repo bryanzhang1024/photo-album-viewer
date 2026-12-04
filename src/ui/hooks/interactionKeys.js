@@ -24,6 +24,12 @@ export function isTrashKey(event) {
 }
 
 export function adjacentSetStep(event) {
+  if (isPlainKey(event)) {
+    const key = event.key.toLowerCase();
+    if (key === 'a') return -1;
+    if (key === 'd') return 1;
+    return 0;
+  }
   if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return 0;
   if (event.key === 'ArrowLeft') return -1;
   if (event.key === 'ArrowRight') return 1;

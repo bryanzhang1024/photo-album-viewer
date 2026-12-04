@@ -17,8 +17,8 @@ export function formatDate(mtimeMs) {
  * 与 4.4.1 之前 GridCard 里的规则完全一致，只改成可复用函数。
  */
 export function folderMeta(item) {
-  if (item.childCount > 0) return `${item.childCount} 个子文件夹 · ${item.imageCount} 张`;
-  return `${item.imageCount} 张${item.mtimeMs ? ` · ${formatDate(item.mtimeMs)}` : ''}`;
+  if (item.childCount > 0) return `${item.childCount} 个子文件夹 · ${item.imageCount ?? 0} 张`;
+  return `${item.imageCount ?? 0} 张${item.mtimeMs ? ` · ${formatDate(item.mtimeMs)}` : ''}`;
 }
 
 /**

@@ -80,12 +80,17 @@ test('聚焦窗口的能力驱动菜单可用性、勾选及刷新名称', () =>
   expect(item('previous-set').enabled).toBe(true);
   expect(item('copy-path').enabled).toBe(false);
   updateAppMenu(menu, { kind: 'folder', viewMode: 'list', copyPath: true });
+  expect(item('previous-set')).toMatchObject({ label: '上一个文件夹', enabled: false });
+  expect(item('next-set')).toMatchObject({ label: '下一个文件夹', enabled: false });
   expect(item('view-list')).toMatchObject({ enabled: true, checked: true });
   expect(item('view-grid').checked).toBe(false);
   updateAppMenu(menu, { kind: 'folder', viewer: true, viewMode: 'list', copyPath: true });
   expect(item('view-list').enabled).toBe(false);
   expect(item('copy-path').enabled).toBe(true);
   expect(item('close-tab').label).toBe('关闭大图');
+  updateAppMenu(menu, { kind: 'cos-set', nextSet: true });
+  expect(item('previous-set')).toMatchObject({ label: '上一套', enabled: false });
+  expect(item('next-set')).toMatchObject({ label: '下一套', enabled: true });
   updateAppMenu(menu, { kind: 'settings' });
   expect(item('copy-path').enabled).toBe(false);
   expect(item('refresh').enabled).toBe(false);

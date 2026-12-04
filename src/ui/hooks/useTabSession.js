@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createSessionSerializer, loadBrowsing } from '../data/tabBrowsing';
+import { createSessionSerializer, loadBrowsing, pageIdentity } from '../data/tabBrowsing';
 
 let tabSequence = 0;
 
@@ -32,7 +32,7 @@ function loadTabSession() {
           Math.max(0, Number(entry.historyIndex) || 0),
           entry.history.length - 1
         );
-        loadBrowsing(entry.browsing, id, pageQueries, scrollMemories);
+        loadBrowsing(entry.browsing, id, pageQueries, scrollMemories, entry.history[historyIndex]);
         // A saved return jump is a completed navigation action, not a restart instruction.
         const history = entry.history.map(location => {
           if (location.kind !== 'cos-sets') return location;
@@ -70,8 +70,7 @@ export default function useTabSession({ ephemeral, initialLocation }) {
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0];
   const location = activeTab.history[activeTab.historyIndex];
-  const pageIdentity = location.kind === 'cos-sets' ? { kind: location.kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || null } : location;
-  const pageKey = JSON.stringify([activeTabId, pageIdentity]);
+  const pageKey = JSON.stringify([activeTabId, pageIdentity(location)]);
   const searchQuery = pageQueries[pageKey] || '';
   const setSearchQuery = (query) => {
     dirtyTabs.current.add(activeTabId);

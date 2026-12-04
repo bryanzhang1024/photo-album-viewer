@@ -84,8 +84,9 @@ function buildAppMenu({ send, toggleFullscreen }) {
         command('前进', 'CmdOrCtrl+]', 'forward'),
         command('上一级', 'CmdOrCtrl+Up', 'up'),
         { type: 'separator' },
-        command('上一套', 'Alt+Left', 'previous-set'),
-        command('下一套', 'Alt+Right', 'next-set')
+        // Let the renderer handle both shortcuts so repeats and IME events can be ignored.
+        command('上一套', undefined, 'previous-set'),
+        command('下一套', undefined, 'next-set')
       ]
     },
     {
@@ -120,9 +121,10 @@ function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = fal
   for (const id of ['close-window', 'close-tab']) enable(id, hasWindow);
   for (const id of ['zoom-in', 'zoom-out', 'zoom-reset']) enable(id, hasWindow && viewer);
   for (const [id, capability] of Object.entries({
-    back: 'back', forward: 'forward', up: 'up', 'focus-search': 'search',
-    'previous-set': 'previousSet', 'next-set': 'nextSet'
+    back: 'back', forward: 'forward', up: 'up', 'focus-search': 'search'
   })) enable(id, browse && snapshot[capability] === true);
+  apply('previous-set', { enabled: browse && snapshot.previousSet === true, label: kind === 'folder' ? '上一个文件夹' : '上一套' });
+  apply('next-set', { enabled: browse && snapshot.nextSet === true, label: kind === 'folder' ? '下一个文件夹' : '下一套' });
   const supportsViewMode = kind === 'folder' || kind === 'favorites';
   apply('view-grid', {
     label: viewer ? '实际像素 1:1' : '网格显示',
