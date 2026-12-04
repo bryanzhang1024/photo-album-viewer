@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const CHANNELS = require('../../src/common/ipc-channels');
 const {
@@ -30,6 +31,7 @@ function mockMissingApprovedRootsFile() {
 
 function mockApprovedRootsWriteAsync() {
   jest.spyOn(fs.promises, 'mkdir').mockResolvedValue(undefined);
+  jest.spyOn(fs.promises, 'rename').mockResolvedValue(undefined);
   return jest.spyOn(fs.promises, 'writeFile').mockResolvedValue(undefined);
 }
 
@@ -385,7 +387,7 @@ describe('SourceRoot V1 IPC', () => {
       expect(approvedRootStat).toHaveBeenCalledWith('/Photos/Startup');
       expect(approvedRootStat).not.toHaveBeenCalledWith('/');
       expect(approvedRootsWrite).toHaveBeenCalledWith(
-        path.join('/mock/userData', 'approved-roots-v3.json'),
+        expect.stringContaining('/mock/userData/approved-roots-v3.json.'),
         expect.stringContaining('/Photos/Startup'),
         'utf8'
       );
@@ -544,11 +546,200 @@ describe('SourceRoot V1 IPC', () => {
       label: null
     });
     expect(approvedRootStat).toHaveBeenCalledWith('/Photos/Fallback');
-    expect(approvedRootsWrite).toHaveBeenCalledWith(
-      path.join('/mock/userData', 'approved-roots-v3.json'),
-      expect.stringContaining('/Photos/Fallback'),
-      'utf8'
-    );
+    expect(approvedRootsWrite).not.toHaveBeenCalled();
     expect(WindowService.createWindow).not.toHaveBeenCalled();
   });
+});
+
+test('publishes versioned registry snapshots to both windows for add, reorder and remove', async () => {
+  const source = createSourceRootV1();
+  let sources = [];
+  const { electron } = setupMainProcess({ sourceRootService: {
+    listSourceRoots: async () => sources,
+    saveSourceRoot: async () => {
+      sources = [source];
+      return { source, created: true };
+    },
+    reorderSourceRoots: async () => ({ sources }),
+    removeSourceRoot: async () => {
+      sources = [];
+      return { source };
+    }
+  } });
+  const { windows } = require('../../src/main/services/WindowService');
+  const first = new electron.BrowserWindow();
+  const second = new electron.BrowserWindow();
+  windows.add(first);
+  windows.add(second);
+  const approvedRootStat = jest.spyOn(fs.promises, 'stat').mockResolvedValue({ isDirectory: () => true });
+  const write = mockApprovedRootsWriteAsync();
+  try {
+    await electron.ipcMain.invoke(CHANNELS.SAVE_SOURCE_ROOT_V1, createSaveSourceRootRequestV1());
+    await electron.ipcMain.invoke(CHANNELS.REORDER_SOURCE_ROOTS_V1, { contractVersion: 1, sourceIds: [source.sourceId] });
+    await electron.ipcMain.invoke(CHANNELS.REMOVE_SOURCE_ROOT_V1, { contractVersion: 1, sourceId: source.sourceId });
+    const snapshots = [
+      { contractVersion: 1, revision: 1, sources: [source] },
+      { contractVersion: 1, revision: 2, sources: [source] },
+      { contractVersion: 1, revision: 3, sources: [] }
+    ].map(payload => ['source-roots-updated-v1', payload]);
+    expect(first.webContents.send.mock.calls).toEqual(snapshots);
+    expect(second.webContents.send.mock.calls).toEqual(snapshots);
+  } finally {
+    approvedRootStat.mockRestore();
+    write.mockRestore();
+    jest.restoreAllMocks();
+  }
+});
+
+test.each([CHANNELS.SELECT_DIRECTORY, CHANNELS.COS_SELECT_ROOT])('attaches %s to its requesting window', async (channel) => {
+  const { electron } = setupMainProcess();
+  const first = new electron.BrowserWindow();
+  const second = new electron.BrowserWindow();
+  electron.BrowserWindow.getFocusedWindow.mockReturnValue(first);
+  electron.dialog.showOpenDialog.mockResolvedValue({ canceled: true });
+  await electron.ipcMain._handlers.get(channel)({ sender: second.webContents });
+  expect(electron.dialog.showOpenDialog).toHaveBeenCalledWith(second, expect.any(Object));
+});
+
+test('cancelling a thumbnail in one window retains other leases but not idle settings windows', async () => {
+  const { electron } = setupMainProcess();
+  const thumbs = require('../../src/main/services/ThumbnailService');
+  const cancelPending = jest.fn(() => ({ cancelled: 1, inFlight: 0 }));
+  thumbs.cancelPending = cancelPending;
+  const imagePath = '/photos/cover.jpg';
+  const mainWindow = new electron.BrowserWindow();
+  const secondary = new electron.BrowserWindow();
+  new electron.BrowserWindow(); // Settings never asks for a thumbnail.
+  const first = { ...mainWindow.webContents, id: 1 };
+  const second = { ...secondary.webContents, id: 2 };
+  const generate = electron.ipcMain._handlers.get(CHANNELS.GET_THUMBNAIL);
+  const cancel = electron.ipcMain._handlers.get(CHANNELS.CANCEL_THUMBNAILS);
+  const firstRequest = generate({ sender: first }, imagePath);
+  const secondRequest = generate({ sender: second }, imagePath);
+  expect(await cancel({ sender: first }, [imagePath])).toEqual({ requested: 1, cancelled: 0, inFlight: 0 });
+  expect(cancelPending).not.toHaveBeenCalled();
+  expect(await cancel({ sender: second }, [imagePath])).toEqual({ requested: 1, cancelled: 1, inFlight: 0 });
+  expect(cancelPending).toHaveBeenCalledWith([imagePath]);
+  await Promise.all([firstRequest, secondRequest]);
+});
+
+test('opening a Cos favorite waits for the lazy index without requiring the old folder to be online', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-cold-favorite-'));
+  const favorite = { id: 'album-1', cosSetId: 'set-1', path: path.join(profile, 'old'), name: '改名的套图' };
+  fs.writeFileSync(path.join(profile, 'favorites.json'), JSON.stringify({ version: 1, albums: [favorite] }));
+  const { electron, sourceRootService } = setupMainProcess({
+    useRealFavoritesIpc: true,
+    configureElectron(mock) { mock.app.getPath.mockReturnValue(profile); }
+  });
+  const service = require('../../src/main/services/CosLibraryService').CosLibraryService.prototype;
+  let finishInitialization;
+  let signalInitializationStarted;
+  const initializing = new Promise(resolve => { finishInitialization = resolve; });
+  const started = new Promise(resolve => { signalInitializationStarted = resolve; });
+  const initialize = jest.spyOn(service, 'initialize').mockImplementation(() => {
+    signalInitializationStarted();
+    return initializing;
+  });
+  const resolvePath = jest.spyOn(service, 'resolveSetAlbumPath').mockResolvedValue(path.join(profile, 'renamed'));
+  try {
+    const request = electron.ipcMain.invoke(CHANNELS.OPEN_FAVORITE_FOLDER, { collection: 'albums', id: favorite.id });
+    await Promise.race([started, request]);
+    expect(initialize).toHaveBeenCalledTimes(1);
+    expect(resolvePath).not.toHaveBeenCalled();
+    finishInitialization();
+    await expect(request).resolves.toEqual({ kind: 'cos-set', setId: 'set-1' });
+    expect(sourceRootService.saveSourceRoot).not.toHaveBeenCalled();
+  } finally {
+    finishInitialization();
+    fs.rmSync(profile, { recursive: true, force: true });
+    jest.restoreAllMocks();
+  }
+});
+
+test.each(['source', 'cos'])('removing %s from a shared configured root only releases its own grant', async (first) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-shared-root-'));
+  const photoRoot = fs.mkdtempSync(path.join(profile, 'photos-'));
+  const image = path.join(photoRoot, 'example.jpg');
+  fs.writeFileSync(image, 'image fixture');
+  const source = createSourceRootV1({ rootPath: photoRoot });
+  const root = { id: 'existing-cos-id', path: photoRoot };
+  fs.writeFileSync(path.join(profile, 'cos-library-roots-v1.json'), JSON.stringify({ roots: [root] }));
+  fs.writeFileSync(path.join(profile, 'approved-roots-v3.json'), JSON.stringify({ roots: [photoRoot] }));
+  const injectedRoots = process.env.PAV_TEST_APPROVED_ROOTS;
+  delete process.env.PAV_TEST_APPROVED_ROOTS;
+  const { electron, startApp } = setupMainProcess({
+    configureElectron(mock) { mock.app.getPath.mockReturnValue(profile); },
+    sourceRootService: {
+      listSourceRoots: async () => [source],
+      removeSourceRoot: async () => ({ source })
+    }
+  });
+  if (injectedRoots !== undefined) process.env.PAV_TEST_APPROVED_ROOTS = injectedRoots;
+  require('../../src/main/services/WindowService').createWindow.mockReturnValue(new electron.BrowserWindow());
+  const thumbs = require('../../src/main/services/ThumbnailService');
+  thumbs.generateThumbnail.mockResolvedValue('thumb');
+  const remove = {
+    source: () => electron.ipcMain.invoke(CHANNELS.REMOVE_SOURCE_ROOT_V1, { sourceId: source.sourceId.toUpperCase() }),
+    cos: () => electron.ipcMain.invoke(CHANNELS.COS_REMOVE_ROOT, root.id)
+  };
+  try {
+    await startApp();
+    expect(await electron.ipcMain.invoke(CHANNELS.GET_THUMBNAIL, image)).toBe('thumb');
+    await remove[first]();
+    expect(await electron.ipcMain.invoke(CHANNELS.GET_THUMBNAIL, image)).toBe('thumb');
+    await remove[first === 'source' ? 'cos' : 'source']();
+    expect(await electron.ipcMain.invoke(CHANNELS.GET_THUMBNAIL, image)).toBeNull();
+  } finally {
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test.each([true, false])('opens an offline album immediately after reconnect (stored Cos ID: %s)', async (hasSetId) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-reconnect-favorite-'));
+  const disk = path.join(profile, 'disk');
+  const album = path.join(disk, 'album');
+  const setId = 'set-reconnected';
+  const favorite = { id: 'reconnect', path: album, ...(hasSetId && { cosSetId: setId }) };
+  fs.writeFileSync(path.join(profile, 'favorites.json'), JSON.stringify({ version: 1, albums: [favorite] }));
+  fs.writeFileSync(path.join(profile, 'cos-library-roots-v1.json'), JSON.stringify({
+    roots: [{ id: 'cos-disk', path: disk }]
+  }));
+  const { electron, startApp, sourceRootService } = setupMainProcess({
+    useRealFavoritesIpc: true,
+    configureElectron(mock) { mock.app.getPath.mockReturnValue(profile); }
+  });
+  require('../../src/main/services/WindowService').createWindow.mockReturnValue(new electron.BrowserWindow());
+  const request = { collection: 'albums', id: favorite.id };
+  try {
+    await startApp();
+    await expect(electron.ipcMain.invoke(CHANNELS.OPEN_FAVORITE_FOLDER, request)).resolves.toBeNull();
+    fs.mkdirSync(album, { recursive: true });
+    fs.writeFileSync(path.join(album, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: setId }));
+    fs.writeFileSync(path.join(album, 'first.jpg'), 'fixture');
+    await expect(electron.ipcMain.invoke(CHANNELS.OPEN_FAVORITE_FOLDER, request))
+      .resolves.toEqual({ kind: 'cos-set', setId });
+    expect(sourceRootService.saveSourceRoot).not.toHaveBeenCalled();
+  } finally {
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('the local image protocol separates query data from an encoded filename', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-image-url-'));
+  const image = path.join(profile, 'photo?#.jpg');
+  fs.writeFileSync(image, 'fixture');
+  const { electron, startApp } = setupMainProcess({
+    configureElectron(mock) { mock.app.getPath.mockReturnValue(profile); }
+  });
+  require('../../src/main/services/WindowService').createWindow.mockReturnValue(new electron.BrowserWindow());
+  try {
+    await startApp();
+    const [, handle] = electron.session.defaultSession.protocol.registerFileProtocol.mock.calls
+      .find(([name]) => name === 'local-image-protocol');
+    const request = { url: `local-image-protocol://${encodeURIComponent(image)}?v=123%3A456&retry=1` };
+    const response = await new Promise(resolve => handle(request, resolve));
+    expect(response).toEqual({ path: image });
+  } finally {
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
 });

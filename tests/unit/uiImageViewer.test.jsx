@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 
 import ImageViewer from '../../src/ui/components/ImageViewer';
+import { localImageUrl } from '../../src/ui/data/album';
 
 const IMAGES = [
   { path: '/A/a/1.jpg', name: '1.jpg', size: 1024, mtimeMs: 0 },
@@ -32,6 +33,16 @@ function renderViewer(onClose = jest.fn(), images = IMAGES) {
   return onClose;
 }
 
+test('the local-image URL changes when a replacement at the same path has a different size', () => {
+  window.electronAPI = {
+    getLocalImageUrl: (path, version) => `local-image-protocol://${encodeURIComponent(path)}?v=${version}`
+  };
+  const first = localImageUrl(IMAGES[0].path, IMAGES[0]);
+  const replaced = localImageUrl(IMAGES[0].path, { ...IMAGES[0], size: 10 });
+  expect(first).toContain('0:1024');
+  expect(replaced).not.toBe(first);
+});
+
 describe('查看器 · 慢图过渡期', () => {
   async function renderSlowViewer(props = {}) {
     const invoke = jest.fn(async (channel) => {
@@ -42,7 +53,7 @@ describe('查看器 · 慢图过渡期', () => {
     window.electronAPI = {
       platform: 'darwin',
       invoke,
-      getLocalImageUrl: path => `local-image-protocol://${encodeURIComponent(path)}`
+      getLocalImageUrl: (path, _version, retry) => `local-image-protocol://${encodeURIComponent(path)}${retry ? '?retry=1' : ''}`
     };
     const onClose = jest.fn();
     const view = render(<ImageViewer images={IMAGES} onClose={onClose} {...props} />);
@@ -118,6 +129,17 @@ describe('查看器 · 慢图过渡期', () => {
     expect(screen.getByText('这张图片无法解码。')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledWith(0);
+  });
+
+  test('a failed converted preview retries once before displaying the broken-image status', async () => {
+    const second = { ...IMAGES[1], path: '/A/a/2.tiff' };
+    const { next, container } = await renderSlowViewer({ images: [IMAGES[0], second] });
+    next();
+    fireEvent.error(container.querySelector('.viewer-image'));
+    expect(container.querySelector('.viewer-image').getAttribute('src')).toContain('retry=1');
+    expect(screen.queryByText('这张图片无法解码。')).not.toBeInTheDocument();
+    fireEvent.error(container.querySelector('.viewer-image'));
+    expect(screen.getByText('这张图片无法解码。')).toBeInTheDocument();
   });
 
   test('确认框显示并冻结要移入废纸篓的文件，即使确认期间翻页', async () => {

@@ -6,13 +6,13 @@ import path from 'path';
 import sharp from 'sharp';
 import Thumb from '../../src/ui/components/Thumb';
 import CosThumb from '../../src/ui/components/CosThumb';
+import FolderCover from '../../src/ui/features/folder/FolderCover';
 import { CHANNELS } from '../../src/ui/data/ipc';
 import { clearRendererThumbnailCaches, invalidateThumbnailKey, loadThumbnail, loadThumbnailByPath } from '../../src/ui/data/thumbnails';
 import { resolveBrowserImage } from '../../src/main/services/ImagePreviewService';
 
 jest.mock('electron', () => ({
-  app: { getPath: () => '/unused', isReady: () => true },
-  BrowserWindow: { getAllWindows: jest.fn(() => []) }
+  app: { getPath: () => '/unused', isReady: () => true }
 }));
 
 function deferred() {
@@ -105,10 +105,45 @@ describe('thumbnail consumers', () => {
     await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl));
     fireEvent.error(container.querySelector('img'));
     await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', nextUrl));
+    expect(api.invoke).toHaveBeenLastCalledWith(CHANNELS.GET_THUMBNAIL, imagePath, 0, 100, { retryUrl: thumbnailUrl });
     await expect(loadThumbnail('/photos', 'cover.jpg', 0, 100)).resolves.toBe(nextUrl);
     fireEvent.error(container.querySelector('img'));
     expect(container.querySelector('img')).toBeNull();
     expect(api.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  test('folder cover revalidates the selected file after a refresh with the same path and mtime', async () => {
+    api.invoke.mockImplementation(async (channel, _path, _priority, _mtimeMs, options) => {
+      if (channel === CHANNELS.GET_IMAGE_METADATA) return { mtimeMs: 100, size: 20 };
+      return options?.size ? `thumbnail-protocol://${options.size}.webp` : thumbnailUrl;
+    });
+    const item = { relativePath: '', coverSamples: ['cover.jpg'], childCount: 0, coverRevision: 1 };
+    const { container, rerender } = render(<FolderCover item={item} rootPath="/photos" />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'thumbnail-protocol://20.webp'));
+
+    api.invoke.mockImplementation(async (channel, _path, _priority, _mtimeMs, options) => {
+      if (channel === CHANNELS.GET_IMAGE_METADATA) return { mtimeMs: 100, size: 24 };
+      return options?.size ? `thumbnail-protocol://${options.size}.webp` : thumbnailUrl;
+    });
+    rerender(<FolderCover item={{ ...item, coverRevision: 2 }} rootPath="/photos" />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'thumbnail-protocol://24.webp'));
+  });
+
+  test('Cos cover uses the current content version rather than a prior result for the same ID', async () => {
+    let size = 20;
+    let indexUpdated;
+    api.on.mockImplementation((channel, listener) => {
+      if (channel === CHANNELS.COS_LIBRARY_UPDATED) indexUpdated = listener;
+    });
+    api.invoke.mockImplementation(async (channel, _id, options) => {
+      if (channel === CHANNELS.COS_GET_MEDIA_PATH) return { path: imagePath, mtimeMs: 100, size };
+      return options?.size ? `thumbnail-protocol://${options.size}.webp` : thumbnailUrl;
+    });
+    const { container } = render(<CosThumb mediaId="same-cover" />);
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'thumbnail-protocol://20.webp'));
+    size = 24;
+    act(() => indexUpdated({ type: 'index-ready' }));
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', 'thumbnail-protocol://24.webp'));
   });
 
   test('an old cover error does not discard an in-flight thumbnail for a newer mtime', async () => {
@@ -231,8 +266,7 @@ describe('thumbnail consumers', () => {
 });
 
 describe('disk thumbnail cache', () => {
-  const { BrowserWindow } = require('electron');
-  const { thumbnailService, cancelPending } = require('../../src/main/services/ThumbnailService');
+  const { thumbnailService } = require('../../src/main/services/ThumbnailService');
   let dir;
 
   beforeEach(() => {
@@ -284,6 +318,22 @@ describe('disk thumbnail cache', () => {
     expect(data[2]).toBeGreaterThan(data[0]);
   });
 
+  test('the actual file size changes the cache identity even when an overwrite preserves mtime', async () => {
+    const source = path.join(dir, 'cover.jpg');
+    const timestamp = new Date(1_000_000);
+    await sharp({ create: { width: 5, height: 5, channels: 3, background: 'red' } }).jpeg().toFile(source);
+    await fs.promises.utimes(source, timestamp, timestamp);
+    const stat = await fs.promises.stat(source);
+    const first = await thumbnailService.generateThumbnail(source, 300, 300, 0, stat.mtimeMs, { size: stat.size });
+
+    await sharp({ create: { width: 256, height: 32, channels: 3, background: 'blue' } }).jpeg().toFile(source);
+    await fs.promises.utimes(source, timestamp, timestamp);
+    const next = await thumbnailService.generateThumbnail(source, 300, 300, 0, stat.mtimeMs, { size: stat.size });
+    expect(next).not.toBe(first);
+    const data = await sharp(path.join(thumbnailService.cacheDir, next.split('://')[1])).raw().toBuffer();
+    expect(data[2]).toBeGreaterThan(data[0]);
+  });
+
   test('reuses a readable cache file when the source is offline', async () => {
     await thumbnailService.ensureCacheDir();
     const webp = thumbnailService.generateCacheFilename(imagePath, 300, 300);
@@ -292,11 +342,21 @@ describe('disk thumbnail cache', () => {
       .resolves.toBe(`thumbnail-protocol://${path.basename(webp)}`);
   });
 
-  test('a window cannot cancel work that another window may still need', async () => {
-    const cancel = jest.spyOn(thumbnailService, 'cancelPending');
-    BrowserWindow.getAllWindows.mockReturnValueOnce([{}, {}]);
-    await expect(cancelPending([imagePath])).resolves.toMatchObject({ cancelled: 0 });
-    expect(cancel).not.toHaveBeenCalled();
+  test('a decoder retry replaces the corrupt WebP without touching a neighboring thumbnail', async () => {
+    const source = path.join(dir, 'cover.jpg');
+    await sharp({ create: { width: 5, height: 5, channels: 3, background: 'red' } }).jpeg().toFile(source);
+    const failedUrl = await thumbnailService.generateThumbnail(source);
+    const broken = path.join(thumbnailService.cacheDir, failedUrl.split('://')[1]);
+    const neighboring = path.join(thumbnailService.cacheDir, 'untouched.webp');
+    await fs.promises.writeFile(broken, 'nonempty corrupt WebP');
+    await fs.promises.writeFile(neighboring, 'other thumbnail');
+
+    const repaired = await thumbnailService.generateThumbnail(source, 300, 300, 0, undefined, { retryUrl: failedUrl });
+    expect(repaired).not.toBe(failedUrl);
+    expect((await sharp(broken).raw().toBuffer()).length).toBeGreaterThan(0);
+    expect(await fs.promises.readFile(neighboring, 'utf8')).toBe('other thumbnail');
+    await expect(thumbnailService.generateThumbnail(source, 300, 300, 0, undefined, { retryUrl: failedUrl }))
+      .resolves.toBe(repaired);
   });
 
   test('idle cleanup observes a shared TTL and quota, and skips a recent scan', async () => {

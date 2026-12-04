@@ -42,7 +42,7 @@ test('the Cos home clears background progress and reloads totals and recent sets
   expect(screen.getByText(/正在查找套图/)).toBeInTheDocument();
 
   finished = true;
-  act(() => emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false }));
+  act(() => emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready', refreshing: false }));
 
   expect(await screen.findByText('刚入库')).toBeInTheDocument();
   expect(screen.getByText('2 套 · 2 张图片')).toBeInTheDocument();
@@ -57,7 +57,7 @@ test('the Cos home shows a configured root read failure and can retry it', async
       : homeStatus(1);
     if (channel === CHANNELS.COS_REFRESH) {
       failed = false;
-      emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false });
+      emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready', refreshing: false });
     }
     return { items: [] };
   });
@@ -80,7 +80,7 @@ test.each([
   const emit = installApi(channel => {
     if (channel === CHANNELS.COS_REFRESH) {
       rebuilt = true;
-      emit(CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false });
+      emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready', refreshing: false });
     }
     if (channel === CHANNELS.COS_GET_STATUS) return homeStatus(1);
     if (channel === listChannel) {
@@ -212,7 +212,7 @@ test('removing a Cos root waits for native confirmation and respects cancellatio
     if (channel === CHANNELS.CONFIRM_DIALOG) return new Promise(resolve => { resolveConfirmation = resolve; });
     if (channel === CHANNELS.COS_REMOVE_ROOT) {
       const status = homeStatus(0, { roots: [], refreshing: false });
-      emit(CHANNELS.COS_LIBRARY_UPDATED, status);
+      emit(CHANNELS.COS_LIBRARY_UPDATED, { ...status, type: 'index-ready' });
       return status;
     }
     return { items: [] };
@@ -228,4 +228,40 @@ test('removing a Cos root waits for native confirmation and respects cancellatio
   fireEvent.click(remove);
   await act(async () => resolveConfirmation(true));
   expect(invoke).toHaveBeenCalledWith(CHANNELS.COS_REMOVE_ROOT, root.id);
+});
+
+test('set content broadcasts reload only the open set, preserving the bound physical copy', async () => {
+  const { default: CosSetAlbumPage } = require('../../src/ui/features/cos/CosSetAlbumPage');
+  let name = '先前照片.jpg';
+  const requests = [];
+  const emit = installApi((channel, setId, options) => {
+    if (channel !== CHANNELS.COS_GET_SET_IMAGES) return null;
+    requests.push([setId, options]);
+    return { locationId: 'copy-a', images: [{ path: `/album/${name}`, name }], totalCount: 1 };
+  });
+  render(<CosSetAlbumPage setId="stable" />);
+  expect(await screen.findByText(name)).toBeVisible();
+  act(() => emit(CHANNELS.COS_SET_UPDATED, { setId: 'another-set', locationId: 'copy-b' }));
+  expect(requests).toHaveLength(1);
+  name = '新照片.jpg';
+  act(() => emit(CHANNELS.COS_SET_UPDATED, { setId: 'stable', locationId: 'copy-a' }));
+  expect(await screen.findByText(name)).toBeVisible();
+  expect(requests[1]).toEqual(['stable', expect.objectContaining({ locationId: 'copy-a' })]);
+  expect(requests[1][1]).not.toHaveProperty('forceRefresh');
+});
+
+test('person preference broadcasts update another Cos window without pretending to be an index refresh', async () => {
+  let liked = false;
+  const emit = installApi(channel => {
+    if (channel === CHANNELS.COS_GET_PERSON_STATE) return { likedIds: [] };
+    if (channel === CHANNELS.COS_LIST_COSERS) return {
+      items: [{ id: 'person:a', name: 'A', setCount: 1, liked }], total: 1
+    };
+    return null;
+  });
+  render(<CosEntityPage kind="cosers" />);
+  expect(await screen.findByRole('button', { name: '置顶人物' })).toBeVisible();
+  liked = true;
+  act(() => emit(CHANNELS.COS_PERSON_STATE_UPDATED, { likedIds: ['person:a'] }));
+  expect(await screen.findByRole('button', { name: '已置顶' })).toBeVisible();
 });

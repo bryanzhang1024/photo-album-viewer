@@ -163,7 +163,7 @@ export default function CosSetListPage({
       onSelect: async () => {
         setRevealError('');
         try {
-          const result = await showSetInFolder(card.payload.id);
+          const result = await showSetInFolder(card.payload.id, card.payload.locationId);
           if (!result?.success) setRevealError(result?.error || '无法在 Finder 中显示');
         } catch {
           setRevealError('无法在 Finder 中显示');

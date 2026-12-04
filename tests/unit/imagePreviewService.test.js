@@ -18,3 +18,18 @@ test('converts TIFF into a browser preview cache while preserving the source byt
  expect(fs.readFileSync(source)).toEqual(original);
  expect(await service.resolveBrowserImage(source,path.join(dir,'cache'))).toBe(output);
 });
+
+test('a decoder retry repairs only the broken cached PNG', async () => {
+  const { resolveBrowserImage } = require('../../src/main/services/ImagePreviewService');
+  const source = path.join(dir, 'photo.tiff');
+  const cache = path.join(dir, 'cache');
+  await sharp({ create: { width: 5, height: 7, channels: 3, background: 'red' } }).tiff().toFile(source);
+  const preview = await resolveBrowserImage(source, cache);
+  const neighboringPreview = path.join(cache, 'untouched.png');
+  await fs.promises.writeFile(neighboringPreview, 'other preview');
+  await fs.promises.writeFile(preview, 'nonempty corrupt PNG');
+
+  await expect(resolveBrowserImage(source, cache, null, { retry: true })).resolves.toBe(preview);
+  expect((await sharp(preview).raw().toBuffer()).length).toBeGreaterThan(0);
+  expect(await fs.promises.readFile(neighboringPreview, 'utf8')).toBe('other preview');
+});

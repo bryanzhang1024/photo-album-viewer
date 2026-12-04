@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
@@ -407,4 +407,25 @@ describe('App · 标签页与照片来源', () => {
     expect(invoke.mock.calls.some(([channel]) => channel === 'resolve-dropped-folders')).toBe(true);
     expect(await screen.findByText('只支持拖入文件夹')).toBeInTheDocument();
   });
+});
+
+test('restored folder waits for sources and ignores a load superseded by another window', async () => {
+  const { invoke } = installElectronMock();
+  let finishLoad;
+  invoke.mockImplementation((channel) => channel === 'load-source-roots-v1'
+    ? new Promise(resolve => { finishLoad = resolve; })
+    : Promise.resolve({ ok: true, data: SNAPSHOT }));
+  let onSnapshot;
+  window.electronAPI.on = (channel, listener) => {
+    if (channel === 'source-roots-updated-v1') onSnapshot = listener;
+  };
+  render(<App startup={{ ephemeral: true, initialLocation: { kind: 'folder', sourceId: SOURCE_A.sourceId, relativePath: '' } }} />);
+  expect(screen.queryByText(/照片来源已不存在/)).not.toBeInTheDocument();
+  await act(async () => {
+    onSnapshot({ contractVersion: 1, revision: 2, sources: [SOURCE_A] });
+    onSnapshot({ contractVersion: 1, revision: 1, sources: [] });
+    finishLoad({ ok: true, data: { sources: [] } });
+  });
+  expect(await screen.findByRole('button', { name: SOURCE_A.label })).toBeInTheDocument();
+  expect(screen.queryByText(/照片来源已不存在/)).not.toBeInTheDocument();
 });

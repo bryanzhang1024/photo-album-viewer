@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { resolvePortableRelativePath } from '../../common/path-codec';
 import { FolderIcon } from '../icons';
+import { loadImageVersion } from '../data/album';
 import {
   loadThumbnail,
   loadThumbnailByPath,
@@ -11,44 +12,65 @@ import {
 } from '../data/thumbnails';
 
 /** 异步缩略图：先占位，拿到 URL 后替换；加载失败淘汰该结果并重试一次。 */
-export default function Thumb({ rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, className = '' }) {
+export default function Thumb({
+  rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, size, coverRevision, className = ''
+}) {
   const modifiedAt = Number.isFinite(mtimeMs) ? mtimeMs
     : Number.isFinite(lastModified) ? lastModified
     : lastModified instanceof Date ? lastModified.getTime()
     : typeof lastModified === 'string' ? Date.parse(lastModified) : undefined;
   const [src, setSrc] = useState('');
-  const [retryCount, setRetryCount] = useState(0);
+  const [retryUrl, setRetryUrl] = useState('');
   const retriedRef = useRef(false);
+  const versionRef = useRef(null);
   const generation = useSyncExternalStore(subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration);
 
   useEffect(() => {
     retriedRef.current = false;
-    setRetryCount(0);
-  }, [rootPath, relativePath, absolutePath, modifiedAt, generation]);
+    setRetryUrl('');
+  }, [rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, generation]);
 
   useEffect(() => {
     let alive = true;
     setSrc('');
-    let release;
+    let path;
     try {
-      const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
-      release = retainThumbnailPath(path);
+      path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
     } catch {
       return undefined;
     }
-    const loader = absolutePath
-      ? loadThumbnailByPath(absolutePath, undefined, 0, modifiedAt)
-      : loadThumbnail(rootPath, relativePath, 0, modifiedAt);
-    loader
-      .then((url) => {
-        if (alive && generation === getThumbnailCacheGeneration()) setSrc(url || '');
-      })
-      .catch(() => {});
+    if (!path) return undefined;
+    const release = retainThumbnailPath(path);
+    const load = (version) => {
+      if (!alive || generation !== getThumbnailCacheGeneration()) return;
+      const resolvedMtime = version?.mtimeMs ?? modifiedAt;
+      const resolvedSize = version?.size ?? size;
+      versionRef.current = { mtimeMs: resolvedMtime, size: resolvedSize };
+      const options = {
+        ...(Number.isFinite(resolvedSize) ? { size: resolvedSize } : {}),
+        ...(retryUrl ? { retryUrl } : {})
+      };
+      const requestOptions = Object.keys(options).length ? options : undefined;
+      const loader = absolutePath
+        ? loadThumbnailByPath(absolutePath, undefined, 0, resolvedMtime, requestOptions)
+        : loadThumbnail(rootPath, relativePath, 0, resolvedMtime, requestOptions);
+      loader
+        .then((url) => {
+          if (alive && generation === getThumbnailCacheGeneration()) setSrc(url || '');
+        })
+        .catch(() => {});
+    };
+    if (coverRevision !== undefined) {
+      // A parent directory's mtime does not track overwrites of its cover files.
+      loadImageVersion(path).then(load);
+    } else {
+      load();
+    }
     return () => {
       alive = false;
       release();
     };
-  }, [rootPath, relativePath, absolutePath, modifiedAt, retryCount, generation]);
+  }, [rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl, generation]);
 
   if (!src) {
     return (
@@ -70,8 +92,9 @@ export default function Thumb({ rootPath, relativePath, absolutePath = '', mtime
           return;
         }
         retriedRef.current = true;
-        invalidateThumbnailKey(rootPath, relativePath, absolutePath, modifiedAt, src);
-        setRetryCount((n) => n + 1);
+        const version = versionRef.current;
+        invalidateThumbnailKey(rootPath, relativePath, absolutePath, version?.mtimeMs, src, version?.size);
+        setRetryUrl(src);
       }}
     />
   );

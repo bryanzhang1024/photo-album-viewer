@@ -20,7 +20,11 @@ function createPathApprovalService({
     throw new TypeError('rootsFilePath is required');
   }
 
-  const roots = new Set();
+  const grants = new Map();
+  const injectedRoots = new Set();
+  let writeTail = Promise.resolve();
+  let writeSequence = 0;
+  let dirty = false;
   let loaded = false;
   let loadPromise = null;
 
@@ -38,17 +42,23 @@ function createPathApprovalService({
     }
   }
 
-  async function persist() {
-    try {
+  function persist() {
+    dirty = false;
+    const temporaryPath = `${rootsFilePath}.${process.pid}.${++writeSequence}.tmp`;
+    const owners = Array.from(grants, ([owner, grant]) => ({ owner, ...grant }));
+    const roots = [...new Set(owners.map((grant) => grant.root))];
+    const content = `${JSON.stringify({ roots, owners }, null, 2)}\n`;
+    // Concurrent windows must not let an older snapshot overwrite a newer grant.
+    writeTail = writeTail.then(async () => {
       await fsApi.mkdir(path.dirname(rootsFilePath), { recursive: true });
-      await fsApi.writeFile(
-        rootsFilePath,
-        `${JSON.stringify({ roots: Array.from(roots) }, null, 2)}\n`,
-        'utf8'
-      );
-    } catch (error) {
+      await fsApi.writeFile(temporaryPath, content, 'utf8');
+      await fsApi.rename(temporaryPath, rootsFilePath);
+    }).catch(async (error) => {
+      dirty = true;
+      await fsApi.unlink(temporaryPath).catch(() => {});
       logger.warn('[Security] 保存允许目录失败:', error?.message || error);
-    }
+    });
+    return writeTail;
   }
 
   async function load() {
@@ -59,16 +69,22 @@ function createPathApprovalService({
         const content = await fsApi.readFile(rootsFilePath, 'utf8');
         const parsed = JSON.parse(content);
         let droppedRootEntries = false;
-        for (const rootPath of Array.isArray(parsed?.roots) ? parsed.roots : []) {
-          const normalized = normalize(rootPath);
+        const entries = Array.isArray(parsed?.owners) ? parsed.owners
+          : (Array.isArray(parsed?.roots) ? parsed.roots : []).map(root => ({ root }));
+        for (const entry of entries) {
+          const normalized = normalize(entry?.root);
           if (!normalized) continue;
-          const realRoot = (await realpathOrNull(normalized)) || normalized;
-          // 旧版本可能把整盘根 /（或指向它的软链接）写进过白名单：读入时丢掉并回写清理
-          if (isFilesystemRootPath(normalized) || isFilesystemRootPath(realRoot)) {
+          const configuredPath = normalize(entry.configuredPath) || normalized;
+          const legacy = typeof entry.owner !== 'string' || !entry.owner;
+          // Modern grants are already pinned to a real path. Do not silently
+          // follow a replacement symlink when reloading them.
+          const observed = (await realpathOrNull(normalized)) || normalized;
+          if ([normalized, observed, configuredPath].some(isFilesystemRootPath)) {
             droppedRootEntries = true;
             continue;
           }
-          roots.add(realRoot);
+          const root = legacy ? observed : normalized;
+          grants.set(legacy ? `legacy:${root}` : entry.owner, { root, configuredPath });
         }
         if (droppedRootEntries) await persist();
       } catch (error) {
@@ -79,71 +95,99 @@ function createPathApprovalService({
       // 仅测试环境注入：让 IPC 契约测试不必准备真实目录；生产不传这个参数
       for (const rootPath of extraRoots) {
         const normalized = normalize(rootPath);
-        if (normalized) roots.add(normalized);
+        if (normalized) injectedRoots.add(normalized);
       }
       loaded = true;
     })();
     return loadPromise;
   }
 
-  /** 登记一个根目录。传进来的是文件时默认取它所在目录；directoryOnly 为 true 时仅接受目录。 */
-  async function register(candidatePath, { persist: shouldPersist = true, directoryOnly = false } = {}) {
+  /** Without an explicit owner, grant ad-hoc access to the directory itself. */
+  async function register(candidatePath, {
+    owner, persist: shouldPersist = true, directoryOnly = false, restore = false, validateOnly = false
+  } = {}) {
     await load();
     const normalized = normalize(candidatePath);
-    if (!normalized) return false;
+    if (!normalized || isFilesystemRootPath(normalized)) return false;
+    const previous = grants.get(owner);
+    if (restore && previous?.configuredPath === normalized) return true;
 
     let stats;
     try {
       stats = await fsApi.stat(normalized);
     } catch (error) {
-      logger.warn('[Security] 登记目录失败:', normalized, error?.message || error);
-      return false;
+      // Only callers restoring a trusted registry may provision an offline disk.
+      if (!restore || !owner) {
+        logger.warn('[Security] 登记目录失败:', normalized, error?.message || error);
+        return false;
+      }
     }
+    if (stats && directoryOnly && !stats.isDirectory()) return false;
+    const configuredPath = !stats || stats.isDirectory() ? normalized : path.dirname(normalized);
+    const root = (await realpathOrNull(configuredPath)) || configuredPath;
+    if (isFilesystemRootPath(root)) return false;
+    if (validateOnly) return true;
 
-    if (directoryOnly && !stats.isDirectory()) {
-      logger.warn('[Security] 拒绝将非目录路径登记为根目录:', normalized);
-      return false;
+    const key = owner || `ad-hoc:${root}`;
+    let changed = previous?.root !== root || previous?.configuredPath !== configuredPath;
+    if (!owner) changed = !grants.has(key);
+    if (changed) grants.set(key, { root, configuredPath });
+    // A legacy entry has no provenance. Adopt it when its registry owner is
+    // known; keep all unmatched entries, which could be explicit ad-hoc grants.
+    if (owner) {
+      for (const [legacyOwner, entry] of grants) {
+        if (legacyOwner.startsWith('legacy:') && (entry.root === root || entry.configuredPath === configuredPath)) {
+          grants.delete(legacyOwner);
+          changed = true;
+        }
+      }
     }
-    const rootPath = stats.isDirectory() ? normalized : path.dirname(normalized);
-    const realRoot = (await realpathOrNull(rootPath)) || rootPath;
-    // 整盘根（含通过软链接指向根的情况）不能作为授权根
-    if (isFilesystemRootPath(rootPath) || isFilesystemRootPath(realRoot)) {
-      logger.warn('[Security] 拒绝把整盘根目录加入允许列表:', rootPath);
-      return false;
-    }
-    if (!roots.has(realRoot)) {
-      roots.add(realRoot);
-      logger.log(`[Security] 注册允许访问目录: ${realRoot}`);
-      if (shouldPersist) await persist();
-    }
+    dirty ||= changed;
+    if (dirty && shouldPersist) await persist();
     return true;
   }
 
-  async function unregister(candidatePath) {
+  async function unregister(candidatePath, { owner } = {}) {
     await load();
-    const normalized = normalize(candidatePath);
-    if (!normalized) return false;
-    const realRoot = (await realpathOrNull(normalized)) || normalized;
-    const changed = roots.delete(realRoot) || roots.delete(normalized);
-    if (changed) await persist();
+    let changed = false;
+    if (owner) {
+      changed = grants.delete(owner);
+    } else {
+      const normalized = normalize(candidatePath);
+      if (!normalized) return false;
+      const root = (await realpathOrNull(normalized)) || normalized;
+      for (const [key, entry] of grants) {
+        if ((key.startsWith('ad-hoc:') || key.startsWith('legacy:'))
+          && (entry.root === root || entry.configuredPath === normalized)) {
+          grants.delete(key);
+          changed = true;
+        }
+      }
+    }
+    dirty ||= changed;
+    if (dirty) await persist();
     return changed;
+  }
+
+  async function reconcileOwners(prefix, activeOwners) {
+    await load();
+    for (const owner of grants.keys()) {
+      if (owner.startsWith(prefix) && !activeOwners.has(owner)) {
+        grants.delete(owner);
+        dirty = true;
+      }
+    }
+    if (dirty) await persist();
   }
 
   async function isWithin(targetPath) {
     await load();
     const normalized = normalize(targetPath);
     if (!normalized) return false;
-    // 目标不存在时退回词法比较：路径已 normalize，仍能挡住 .. 越界；
-    // 存在的文件（真实访问场景）一律按 realpath 比较，软链接绕不过去。
     const realTarget = (await realpathOrNull(normalized)) || normalized;
-
-    for (const root of roots) {
-      const realRoot = (await realpathOrNull(root)) || root;
-      // 根目录本身可能是 '/'，拼接时不能变成 '//'
-      const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
-      if (realTarget === realRoot || realTarget.startsWith(prefix)) {
-        return true;
-      }
+    for (const root of list()) {
+      const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+      if (realTarget === root || realTarget.startsWith(prefix)) return true;
     }
     return false;
   }
@@ -157,7 +201,7 @@ function createPathApprovalService({
     const normalized = normalize(targetPath);
     if (!normalized) return false;
 
-    if (roots.size === 0) {
+    if (size() === 0) {
       if (!bootstrapWhenEmpty) return false;
       return register(normalized, { persist: true });
     }
@@ -165,14 +209,14 @@ function createPathApprovalService({
   }
 
   function list() {
-    return Array.from(roots);
+    return [...new Set([...injectedRoots, ...Array.from(grants.values(), (grant) => grant.root)])];
   }
 
   function size() {
-    return roots.size;
+    return list().length;
   }
 
-  return { load, register, unregister, isWithin, assert, list, size };
+  return { load, register, unregister, reconcileOwners, isWithin, assert, list, size };
 }
 
 function isFilesystemRootPath(inputPath) {

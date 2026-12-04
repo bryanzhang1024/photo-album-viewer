@@ -9,8 +9,9 @@ const DirectorySnapshotService = require('./services/DirectorySnapshotService');
 const { resetLegacyNavigationFiles } = require('./services/NavigationStateCutover');
 const ThumbnailService = require('./services/ThumbnailService');
 const FavoritesService = require('./services/FavoritesService');
-const { sameFileSnapshot } = require('./services/FavoriteIdentity');
-const { findUniqueLongestSourceRoot, resolvePortableRelativePath } = require('../common/path-codec');
+const { createThumbnailLeases } = require('./services/ThumbnailLeases');
+const { readFavoriteCosSetId, sameFileSnapshot } = require('./services/FavoriteIdentity');
+const { findUniqueLongestSourceRoot, getPortableRelativePath, resolvePortableRelativePath } = require('../common/path-codec');
 const { getFavoriteCosSetId } = require('../common/favorite-locator');
 const { createSourceRootService } = require('./services/SourceRootService');
 const { createFolderCoverService } = require('./services/FolderCoverService');
@@ -41,6 +42,30 @@ const {
 } = require('../common/contracts/navigation-contract-v1');
 
 const folderCoverService = createFolderCoverService();
+const thumbnailLeases = createThumbnailLeases((paths) => ThumbnailService.cancelPending(paths));
+let sourceRevision = 0;
+let sourceMutationTail = Promise.resolve();
+
+function mutateSources(operation) {
+  const result = sourceMutationTail.then(operation);
+  sourceMutationTail = result.catch(() => {});
+  return result;
+}
+
+async function publishSources(sources) {
+  const current = sources ?? await sourceRootService.listSourceRoots();
+  const snapshot = { contractVersion: 1, revision: ++sourceRevision, sources: current };
+  for (const window of windows) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send(CHANNELS.SOURCE_ROOTS_UPDATED_V1, snapshot);
+    }
+  }
+}
+
+function getDialogWindow(event) {
+  const senderWindow = event?.sender && BrowserWindow.fromWebContents?.(event.sender);
+  return senderWindow || BrowserWindow.getFocusedWindow?.() || getMainWindow();
+}
 
 const sourceRootService = createSourceRootService({
   registryPath: path.join(app.getPath('userData'), 'library-sources-v3.json')
@@ -96,7 +121,9 @@ const cosLibraryService = new CosLibraryService({
     requireReceipt: true
   }),
   configPath: path.join(app.getPath('userData'), 'cos-library-roots-v1.json'),
-  cachePath: path.join(app.getPath('userData'), 'cos-library-catalog-v1.json')
+  cachePath: path.join(app.getPath('userData'), 'cos-library-catalog-v1.json'),
+  registerApprovedRoot,
+  unregisterApprovedRoot
 });
 let startupCosRoots = [];
 FavoritesService.registerIpcHandlers({
@@ -106,20 +133,38 @@ FavoritesService.registerIpcHandlers({
   listCosAlbums: (setId) => (cosLibraryService.getSet(setId)?.favoriteTargets || []).map((target) => target.path),
   approveRepairLocation: (selectedPath) => path.resolve(selectedPath) !== '/Volumes'
     && registerApprovedRoot(selectedPath),
-  async openFavoriteFolder(item, absolutePath) {
-    const setId = getFavoriteCosSetId(item);
-    if (setId) {
-      const indexed = await cosLibraryService.resolveSetAlbumPath(setId, { refreshIfMissing: false });
-      if (indexed === absolutePath) return { kind: 'cos-set', setId };
+  async openFavoriteFolder(item, inspect) {
+    const explicitSetId = getFavoriteCosSetId(item) || getFavoriteCosSetId(item.identity);
+    if (explicitSetId) {
+      await cosLibraryService.initialize();
+      return await cosLibraryService.resolveSetAlbumPath(explicitSetId)
+        ? { kind: 'cos-set', setId: explicitSetId } : null;
     }
+
+    const cosRoots = cosLibraryService.initialized ? cosLibraryService.roots : startupCosRoots;
+    const underCosRoot = (candidate) => cosRoots.some(root => getPortableRelativePath(root.path, candidate) !== null);
+    if (underCosRoot(item.path) && !cosLibraryService.initialized) await cosLibraryService.initialize();
+
+    const status = await inspect();
+    const absolutePath = status.path;
+    if (underCosRoot(absolutePath) && status.reason !== 'identity-conflict' && status.reason !== 'location-conflict') {
+      if (!cosLibraryService.initialized) await cosLibraryService.initialize();
+      // Use on-disk metadata if the catalog is cold or has not indexed this directory yet.
+      const available = status.status === 'available';
+      if (available && !await isPathWithinApprovedRoots(absolutePath)) return null;
+      const setId = available ? await readFavoriteCosSetId(absolutePath)
+        : cosLibraryService.findSetIdByAlbumPath(absolutePath);
+      if (setId) {
+        return await cosLibraryService.resolveSetAlbumPath(setId) ? { kind: 'cos-set', setId } : null;
+      }
+    }
+    if (status.status !== 'available') return null;
+
     const match = findUniqueLongestSourceRoot(await sourceRootService.listSourceRoots(), absolutePath);
     if (match.status === 'resolved') {
-      const approved = await isPathWithinApprovedRoots(absolutePath)
-        || await registerApprovedRoot(absolutePath, { directoryOnly: true });
+      const approved = await isPathWithinApprovedRoots(absolutePath);
       return approved ? { kind: 'folder', source: match.source, relativePath: match.relativePath } : null;
     }
-    // Explicitly opening a verified favorite outside current sources grants
-    // access to that directory only, not its ancestors.
     const target = await createFolderLaunchTarget(absolutePath);
     if (!target) return null;
     const source = await sourceRootService.getSourceRoot(target.sourceId);
@@ -132,8 +177,9 @@ registerCosLibraryIpcHandlers({
   dialog,
   shell,
   thumbnailService: ThumbnailService,
-  registerApprovedRoot,
-  getMainWindow,
+  getDialogWindow,
+  assertAllowedPath: assertApprovedPath,
+  withThumbnailLease: thumbnailLeases.run,
   thumbnailResolution: () => performanceSettings.thumbnailResolution,
   broadcast: (channel, payload) => {
     for (const window of windows) {
@@ -179,9 +225,9 @@ function registerApprovedRoot(candidatePath, options) {
   return pathApproval.register(candidatePath, options);
 }
 
-/** 移除一个允许访问的目录（来源被移除且没有其他来源复用同一根时调用）。 */
-function unregisterApprovedRoot(candidatePath) {
-  return pathApproval.unregister(candidatePath);
+/** 移除一个允许访问的目录（按归属撤销）。 */
+function unregisterApprovedRoot(candidatePath, options) {
+  return pathApproval.unregister(candidatePath, options);
 }
 
 async function loadApprovedRoots() {
@@ -205,7 +251,11 @@ const gotTheLock = app.requestSingleInstanceLock();
 
 async function createFolderLaunchTarget(folderPath) {
   try {
-    return await resolveFolderLaunchTarget(folderPath, { sourceRootService, registerApprovedRoot });
+    return await mutateSources(async () => {
+      const target = await resolveFolderLaunchTarget(folderPath, { sourceRootService, registerApprovedRoot });
+      if (target) await publishSources();
+      return target;
+    });
   } catch (error) {
     console.warn('[SourceRoot] 创建来源失败:', error?.message || error);
     return null;
@@ -372,6 +422,7 @@ app.whenReady().then(async () => {
   // 把来源注册表里的根补登记到访问白名单，老用户升级后不用重新选目录
   try {
     const existingSources = await sourceRootService.listSourceRoots();
+    const activeOwners = new Set();
     const unsafeSources = [];
     for (const source of (Array.isArray(existingSources) ? existingSources : [])) {
       if (!source?.rootPath) continue;
@@ -380,7 +431,10 @@ app.whenReady().then(async () => {
         unsafeSources.push(source);
         continue;
       }
-      await registerApprovedRoot(source.rootPath, { persist: false });
+      const owner = `source:${source.sourceId}`;
+      if (await registerApprovedRoot(source.rootPath, { owner, directoryOnly: true, restore: true, persist: false })) {
+        activeOwners.add(owner);
+      }
     }
     for (const source of unsafeSources) {
       try {
@@ -390,15 +444,21 @@ app.whenReady().then(async () => {
         console.warn('[Security] 移除整盘根来源失败:', error?.message || error);
       }
     }
+    await pathApproval.reconcileOwners('source:', activeOwners);
   } catch (error) {
     console.warn('[Security] 补登记来源目录失败:', error?.message || error);
   }
   // Cos 图库根目录同样要进白名单（它可能不在任何照片来源之下）
   try {
     startupCosRoots = await cosLibraryService.readRootConfig();
+    const activeOwners = new Set();
     for (const root of startupCosRoots) {
-      await registerApprovedRoot(root.path, { persist: false });
+      const owner = `cos:${root.id}`;
+      if (await registerApprovedRoot(root.path, { owner, directoryOnly: true, restore: true, persist: false })) {
+        activeOwners.add(owner);
+      }
     }
+    await pathApproval.reconcileOwners('cos:', activeOwners);
   } catch (error) {
     if (error?.code !== 'ENOENT') {
       console.warn('[Security] 补登记 Cos 图库目录失败:', error?.message || error);
@@ -411,9 +471,10 @@ app.whenReady().then(async () => {
   session.defaultSession.protocol.registerFileProtocol('thumbnail-protocol', (request, callback) => {
     thumbnailProtocolStats.requestCount++;
 
-    const encodedPath = request.url.startsWith(THUMBNAIL_PROTOCOL_PREFIX)
-      ? request.url.slice(THUMBNAIL_PROTOCOL_PREFIX.length)
-      : request.url;
+    const [url] = request.url.split('?');
+    const encodedPath = url.startsWith(THUMBNAIL_PROTOCOL_PREFIX)
+      ? url.slice(THUMBNAIL_PROTOCOL_PREFIX.length)
+      : url;
     let decodedPath = '';
     try {
       decodedPath = decodeURIComponent(encodedPath);
@@ -446,9 +507,11 @@ app.whenReady().then(async () => {
 
   // 注册安全的本地图片协议，用于查看器加载原图（替代 file://）
   session.defaultSession.protocol.registerFileProtocol('local-image-protocol', (request, callback) => {
-    const encodedPath = request.url.startsWith(LOCAL_IMAGE_PROTOCOL_PREFIX)
-      ? request.url.slice(LOCAL_IMAGE_PROTOCOL_PREFIX.length)
-      : request.url;
+    const [url, query] = request.url.split('?');
+    const encodedPath = url.startsWith(LOCAL_IMAGE_PROTOCOL_PREFIX)
+      ? url.slice(LOCAL_IMAGE_PROTOCOL_PREFIX.length)
+      : url;
+    const retry = new URLSearchParams(query).get('retry') === '1';
 
     let decodedPath = '';
     try {
@@ -484,7 +547,8 @@ app.whenReady().then(async () => {
         const previewPath = await resolveBrowserImage(
           normalizedPath,
           path.join(ThumbnailService.THUMBNAIL_CACHE_DIR, ThumbnailService.FULL_PREVIEW_DIRNAME),
-          ThumbnailService.thumbnailService
+          ThumbnailService.thumbnailService,
+          { retry }
         );
         callback({ path: previewPath });
       })
@@ -534,15 +598,15 @@ app.on('activate', () => {
 
 
 // 处理选择文件夹请求
-ipcMain.handle(CHANNELS.SELECT_DIRECTORY, async () => {
+ipcMain.handle(CHANNELS.SELECT_DIRECTORY, async (event) => {
   try {
-    const result = await dialog.showOpenDialog(getMainWindow(), {
-      properties: ['openDirectory']
-    });
+    const parent = getDialogWindow(event);
+    const options = { properties: ['openDirectory'] };
+    const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
     
     if (!result.canceled && result.filePaths.length > 0) {
       const selectedDirectory = result.filePaths[0];
-      const registered = await registerApprovedRoot(selectedDirectory);
+      const registered = await registerApprovedRoot(selectedDirectory, { directoryOnly: true, validateOnly: true });
       return registered ? selectedDirectory : null;
     }
     return null;
@@ -700,12 +764,18 @@ ipcMain.handle(CHANNELS.SAVE_SOURCE_ROOT_V1, async (event, request) => {
         { code: 'UNSAFE_SOURCE_ROOT' }
       ));
     }
-    const result = await sourceRootService.saveSourceRoot({
-      sourceId: request.sourceId,
-      rootPath: request.rootPath,
-      label: request.label
+    const result = await mutateSources(async () => {
+      const saved = await sourceRootService.saveSourceRoot({
+        sourceId: request.sourceId,
+        rootPath: request.rootPath,
+        label: request.label
+      });
+      await registerApprovedRoot(saved.source.rootPath, {
+        owner: `source:${saved.source.sourceId}`, directoryOnly: true, restore: true
+      });
+      await publishSources();
+      return saved;
     });
-    await registerApprovedRoot(result.source.rootPath);
     return finalizeNavigationEnvelopeV1(createNavigationSuccessEnvelopeV1(result));
   } catch (error) {
     return createSourceRootServiceErrorEnvelope(error);
@@ -721,7 +791,11 @@ ipcMain.handle(CHANNELS.REORDER_SOURCE_ROOTS_V1, async (event, request) => {
     });
   }
   try {
-    const result = await sourceRootService.reorderSourceRoots(request.sourceIds);
+    const result = await mutateSources(async () => {
+      const reordered = await sourceRootService.reorderSourceRoots(request.sourceIds);
+      await publishSources(reordered.sources);
+      return reordered;
+    });
     return finalizeNavigationEnvelopeV1(createNavigationSuccessEnvelopeV1({ sources: result.sources }));
   } catch (error) {
     return createSourceRootServiceErrorEnvelope(error);
@@ -738,15 +812,12 @@ ipcMain.handle(CHANNELS.REMOVE_SOURCE_ROOT_V1, async (event, request) => {
   }
 
   try {
-    const result = await sourceRootService.removeSourceRoot(sourceId);
-    // 没有其他来源复用同一根时，把它从访问白名单里撤掉
-    try {
-      const remaining = await sourceRootService.listSourceRoots();
-      const stillUsed = remaining.some((item) => item.rootPath === result.source.rootPath);
-      if (!stillUsed) await unregisterApprovedRoot(result.source.rootPath);
-    } catch (error) {
-      console.warn('[Security] 撤销来源目录失败:', error?.message || error);
-    }
+    const result = await mutateSources(async () => {
+      const removed = await sourceRootService.removeSourceRoot(sourceId);
+      await unregisterApprovedRoot(removed.source.rootPath, { owner: `source:${removed.source.sourceId}` });
+      await publishSources();
+      return removed;
+    });
     // 复用 save 的成功数据契约：{ source, created }。删除没有创建，created 固定 false。
     return finalizeNavigationEnvelopeV1(createNavigationSuccessEnvelopeV1({
       source: result.source,
@@ -872,7 +943,7 @@ ipcMain.handle(CHANNELS.RESOLVE_DROPPED_FOLDERS, async (event, droppedPaths) => 
         continue;
       }
 
-      const registered = await registerApprovedRoot(normalizedPath);
+      const registered = await registerApprovedRoot(normalizedPath, { directoryOnly: true, validateOnly: true });
       if (registered) {
         folders.push(normalizedPath);
       } else {
@@ -887,14 +958,15 @@ ipcMain.handle(CHANNELS.RESOLVE_DROPPED_FOLDERS, async (event, droppedPaths) => 
 });
 
 // 获取单个图片的缩略图
-ipcMain.handle(CHANNELS.GET_THUMBNAIL, async (event, imagePath, priority = 0, mtimeMs) => {
-    const isAllowed = await assertApprovedPath(imagePath);
-    if (!isAllowed) {
-      return null;
-    }
+ipcMain.handle(CHANNELS.GET_THUMBNAIL, (event, imagePath, priority = 0, mtimeMs, options) =>
+  thumbnailLeases.run(event.sender, imagePath, async (isCurrent) => {
+    if (!await assertApprovedPath(imagePath) || !isCurrent()) return null;
     const maxEdge = Math.round(performanceSettings.thumbnailResolution * 1.5);
-    return ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs);
-});
+    return options === undefined
+      ? ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs)
+      : ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs, options);
+  })
+);
 
 // 取消尚未开始的缩略图请求（用户已经划走的图块）
 //
@@ -914,7 +986,7 @@ ipcMain.handle(CHANNELS.CANCEL_THUMBNAILS, async (event, imagePaths) => {
       }
     }
 
-    return ThumbnailService.cancelPending(normalizedPaths);
+    return thumbnailLeases.cancel(event.sender, normalizedPaths);
 });
 
 
@@ -1052,11 +1124,15 @@ ipcMain.handle(CHANNELS.SHOW_IN_FOLDER, async (event, filePath) => {
   }
 });
 
-ipcMain.handle(CHANNELS.GET_IMAGE_METADATA, async (event, filePath) => {
+ipcMain.handle(CHANNELS.GET_IMAGE_METADATA, async (event, filePath, options) => {
   try {
     const target = normalizeAbsolutePath(filePath);
     if (!target || !LOCAL_IMAGE_EXTENSIONS.has(path.extname(target).toLowerCase())
       || !(await assertApprovedPath(target))) return { success: false };
+    if (options?.versionOnly === true) {
+      const stats = await fs.promises.stat(target);
+      return stats.isFile() ? { mtimeMs: stats.mtimeMs, size: stats.size } : null;
+    }
     const { readImageMetadata } = require('./services/ImageMetadataService');
     return { success: true, metadata: await readImageMetadata(target) };
   } catch {

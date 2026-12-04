@@ -263,11 +263,14 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
 
   async function openFolder(item, collection) {
     setLocationNotice('');
-    if (handleUnavailable(item, collection, locationOf(item, collection))) return;
     try {
       await onOpenFolder?.(item, collection);
     } catch (reason) {
-      setLocationNotice(reason?.message || '收藏位置暂不可用，请重试');
+      if (locationOf(item, collection)?.status === 'missing') {
+        openRepair({ collection, id: item.id });
+      } else {
+        setLocationNotice(reason?.message || '收藏位置暂不可用，请重试');
+      }
     }
   }
 

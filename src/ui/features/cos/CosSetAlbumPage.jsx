@@ -64,44 +64,51 @@ export default function CosSetAlbumPage({
   const [fit, setFit] = useCosFit(setId);
   const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto, favoriteNotice } = useCosFavorites();
   const manualRefreshRef = useRef(null);
+  const boundCopy = useRef(null);
   const generationRef = useRef(0);
   const loadingMoreRef = useRef(null);
   const batchInProgress = useRef(false);
 
-  const fetchPage = useCallback((offset, limit = PAGE_SIZE, force = false) => {
+  const fetchPage = useCallback((offset, limit = PAGE_SIZE, force = false, refreshIfMissing = true) => {
+    const locationId = boundCopy.current?.setId === setId ? boundCopy.current.locationId : null;
     return getSetImages(setId, {
       offset,
       limit,
       sortBy: sort.field,
       sortDirection: sort.direction,
+      ...(locationId ? { locationId } : {}),
       ...(searchQuery ? { searchQuery } : {}),
-      ...(force ? { forceRefresh: true } : {})
+      ...(force ? { forceRefresh: true } : {}),
+      ...(!refreshIfMissing ? { refreshIfMissing: false } : {})
     });
   }, [setId, sort.field, sort.direction, searchQuery]);
 
-  const reloadImages = useCallback(async (limit, force = false) => {
+  const reloadImages = useCallback(async (limit, force = false, refreshIfMissing = true) => {
     const generation = ++generationRef.current;
     if (force) manualRefreshRef.current = generation;
     loadingMoreRef.current = null;
     setLoading(true);
     setError('');
     try {
-      let page = await fetchPage(0, limit, force);
+      let page = await fetchPage(0, limit, force, refreshIfMissing);
+      if (generationRef.current !== generation) return;
+      if (page?.success === false) throw new Error(page.error || '套图目录当前不可用');
+      const locationId = page?.locationId;
+      if (locationId) boundCopy.current = { setId, locationId };
+      const setRecord = page?.set;
       const loaded = [...(page?.images || [])];
       // The service caps a single response; retain the prefix already loaded by the viewer.
       while (page?.hasMore && loaded.length < limit && generationRef.current === generation) {
         page = await fetchPage(loaded.length, limit - loaded.length);
+        if (page?.success === false) throw new Error(page.error || '套图目录当前不可用');
         if (!page?.images?.length) break;
         loaded.push(...page.images);
       }
       if (generationRef.current !== generation) return;
-      if (page?.success === false) {
-        throw new Error(page.error || '套图目录当前不可用');
-      }
       setImages(loaded);
       setTotal(page?.totalCount || 0);
       setHasMore(Boolean(page?.hasMore));
-      const record = await getSet(setId).catch(() => null);
+      const record = setRecord ?? await getSet(setId, locationId).catch(() => null);
       if (generationRef.current === generation) setSet(record);
     } catch (reason) {
       if (generationRef.current === generation) {
@@ -131,12 +138,12 @@ export default function CosSetAlbumPage({
 
   const refreshLimit = Math.max(initialLimit, images.length);
   const onAutoRefresh = useCallback(() => {
-    if (manualRefreshRef.current === null) reloadImages(refreshLimit);
+    if (manualRefreshRef.current === null) reloadImages(refreshLimit, false, false);
   }, [reloadImages, refreshLimit]);
   const onManualRefresh = useCallback(() => {
     if (manualRefreshRef.current === null) reloadImages(refreshLimit, true);
   }, [reloadImages, refreshLimit]);
-  useCosAutoRefresh(onAutoRefresh, onManualRefresh);
+  useCosAutoRefresh(onAutoRefresh, onManualRefresh, { setId });
 
   useEffect(() => {
     let alive = true;
@@ -513,7 +520,7 @@ export default function CosSetAlbumPage({
                   contain={fit}
                   name={card.name}
                   meta={card.meta}
-                  cover={<Thumb absolutePath={image.path} mtimeMs={image.mtimeMs} lastModified={image.lastModified} />}
+                  cover={<Thumb absolutePath={image.path} mtimeMs={image.mtimeMs} size={image.size} lastModified={image.lastModified} />}
                   favorited={isPhotoFavorited(image.path)}
                   onToggleFavorite={() => togglePhoto(imageEntry, albumPath, title)}
                   onClick={event => {

@@ -9,6 +9,7 @@ import { setCardItems, setFavoriteEntry } from './cardItems';
 import { CHANNELS, subscribe } from '../../data/ipc';
 import { confirmAction } from '../../data/dialog';
 import useCosFavorites from './useCosFavorites';
+import { isCosIndexReady } from './useCosAutoRefresh';
 import { RotateIcon } from '../../icons';
 import './cos.css';
 
@@ -142,16 +143,18 @@ export default function CosHomePage({ onNavigate }) {
     loadStatus();
     const offProgress = subscribe(CHANNELS.COS_INDEX_PROGRESS, setProgress);
     const offUpdated = subscribe(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
-      if (payload?.refreshing !== false) return;
+      if (!isCosIndexReady(payload)) return;
       setProgress(null);
       loadStatus();
     });
+    const offSet = subscribe(CHANNELS.COS_SET_UPDATED, loadStatus);
     window.addEventListener('pav:refresh', runRefresh);
     return () => {
       statusRequest.current += 1;
       window.removeEventListener('pav:refresh', runRefresh);
       offProgress();
       offUpdated();
+      offSet();
     };
   }, [loadStatus, runRefresh]);
 

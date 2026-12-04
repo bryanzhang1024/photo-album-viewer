@@ -100,26 +100,52 @@ describe('CosLibraryIpc', () => {
     expect(thumbnail).toBe('thumbnail-protocol://cover.webp');
   });
 
-  test('selects and approves roots in the main process before adding them to the library', async () => {
+  test('attaches the root picker to the requesting window', async () => {
     const ipcMain = createIpcMain();
+    const sender = { id: 2 };
+    const requestingWindow = { id: 'secondary' };
+    const getDialogWindow = jest.fn(() => requestingWindow);
+    const showOpenDialog = jest.fn().mockResolvedValue({ canceled: false, filePaths: ['/library'] });
     const service = {
-      initialize: jest.fn().mockResolvedValue(),
+      initialized: true,
       assertRootConfigAvailable: jest.fn(),
       addRoot: jest.fn().mockResolvedValue({ state: 'ready' })
     };
-    const registerApprovedRoot = jest.fn().mockResolvedValue(true);
+    registerCosLibraryIpcHandlers({ ipcMain, service, dialog: { showOpenDialog }, getDialogWindow });
 
-    registerCosLibraryIpcHandlers({
-      ipcMain,
-      service,
-      dialog: { showOpenDialog: jest.fn().mockResolvedValue({ canceled: false, filePaths: ['/library'] }) },
-      registerApprovedRoot,
-      getMainWindow: jest.fn()
-    });
-
-    await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)()).resolves.toEqual({ state: 'ready' });
-    expect(registerApprovedRoot).toHaveBeenCalledWith('/library');
+    await expect(ipcMain.handlers.get(CHANNELS.COS_SELECT_ROOT)({ sender })).resolves.toEqual({ state: 'ready' });
+    expect(getDialogWindow).toHaveBeenCalledWith({ sender });
+    expect(showOpenDialog).toHaveBeenCalledWith(requestingWindow, expect.objectContaining({ properties: ['openDirectory'] }));
     expect(service.addRoot).toHaveBeenCalledWith('/library');
+  });
+
+  test('broadcasts set, people and index completion as distinct events', () => {
+    const ipcMain = createIpcMain();
+    const service = new CosLibraryService({ configPath: '/unused/config.json', cachePath: '/unused/cache.json' });
+    const broadcast = jest.fn();
+    registerCosLibraryIpcHandlers({ ipcMain, service, broadcast });
+    const set = { setId: 'stable', locationId: 'physical', revision: 5 };
+    const person = { likedIds: ['one'] };
+    service.publish('set', set);
+    service.publish('people', person);
+    service.publish('status', { refreshing: false });
+    expect(broadcast.mock.calls).toEqual([
+      [CHANNELS.COS_SET_UPDATED, set],
+      [CHANNELS.COS_PERSON_STATE_UPDATED, person],
+      [CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false, type: 'index-ready' }]
+    ]);
+  });
+
+  test('derived cover reads use the same authorization as the album', async () => {
+    const ipcMain = createIpcMain();
+    const service = { initialized: true, resolveMediaPath: () => '/library/private.jpg' };
+    const thumbnailService = { generateThumbnail: jest.fn() };
+    const assertAllowedPath = jest.fn().mockResolvedValue(false);
+    registerCosLibraryIpcHandlers({ ipcMain, service, thumbnailService, assertAllowedPath });
+    await expect(ipcMain.handlers.get(CHANNELS.COS_GET_MEDIA_THUMBNAIL)(null, 'cover')).resolves.toBeNull();
+    await expect(ipcMain.handlers.get(CHANNELS.COS_GET_MEDIA_PATH)(null, 'cover', { withVersion: true })).resolves.toBeNull();
+    expect(assertAllowedPath).toHaveBeenCalledWith('/library/private.jpg');
+    expect(thumbnailService.generateThumbnail).not.toHaveBeenCalled();
   });
 
   test('does not pick or approve directories while the Cos roots file is damaged', async () => {

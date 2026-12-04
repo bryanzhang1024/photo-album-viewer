@@ -190,3 +190,22 @@ describe('PathApprovalService · 拒绝整盘根', () => {
     expect(await service.isWithin('/tmp')).toBe(false);
   });
 });
+
+test.each(['source:src-1', 'cos:root-1'])('migrates a shared legacy root and releasing %s preserves the other owner', async (firstOwner) => {
+  const { dir, service } = makeService();
+  const storage = path.join(dir, 'approved-roots.json');
+  const root = fs.mkdtempSync(path.join(dir, 'shared-'));
+  const otherOwner = firstOwner === 'source:src-1' ? 'cos:root-1' : 'source:src-1';
+  try {
+    fs.writeFileSync(storage, JSON.stringify({ roots: [root] }));
+    await service.register(root, { owner: firstOwner, restore: true });
+    await service.register(root, { owner: otherOwner, restore: true });
+    await service.unregister(root, { owner: firstOwner });
+    const reopened = createPathApprovalService({ rootsFilePath: storage });
+    expect(await reopened.assert(root)).toBe(true);
+    await reopened.unregister(root, { owner: otherOwner });
+    expect(await reopened.assert(root)).toBe(false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

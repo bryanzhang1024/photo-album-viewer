@@ -1,20 +1,21 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CollectionsIcon } from '../icons';
-import { loadMediaThumbnail, invalidateMediaThumbnail } from '../data/cos';
+import { loadMediaThumbnail, invalidateMediaThumbnail, getCosCoverRevision, subscribeCosCoverChanges } from '../data/cos';
 import { retainThumbnailPath, subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration } from '../data/thumbnails';
 
 /** Cos 封面缩略图：先占位，拿到 URL 后替换；失效时自动重试一次。 */
 export default function CosThumb({ mediaId, className = '', deferRequest = false }) {
   const [src, setSrc] = useState('');
-  const [retryCount, setRetryCount] = useState(0);
+  const [retryUrl, setRetryUrl] = useState('');
   const thumbRef = useRef(null);
   const retriedRef = useRef(false);
   const generation = useSyncExternalStore(subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration);
+  const coverRevision = useSyncExternalStore(subscribeCosCoverChanges, getCosCoverRevision);
 
   useEffect(() => {
     retriedRef.current = false;
-    setRetryCount(0);
-  }, [mediaId, generation]);
+    setRetryUrl('');
+  }, [mediaId, generation, coverRevision]);
 
   useEffect(() => {
     let alive = true;
@@ -30,7 +31,7 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
         if (!alive || generation !== getThumbnailCacheGeneration()) return false;
         release = retainThumbnailPath(path);
         return true;
-      }).then((url) => {
+      }, retryUrl).then((url) => {
         if (alive && generation === getThumbnailCacheGeneration()) setSrc(url);
       }).catch(() => {});
     };
@@ -51,7 +52,7 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
       observer?.disconnect();
       release?.();
     };
-  }, [mediaId, deferRequest, retryCount, generation]);
+  }, [mediaId, deferRequest, retryUrl, generation, coverRevision]);
 
   if (!src) {
     return (
@@ -75,8 +76,8 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
           return;
         }
         retriedRef.current = true;
-        invalidateMediaThumbnail(mediaId);
-        setRetryCount((n) => n + 1);
+        invalidateMediaThumbnail(mediaId, src);
+        setRetryUrl(src);
       }}
     />
   );

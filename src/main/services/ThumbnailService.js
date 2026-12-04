@@ -1,4 +1,4 @@
-const { app, nativeImage, BrowserWindow } = require('electron');
+const { app, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { promisify } = require('util');
@@ -165,6 +165,8 @@ class ThumbnailService {
     this.idleCleanupTimer = null;
     this.pendingTasks = new Map(); // key -> task，用于请求去重
     this.pendingByPath = new Map(); // imagePath -> Set<key>，用于按路径取消
+    this.repairedCacheUrls = new Map();
+    this.repairSequence = 0;
     this.priorityQueues = Array.from({ length: PRIORITY_LEVEL_COUNT }, () => []);
     this.activeWorkers = 0;
     this.MAX_WORKERS = 3; // 最大并发解码任务
@@ -234,16 +236,18 @@ class ThumbnailService {
   /**
    * 生成缓存文件名
    */
-  generateCacheFilename(imagePath, width, height, format = 'webp', sourceMtimeMs) {
-    const identity = JSON.stringify([
+  generateCacheFilename(imagePath, width, height, format = 'webp', sourceMtimeMs, sourceSize) {
+    const identity = [
       'inside-v1', imagePath, width, height, Number.isFinite(sourceMtimeMs) ? sourceMtimeMs : null
-    ]);
-    const hash = crypto.createHash('md5').update(identity).digest('hex');
+    ];
+    if (Number.isFinite(sourceSize)) identity.push(sourceSize);
+    const hash = crypto.createHash('md5').update(JSON.stringify(identity)).digest('hex');
     return path.join(this.cacheDir, `${hash}.${format}`);
   }
 
   toProtocolUrl(cacheFilename) {
-    return `thumbnail-protocol://${path.basename(cacheFilename)}`;
+    const revision = this.repairedCacheUrls.get(cacheFilename);
+    return `thumbnail-protocol://${path.basename(cacheFilename)}${revision ? `?r=${revision}` : ''}`;
   }
 
   /**
@@ -254,15 +258,22 @@ class ThumbnailService {
    * @param {number} height 目标高度
    * @param {number} priority 0（可见，优先）或 >0（屏外前瞻）
    * @param {number} [mtimeMs] 请求侧快照的文件版本，在线时仍以原图 stat 为准。
+   * @param {{size?: number, retryUrl?: string}} [options] 快照大小、浏览器无法解码的缓存 URL。
    */
-  async generateThumbnail(imagePath, width = 300, height = 300, priority = PRIORITY_VISIBLE, mtimeMs) {
+  async generateThumbnail(imagePath, width = 300, height = 300, priority = PRIORITY_VISIBLE, mtimeMs, options) {
     this.metrics.requestCount++;
 
-    const key = JSON.stringify([imagePath, width, height, Number.isFinite(mtimeMs) ? mtimeMs : null]);
+    const size = Number.isFinite(options?.size) ? options.size : undefined;
+    const retryUrl = typeof options?.retryUrl === 'string' ? options.retryUrl : null;
+    const key = JSON.stringify([imagePath, width, height, Number.isFinite(mtimeMs) ? mtimeMs : null, size]);
     const existing = this.pendingTasks.get(key);
     if (existing) {
       this.metrics.dedupHits++;
-      return existing.deferred.promise;
+      const result = await existing.deferred.promise;
+      if (retryUrl && retryUrl !== existing.retryUrl && result === retryUrl) {
+        return this.generateThumbnail(imagePath, width, height, priority, mtimeMs, options);
+      }
+      return result;
     }
 
     const task = {
@@ -271,6 +282,8 @@ class ThumbnailService {
       width,
       height,
       mtimeMs,
+      size,
+      retryUrl,
       generation: this.cacheGeneration,
       priority: this.normalizePriority(priority),
       state: 'checking',
@@ -292,7 +305,7 @@ class ThumbnailService {
   async isFreshCache(imagePath, cacheFile, sourceVersion) {
     const cached = await fs.promises.stat(cacheFile).catch(() => null);
     if (!cached?.isFile() || cached.size <= 0) return false;
-    // The cache filename already encodes the exact mtime for versioned requests.
+    // The cache filename already encodes the source version for versioned requests.
     if (Number.isFinite(sourceVersion)) return true;
 
     const source = await fs.promises.stat(imagePath).catch(() => null);
@@ -303,22 +316,40 @@ class ThumbnailService {
   }
 
   async checkCacheAndQueue(task) {
-    const { imagePath, width, height, mtimeMs, generation } = task;
+    const { imagePath, width, height, mtimeMs, size, retryUrl, generation } = task;
     if (this.cacheClear) await this.cacheClear.catch(() => {});
     if (task.state !== 'checking') return;
     if (!this.cacheDirReady) await this.ensureCacheDir();
     if (task.state !== 'checking') return;
 
     let sourceVersion;
-    if (Number.isFinite(mtimeMs)) {
+    let sourceSize = size;
+    if (Number.isFinite(mtimeMs) || Number.isFinite(size)) {
       const source = await fs.promises.stat(imagePath).catch(() => null);
       if (task.state !== 'checking') return;
       sourceVersion = source?.mtimeMs ?? mtimeMs;
+      if (Number.isFinite(size)) sourceSize = source?.size ?? size;
     }
     task.cacheFilenames = {
-      webp: this.generateCacheFilename(imagePath, width, height, 'webp', sourceVersion),
-      png: this.generateCacheFilename(imagePath, width, height, 'png', sourceVersion)
+      webp: this.generateCacheFilename(imagePath, width, height, 'webp', sourceVersion, sourceSize),
+      png: this.generateCacheFilename(imagePath, width, height, 'png', sourceVersion, sourceSize)
     };
+    const failedCache = Object.values(task.cacheFilenames).find(file => retryUrl === this.toProtocolUrl(file));
+    if (failedCache) {
+      await this.mutateCache(generation, failedCache, async () => {
+        // A second window can report the old URL after a replacement was published.
+        if (retryUrl !== this.toProtocolUrl(failedCache)) return false;
+        await unlink(failedCache).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        this.repairedCacheUrls.set(failedCache, ++this.repairSequence);
+        if (this.repairedCacheUrls.size > 4000) {
+          this.repairedCacheUrls.delete(this.repairedCacheUrls.keys().next().value);
+        }
+        return true;
+      });
+      if (task.state !== 'checking') return;
+    }
     for (const [format, cacheFile] of Object.entries(task.cacheFilenames)) {
       const fresh = await this.isFreshCache(imagePath, cacheFile, sourceVersion);
       if (task.state !== 'checking') return;
@@ -939,16 +970,11 @@ async function ensureCacheDir() {
   return thumbnailService.ensureCacheDir();
 }
 
-async function generateThumbnail(imagePath, width, height, priority, mtimeMs) {
-  return thumbnailService.generateThumbnail(imagePath, width, height, priority, mtimeMs);
+async function generateThumbnail(imagePath, width, height, priority, mtimeMs, options) {
+  return thumbnailService.generateThumbnail(imagePath, width, height, priority, mtimeMs, options);
 }
 
 async function cancelPending(imagePaths) {
-  // IPC cancellation carries only paths, not per-window ownership. With multiple
-  // windows, no renderer can prove it owns the last consumer of a queued task.
-  if (BrowserWindow?.getAllWindows?.().length > 1) {
-    return { requested: Array.isArray(imagePaths) ? new Set(imagePaths).size : 0, cancelled: 0, inFlight: 0 };
-  }
   return thumbnailService.cancelPending(imagePaths);
 }
 

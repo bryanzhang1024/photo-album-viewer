@@ -64,6 +64,9 @@ const LISTEN_CHANNELS = new Set([
   CHANNELS.FAVORITES_UPDATED,
   CHANNELS.COS_INDEX_PROGRESS,
   CHANNELS.COS_LIBRARY_UPDATED,
+  CHANNELS.COS_SET_UPDATED,
+  CHANNELS.COS_PERSON_STATE_UPDATED,
+  CHANNELS.SOURCE_ROOTS_UPDATED_V1,
   CHANNELS.MENU_COMMAND,
   CHANNELS.WINDOW_FULLSCREEN_CHANGED,
   CHANNELS.DIRECTORY_CHANGED_V1,
@@ -120,11 +123,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
     ipcRenderer.removeListener(channel, listener);
   },
-  getLocalImageUrl(imagePath) {
+  getLocalImageUrl(imagePath, version, retry = false) {
     if (!imagePath || typeof imagePath !== 'string') {
       return null;
     }
-    return `local-image-protocol://${encodeURIComponent(imagePath)}`;
+    const query = new URLSearchParams();
+    if (typeof version === 'string' && version) query.set('v', version);
+    if (retry === true) query.set('retry', '1');
+    const encodedQuery = query.toString();
+    return `local-image-protocol://${encodeURIComponent(imagePath)}${encodedQuery ? `?${encodedQuery}` : ''}`;
   },
   getPathForFile(file) {
     if (!file || !webUtils?.getPathForFile) {

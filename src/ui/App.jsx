@@ -10,7 +10,7 @@ import useTabSession, { createTab, createTabId } from './hooks/useTabSession';
 import { ScrollMemoryContext } from './hooks/useScrollMemory';
 import {
   listSourceRoots, selectDirectory, saveSourceRoot, removeSourceRoot, reorderSourceRoots, openInNewWindow,
-  resolveDroppedFolders
+  resolveDroppedFolders, subscribeSourceRoots
 } from './data/sources';
 import { getFolderView, setFolderView } from './data/prefs';
 import { recordLocation } from './data/recentLocations';
@@ -83,6 +83,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarManuallyToggled = useRef(false);
   const [sources, setSources] = useState([]);
+  const [sourceLoadState, setSourceLoadState] = useState('loading');
+  const sourceRevision = useRef(0);
   const [sourceError, setSourceError] = useState('');
   const [viewMode, setViewMode] = useState('grid');
   const [favoritesViewMode, setFavoritesViewMode] = useState('grid');
@@ -114,15 +116,26 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   useEffect(() => {
     let alive = true;
+    const off = subscribeSourceRoots(({ revision, sources: roots }) => {
+      if (!alive || revision <= sourceRevision.current) return;
+      sourceRevision.current = revision;
+      setSources(roots);
+      setSourceLoadState('ready');
+    });
     listSourceRoots()
       .then((roots) => {
-        if (alive) setSources(roots);
+        if (!alive || sourceRevision.current > 0) return;
+        setSources(roots);
+        setSourceLoadState('ready');
       })
       .catch((error) => {
-        if (alive) setSourceError(error?.message || '来源加载失败');
+        if (!alive || sourceRevision.current > 0) return;
+        setSourceLoadState('failed');
+        setSourceError(error?.message || '来源加载失败');
       });
     return () => {
       alive = false;
+      off();
     };
   }, []);
 
@@ -277,6 +290,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   };
 
   const upsertSource = (nextSource) => {
+    if (sourceRevision.current > 0) return; // A snapshot, including removals, is authoritative.
     setSources((prev) => {
       const exists = prev.some((item) => item.sourceId === nextSource.sourceId);
       return exists
@@ -300,18 +314,13 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }
   };
 
-  // 拖动照片来源排序：先本地乐观更新，失败时回滚并提示。
   const moveSource = async (orderedSourceIds) => {
-    const previous = sources;
-    const byId = new Map(previous.map((source) => [source.sourceId, source]));
-    const optimistic = orderedSourceIds.map((id) => byId.get(id)).filter(Boolean);
-    setSources(optimistic);
+    const revision = sourceRevision.current;
     try {
       const nextSources = await reorderSourceRoots(orderedSourceIds);
-      if (Array.isArray(nextSources) && nextSources.length > 0) setSources(nextSources);
+      if (sourceRevision.current === revision) setSources(nextSources);
       setSourceError('');
     } catch (error) {
-      setSources(previous);
       setSourceError(error?.message || '调整照片来源顺序失败');
     }
   };
@@ -325,7 +334,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (!target) return;
     try {
       await removeSourceRoot(target.sourceId);
-      setSources((prev) => prev.filter((item) => item.sourceId !== target.sourceId));
+      if (sourceRevision.current === 0) {
+        setSources((prev) => prev.filter((item) => item.sourceId !== target.sourceId));
+      }
       if (location.kind === 'folder' && location.sourceId === target.sourceId) {
         navigate({ kind: 'roots' });
       }
@@ -856,7 +867,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               viewMode={favoritesViewMode}
               onOpenFolder={async (item, collection) => {
                 const target = await openFavoriteFolder(collection, item.id);
-                if (!target) throw new Error('收藏位置暂不可用，请刷新后重试');
+                if (!target) throw new Error('收藏位置暂不可用，请重试');
                 if (target.kind === 'cos-set') {
                   navigate({ kind: 'cos-set', setId: target.setId, name: item.name, options: {}, origin: { viewKind: 'favorites' } });
                 } else if (target.source) {
@@ -975,7 +986,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             />
           ) : (
             <div style={{ padding: 48, color: 'var(--text-dim)', textAlign: 'center', fontSize: 12.5 }}>
-              照片来源已不存在，请从侧栏重新选择。
+              {sourceLoadState === 'loading' ? '正在加载照片来源…'
+                : sourceLoadState === 'ready' ? '照片来源已不存在，请从侧栏重新选择。'
+                  : null}
             </div>
           )}
           </ScrollMemoryContext.Provider>

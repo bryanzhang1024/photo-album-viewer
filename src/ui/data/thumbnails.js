@@ -102,22 +102,22 @@ function ensureInvalidationListener() {
   });
 }
 
-function thumbnailCacheKey(absolutePath, mtimeMs) {
+function thumbnailCacheKey(absolutePath, mtimeMs, size) {
   const version = Number.isFinite(mtimeMs) ? mtimeMs : '';
-  return `${thumbnailPathKey(absolutePath)}\u0000${version}`;
+  return `${thumbnailPathKey(absolutePath)}\u0000${version}:${Number.isFinite(size) ? size : ''}`;
 }
 
-export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mtimeMs, failedUrl) {
+export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mtimeMs, failedUrl, size) {
   const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
   if (!path || !failedUrl) return;
-  const key = thumbnailCacheKey(path, mtimeMs);
+  const key = thumbnailCacheKey(path, mtimeMs, size);
   // Another card may already be retrying or have cached a replacement URL.
   if (cache.get(key) === failedUrl) cache.delete(key);
 }
 
-function loadPathThumbnail(absolutePath, priority, mtimeMs) {
+function loadPathThumbnail(absolutePath, priority, mtimeMs, options) {
   ensureInvalidationListener();
-  const key = thumbnailCacheKey(absolutePath, mtimeMs);
+  const key = thumbnailCacheKey(absolutePath, mtimeMs, options?.size);
   const hit = cache.get(key);
   if (hit) {
     rememberThumbnail(key, hit);
@@ -125,7 +125,8 @@ function loadPathThumbnail(absolutePath, priority, mtimeMs) {
   }
   if (pending.has(key)) return pending.get(key);
 
-  const args = Number.isFinite(mtimeMs) ? [priority, mtimeMs] : [priority];
+  const args = options ? [priority, mtimeMs, options]
+    : Number.isFinite(mtimeMs) ? [priority, mtimeMs] : [priority];
   const request = requestThumbnail(absolutePath, () => invoke(CHANNELS.GET_THUMBNAIL, absolutePath, ...args))
     .then((url) => {
       // A global cache reset or cancellation can detach this request.
@@ -144,16 +145,16 @@ function loadPathThumbnail(absolutePath, priority, mtimeMs) {
  * 取缩略图 URL。主进程负责生成并返回 thumbnail-protocol 地址；
  * 结果按绝对路径和文件版本有界缓存，同一张图不会重复请求。
  */
-export async function loadThumbnail(rootPath, relativePath, priority = 0, mtimeMs) {
+export async function loadThumbnail(rootPath, relativePath, priority = 0, mtimeMs, options) {
   if (!rootPath || !relativePath) return null;
-  return loadPathThumbnail(resolvePortableRelativePath(rootPath, relativePath), priority, mtimeMs);
+  return loadPathThumbnail(resolvePortableRelativePath(rootPath, relativePath), priority, mtimeMs, options);
 }
 
 /** 已知绝对路径时取缩略图。分辨率由主进程设置，保留旧调用的参数位置。 */
-export async function loadThumbnailByPath(absolutePath, _resolution = 600, priority = 0, mtimeMs) {
+export async function loadThumbnailByPath(absolutePath, _resolution = 600, priority = 0, mtimeMs, options) {
   if (!absolutePath) return '';
   try {
-    return (await loadPathThumbnail(absolutePath, priority, mtimeMs)) || '';
+    return (await loadPathThumbnail(absolutePath, priority, mtimeMs, options)) || '';
   } catch {
     return '';
   }
