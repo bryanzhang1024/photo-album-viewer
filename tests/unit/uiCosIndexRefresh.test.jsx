@@ -124,6 +124,16 @@ test('零来源时只有一个添加入口', async () => {
   expect(screen.queryByRole('button', { name: '管理图库位置' })).not.toBeInTheDocument();
 });
 
+test('a damaged roots config reports the problem rather than inviting the user to start an empty library', async () => {
+  const configError = '无法读取 Cos 图库位置配置，原文件已保留。';
+  installApi(channel => channel === CHANNELS.COS_GET_STATUS
+    ? homeStatus(0, { state: 'error', configError, roots: [] }) : { items: [] });
+
+  render(<CosHomePage />);
+  expect(await screen.findByRole('alert')).toHaveTextContent(configError);
+  expect(screen.queryByRole('button', { name: '添加图库文件夹' })).not.toBeInTheDocument();
+});
+
 test('最近添加使用真正的收藏心形，不再重复显示「新」角标', async () => {
   const recentSet = {
     id: 'recent', displayName: '新近套图', firstIntakeAt: Date.now(),

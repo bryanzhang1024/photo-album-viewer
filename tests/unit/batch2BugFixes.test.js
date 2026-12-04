@@ -299,6 +299,7 @@ test('Cos ignores a page in flight during deletion and retries at the shortened 
   const viewer = within(screen.getByRole('dialog'));
   // Walk to the end of the loaded prefix; the grid only renders a virtual window.
   for (let index = 1; index < 120; index += 1) fireEvent.keyDown(window, { key: 'ArrowRight' });
+  fireEvent.load(viewer.getByAltText(photos[119].name));
   fireEvent.keyDown(window, { key: 'ArrowRight' });
   expect(offsets).toEqual([0, 120]);
   await act(async () => fireEvent.keyDown(window, { key: 'Backspace', metaKey: true }));
@@ -337,6 +338,7 @@ test('viewer resets transforms and releases a broken right pane after deletion',
   fireEvent.keyDown(window, { key: 'v' });
   fireEvent.keyDown(window, { key: '+' });
   fireEvent.keyDown(window, { key: 'e' });
+  fireEvent.load(screen.getByAltText(photos[0].name));
   fireEvent.error(screen.getByAltText(photos[1].name));
   await act(async () => fireEvent.keyDown(window, { key: 'Backspace', metaKey: true }));
   expect(screen.getByAltText(photos[2].name)).toHaveStyle({ transform: 'translate(0px, 0px) rotate(0deg)' });

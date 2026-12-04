@@ -39,13 +39,6 @@ function mockApprovedRootsWrite() {
   });
 }
 
-async function flushMainReady() {
-  // 启动流程里新增了授权目录登记等异步步骤，多让出几轮事件循环再断言
-  for (let i = 0; i < 12; i += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
-
 describe('SourceRoot V1 IPC', () => {
   beforeEach(() => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -377,16 +370,13 @@ describe('SourceRoot V1 IPC', () => {
     const saveSourceRoot = jest.fn().mockResolvedValue({ source });
 
     try {
-      setupMainProcess({
-        sourceRootService: { listSourceRoots, saveSourceRoot },
-        configureElectron(electron) {
-          electron.app.whenReady.mockReturnValue(Promise.resolve());
-        }
+      const { startApp } = setupMainProcess({
+        sourceRootService: { listSourceRoots, saveSourceRoot }
       });
       const WindowService = require('../../src/main/services/WindowService');
       WindowService.createWindow.mockReturnValue({ id: 703, webContents: { once: jest.fn() } });
 
-      await flushMainReady();
+      await startApp();
 
       expect(listSourceRoots).toHaveBeenCalled();
       expect(saveSourceRoot.mock.calls).toEqual([[{
@@ -421,16 +411,13 @@ describe('SourceRoot V1 IPC', () => {
     const approvedRootStat = jest.spyOn(fs.promises, 'stat').mockRejectedValue(registrationError);
 
     try {
-      setupMainProcess({
-        sourceRootService: { saveSourceRoot },
-        configureElectron(electron) {
-          electron.app.whenReady.mockReturnValue(Promise.resolve());
-        }
+      const { startApp } = setupMainProcess({
+        sourceRootService: { saveSourceRoot }
       });
       const WindowService = require('../../src/main/services/WindowService');
       WindowService.createWindow.mockReturnValue({ id: 704, webContents: { once: jest.fn() } });
 
-      await flushMainReady();
+      await startApp();
 
       expect(approvedRootStat).toHaveBeenCalledWith('/Photos/Startup-Fallback');
       expect(saveSourceRoot).not.toHaveBeenCalled();
@@ -450,18 +437,15 @@ describe('SourceRoot V1 IPC', () => {
     );
 
     try {
-      setupMainProcess({
+      const { startApp } = setupMainProcess({
         sourceRootService: {
           listSourceRoots: jest.fn().mockResolvedValue([source])
-        },
-        configureElectron(electron) {
-          electron.app.whenReady.mockReturnValue(Promise.resolve());
         }
       });
       const WindowService = require('../../src/main/services/WindowService');
       WindowService.createWindow.mockReturnValue({ id: 706, webContents: { once: jest.fn() } });
 
-      await flushMainReady();
+      await startApp();
 
       expect(approvedRootStat).toHaveBeenCalledWith('/Volumes/Offline/Photos');
       expect(WindowService.createWindow).toHaveBeenCalledWith(null);

@@ -335,6 +335,29 @@ describe('disk thumbnail cache', () => {
     }
   });
 
+  test.each([false, true])('reports unreadable cache paths without claiming success (nested: %s)', async (nested) => {
+    await thumbnailService.ensureCacheDir();
+    const { cacheDir } = thumbnailService;
+    const unreadablePath = nested ? path.join(cacheDir, 'full-preview') : cacheDir;
+    if (nested) await fs.promises.mkdir(unreadablePath);
+    const target = path.join(cacheDir, 'cover.webp');
+    await fs.promises.writeFile(target, 'encoded thumbnail');
+    const readdir = fs.promises.readdir;
+    jest.spyOn(fs.promises, 'readdir').mockImplementation((directory, ...args) => (
+      directory === unreadablePath
+        ? Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }))
+        : readdir(directory, ...args)
+    ));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(thumbnailService.clearCache()).resolves.toEqual({
+      deletedCount: nested ? 1 : 0,
+      failedCount: 1,
+      partial: nested
+    });
+    expect(fs.existsSync(target)).toBe(!nested);
+  });
+
   test('manual clear rejects both thumbnail and full-preview publications already in flight', async () => {
     const source = path.join(dir, 'photo.tiff');
     await sharp({ create: { width: 5, height: 5, channels: 3, background: 'red' } }).tiff().toFile(source);

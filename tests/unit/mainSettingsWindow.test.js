@@ -3,6 +3,27 @@
 const CHANNELS = require('../../src/common/ipc-channels');
 const { setupMainProcess } = require('../helpers/mainProcessHarness');
 
+test.each([
+  [{ deletedCount: 3, failedCount: 0, partial: false }, true, true],
+  [{ deletedCount: 2, failedCount: 1, partial: true }, false, true],
+  [{ deletedCount: 0, failedCount: 1, partial: false }, false, false]
+])('清理缩略图缓存保留成功和失败数量，并仅在清理实际完成时通知窗口：%j', async (result, success, broadcast) => {
+  const { electron } = setupMainProcess();
+  const { thumbnailService } = require('../../src/main/services/ThumbnailService');
+  thumbnailService.clearCache = jest.fn().mockResolvedValue(result);
+  const win = new electron.BrowserWindow();
+  require('../../src/main/services/WindowService').windows.add(win);
+
+  await expect(electron.ipcMain.invoke(CHANNELS.CLEAR_THUMBNAIL_CACHE))
+    .resolves.toMatchObject({ ...result, success });
+  if (broadcast) {
+    expect(win.webContents.send).toHaveBeenCalledWith(CHANNELS.THUMBNAIL_CACHE_INVALIDATED,
+      expect.objectContaining({ reason: 'cleared' }));
+  } else {
+    expect(win.webContents.send).not.toHaveBeenCalled();
+  }
+});
+
 test('打开设置时复用并恢复已有窗口，关闭后可重新创建', async () => {
   const { electron } = setupMainProcess();
   const { createWindow } = require('../../src/main/services/WindowService');

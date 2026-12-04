@@ -142,6 +142,10 @@ test('双页右图活动时，收藏、复制、信息、Finder 与废纸篓都�
   mockConfirmDialog().mockResolvedValue(true);
   render(<ImageViewer images={images} onDeleted={onDeleted} />);
   key('v');
+  await act(async () => {
+    loadImage(screen.getByAltText(images[0].name), 800, 1000);
+    loadImage(screen.getByAltText(images[1].name), 800, 1000);
+  });
   fireEvent.click(screen.getByAltText(images[1].name));
   key('c');
   key('c', { metaKey: true });
@@ -157,7 +161,7 @@ test('双页右图活动时，收藏、复制、信息、Finder 与废纸篓都�
   await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(images[1]));
   await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
     images: expect.arrayContaining([expect.objectContaining({ path: images[1].path })])
-  }), undefined));
+  }), null));
 });
 
 test('收藏列表与网格共用图片选区、列头排序与批量取消收藏', async () => {
@@ -180,7 +184,7 @@ test('收藏列表与网格共用图片选区、列头排序与批量取消收�
   fireEvent.click(screen.getByRole('menuitem', { name: '取消收藏 3 张' }));
   await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
     images: expect.arrayContaining([expect.objectContaining({ name: expect.any(String) })])
-  }), undefined));
+  }), null));
   expect(api.invoke.mock.calls.find(([channel]) => channel === 'save-favorites')[1].images).toHaveLength(1);
   expect(api.invoke.mock.calls.some(([channel]) => channel === 'trash-image')).toBe(false);
 });

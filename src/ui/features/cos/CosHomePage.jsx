@@ -1,3 +1,4 @@
+import StatusBar from '../../shell/StatusBar';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import useBreakpoint from '../../hooks/useBreakpoint';
@@ -102,7 +103,7 @@ export default function CosHomePage({ onNavigate }) {
   const [busy, setBusy] = useState(false);
   const actionInFlight = useRef(false);
   const [locationsOpen, setLocationsOpen] = useState(false);
-  const { isAlbumFavorited, toggleAlbum } = useCosFavorites();
+  const { isAlbumFavorited, toggleAlbum, favoriteNotice } = useCosFavorites();
   const [recent, setRecent] = useState([]);
   const [covers, setCovers] = useState({});
   const statusRequest = useRef(0);
@@ -253,6 +254,8 @@ export default function CosHomePage({ onNavigate }) {
             <div>无法读取图库</div>
             <button className="btn-primary" type="button" onClick={loadStatus}>重试</button>
           </div> : <div className="folder-state" role="status">读取中…</div>
+        ) : status.configError ? (
+          <div className="folder-state error" role="alert">{status.configError}</div>
         ) : !roots.length && !hasContent ? (
           <div className="folder-state">
             <button className="btn-primary" type="button" onClick={addRoot} disabled={busy}>添加图库文件夹</button>
@@ -296,6 +299,7 @@ export default function CosHomePage({ onNavigate }) {
           </div>
         )}
       </div>
+      <StatusBar>{favoriteNotice}</StatusBar>
       {locationsOpen ? <LibraryLocations
         roots={roots} errors={problems} actionError={actionError}
         syncError={syncErrors.length ? '部分图库资料未能更新。' : ''}

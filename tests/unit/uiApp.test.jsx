@@ -340,8 +340,9 @@ describe('App · 标签页与照片来源', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(3);
 
     const firstTab = screen.getAllByRole('tab')[0];
-    fireEvent.contextMenu(firstTab);
+    fireEvent.contextMenu(firstTab, { clientX: 312, clientY: 146 });
     const menu = await screen.findByRole('menu', { name: '标签页菜单' });
+    expect(menu).toHaveStyle({ left: '312px', top: '146px' });
     await userEvent.click(within(menu).getByRole('menuitem', { name: '关闭其他标签页' }));
 
     expect(screen.getAllByRole('tab')).toHaveLength(1);

@@ -28,6 +28,7 @@ function registerCosLibraryIpcHandlers({
   )));
 
   ipcMain.handle(CHANNELS.COS_SELECT_ROOT, withService(async () => {
+    service.assertRootConfigAvailable();
     const result = await dialog.showOpenDialog(getMainWindow(), {
       title: '选择 Cos 套图库根目录',
       properties: ['openDirectory']

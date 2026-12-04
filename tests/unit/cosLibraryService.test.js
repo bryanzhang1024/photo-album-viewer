@@ -52,6 +52,60 @@ describe('CosLibraryService', () => {
     expect(readFile.mock.calls.filter(([file]) => file === configPath)).toHaveLength(1);
   });
 
+  test.each([
+    ['invalid JSON', '{broken'],
+    ['JSON null', 'null'],
+    ['missing roots', '{}'],
+    ['unknown config version', '{"version":2,"roots":[]}'],
+    ['partially invalid roots', '{"roots":[{"id":"old","path":"/Volumes/Old"},{"id":"bad"}]}']
+  ])('preserves %s and refuses root changes', async (_kind, original) => {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, original);
+    const service = new CosLibraryService({ configPath, cachePath });
+
+    await expect(service.initialize()).resolves.toMatchObject({
+      state: 'error', roots: [], configError: expect.stringContaining('原文件已保留')
+    });
+    await expect(service.addRoot(rootPath)).rejects.toThrow('原文件已保留');
+    await expect(service.removeRoot('old')).rejects.toThrow('原文件已保留');
+    await expect(service.refresh()).rejects.toThrow('原文件已保留');
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(original);
+    expect(fs.existsSync(cachePath)).toBe(false);
+  });
+
+  test('a root write before initialization also refuses to replace an unreadable config', async () => {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    const original = '{"version":1,"roots":[{"id":"old","path":"/Volumes/Old"}]}';
+    fs.writeFileSync(configPath, original);
+    const service = new CosLibraryService({
+      configPath,
+      cachePath,
+      fs: {
+        ...fs.promises,
+        readFile(file, options) {
+          if (file === configPath) return Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+          return fs.promises.readFile(file, options);
+        }
+      }
+    });
+
+    await expect(service.addRoot(rootPath)).rejects.toThrow('原文件已保留');
+    expect(service.getStatus().state).toBe('error');
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(original);
+  });
+
+  test('a valid empty config permits adding the first root', async () => {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, '{"version":1,"roots":[]}');
+    const service = new CosLibraryService({ configPath, cachePath });
+
+    await expect(service.initialize()).resolves.toMatchObject({ state: 'empty', roots: [] });
+    await expect(service.addRoot(rootPath)).resolves.toMatchObject({ state: 'ready' });
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf8')).roots).toEqual([
+      expect.objectContaining({ path: rootPath })
+    ]);
+  });
+
   test('publishes exactly one completion for startup indexing and for removing the last root', async () => {
     const seeded = new CosLibraryService({ configPath, cachePath });
     await seeded.initialize();

@@ -81,7 +81,7 @@ export default function CosSetListPage({
   const changeSource = next => { setJumpIndex(null); setSequenceId(next); };
   const coserName = viewKind === 'cosers' ? entity?.name : '';
   const cards = useMemo(() => setCardItems(items, { coserName }), [items, coserName]);
-  const { isAlbumFavorited, toggleAlbum } = useCosFavorites();
+  const { isAlbumFavorited, toggleAlbum, favoriteNotice } = useCosFavorites();
 
   const openSet = useCallback((card, navigateOptions) => {
     const optionsForSet = {
@@ -229,7 +229,7 @@ export default function CosSetListPage({
           /></ScrollMemoryContext.Provider>
         ) : null}
       </div>
-      <StatusBar>{revealError || refreshError}</StatusBar>
+      <StatusBar>{favoriteNotice || revealError || refreshError}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

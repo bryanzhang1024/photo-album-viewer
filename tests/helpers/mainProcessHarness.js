@@ -110,6 +110,7 @@ const setupMainProcess = ({
       : jest.fn(),
     startFavoritesWatcher: jest.fn(() => Promise.resolve()),
     stopFavoritesWatcher: jest.fn(),
+    captureTrashedImageFavorites: jest.fn(() => Promise.resolve([])),
     removeTrashedImages: jest.fn(() => Promise.resolve())
   }));
   jest.doMock('../../src/main/services/FileSystemService', () => resolvedFileSystemService);

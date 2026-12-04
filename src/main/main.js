@@ -9,6 +9,7 @@ const DirectorySnapshotService = require('./services/DirectorySnapshotService');
 const { resetLegacyNavigationFiles } = require('./services/NavigationStateCutover');
 const ThumbnailService = require('./services/ThumbnailService');
 const FavoritesService = require('./services/FavoritesService');
+const { sameFileSnapshot } = require('./services/FavoriteIdentity');
 const { findUniqueLongestSourceRoot, resolvePortableRelativePath } = require('../common/path-codec');
 const { getFavoriteCosSetId } = require('../common/favorite-locator');
 const { createSourceRootService } = require('./services/SourceRootService');
@@ -1026,13 +1027,13 @@ ipcMain.handle(CHANNELS.GET_CACHE_STATS, async () => {
 // 清空缩略图缓存（含 full-preview 派生预览文件）
 ipcMain.handle(CHANNELS.CLEAR_THUMBNAIL_CACHE, async () => {
   try {
-    const deletedCount = await ThumbnailService.thumbnailService.clearCache();
-    broadcastThumbnailCacheInvalidated('cleared');
-    console.log(`缩略图缓存清理完成，删除了 ${deletedCount} 个文件`);
-    return { success: true, deletedCount };
+    const result = await ThumbnailService.thumbnailService.clearCache();
+    const success = result.failedCount === 0;
+    if (success || result.partial) broadcastThumbnailCacheInvalidated('cleared');
+    return { ...result, success };
   } catch (error) {
     console.error('清空缩略图缓存失败:', error);
-    return { success: false, error: error.message };
+    return { success: false, deletedCount: 0, failedCount: 1, partial: false, error: error.message };
   }
 });
 
@@ -1090,8 +1091,16 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
       return { success: false, error: '不支持删除此文件类型' };
     }
 
+    const capturedFavorites = await FavoritesService.captureTrashedImageFavorites(normalizedPath, stats).catch((error) => {
+      console.error('读取待删除图片的收藏身份失败:', error);
+      return [];
+    });
+    const latestStats = await fs.promises.stat(normalizedPath).catch(() => null);
+    if (!latestStats?.isFile() || !sameFileSnapshot(stats, latestStats)) {
+      return { success: false, error: '图片已变化，请重新打开后再删除' };
+    }
     await shell.trashItem(normalizedPath);
-    await FavoritesService.removeTrashedImages([normalizedPath]).catch((error) => {
+    await FavoritesService.removeTrashedImages(capturedFavorites).catch((error) => {
       // The photo is already in the trash; don't report the move itself as failed.
       console.error('清理已删除图片的收藏失败:', error);
     });

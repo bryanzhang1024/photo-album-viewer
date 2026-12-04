@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import RootsPage from '../../src/ui/features/roots/RootsPage';
@@ -38,15 +38,15 @@ function snapshot(relativePath, children = [], directMedia = []) {
 /**
  * 按「来源 + 相对路径」返回不同快照；也可以传函数自定义（用来模拟读失败、延迟）。
  */
-function installSnapshots(resolver) {
+function installSnapshots(resolver, resolveThumbnail = () => '') {
   window.electronAPI = {
     platform: 'darwin',
-    invoke: jest.fn(async (channel, payload) => {
-      if (channel === 'get-thumbnail') return '';
+    invoke: jest.fn(async (channel, payload, options) => {
+      if (channel === 'get-thumbnail') return resolveThumbnail(payload);
       if (channel === 'get-directory-level-v1') {
         const sourceId = payload?.ref?.sourceId;
         const relativePath = payload?.ref?.relativePath || '';
-        const data = resolver({ sourceId, relativePath });
+        const data = await resolver({ sourceId, relativePath, options });
         if (data instanceof Error) return { ok: false, error: { code: data.code, message: data.message } };
         return { ok: true, data };
       }
@@ -166,6 +166,41 @@ describe('「文件夹」页 · 接着看', () => {
 });
 
 describe('「文件夹」页 · 最近有变化', () => {
+  test('主动刷新强制读取来源和接着看的目录，等待时保留卡片与封面', async () => {
+    recordLocation('src_a', '套图甲', Date.now() - 1000);
+    const sourceMtime = Date.now() - DAY;
+    let finishRefresh;
+    const refresh = new Promise((resolve) => { finishRefresh = resolve; });
+    installSnapshots(async ({ relativePath, options }) => {
+      const fresh = options?.forceRefresh === true;
+      if (fresh) await refresh;
+      const cover = fresh ? '套图甲/0.jpg' : '套图甲/1.jpg';
+      const images = fresh ? 2 : 1;
+      return relativePath
+        ? { ...snapshot(relativePath), facts: { directMediaCount: images, childDirectoryCount: 0 }, approximate: { coverSamples: [cover] } }
+        : { ...snapshot('', [child('套图甲', { images, cover })]), mtimeMs: sourceMtime };
+    }, (path) => `file://${path}`);
+    const { container } = renderPage({ sources: [SOURCE_A] });
+    const cards = () => [...container.querySelectorAll('.resume-card, .feed-row:not(.feed-skeleton)')];
+    await waitFor(() => expect(cards().map((card) => card.querySelector('img')?.getAttribute('src')))
+      .toEqual(['file:///A/套图甲/1.jpg', 'file:///A/套图甲/1.jpg']));
+    fireEvent(window, new Event('pav:refresh'));
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('get-directory-level-v1',
+      expect.objectContaining({ ref: { sourceId: 'src_a', relativePath: '' } }), { forceRefresh: true });
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('get-directory-level-v1',
+      expect.objectContaining({ ref: { sourceId: 'src_a', relativePath: '套图甲' } }), { forceRefresh: true });
+    expect(cards()).toHaveLength(2);
+    cards().forEach((card) => {
+      expect(card).toHaveTextContent('1 张');
+      expect(card.querySelector('img')).toHaveAttribute('src', 'file:///A/套图甲/1.jpg');
+    });
+
+    await act(async () => finishRefresh());
+    await waitFor(() => expect(cards().map((card) => card.querySelector('img')?.getAttribute('src')))
+      .toEqual(['file:///A/套图甲/0.jpg', 'file:///A/套图甲/0.jpg']));
+    cards().forEach((card) => expect(card).toHaveTextContent('2 张'));
+  });
+
   test('跨来源按修改时间合并，条数与来源都标出来', async () => {
     const now = Date.now();
     installSnapshots(({ sourceId }) => (

@@ -26,16 +26,11 @@ import useCosFavorites from './useCosFavorites';
 import useCosAutoRefresh from './useCosAutoRefresh';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
-import { minWidthForDensity, useCosDensity, useCosFit, useCosSort } from './useCosPrefs';
+import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 
 const PAGE_SIZE = 120;
-const SORT_FIELDS = [
-  { key: 'name', label: '名称' },
-  { key: 'size', label: '大小' },
-  { key: 'lastModified', label: '修改日期' }
-];
 
 const ENTRANCE = {
   characters: { label: '按角色', kind: 'cos-characters' },
@@ -67,7 +62,7 @@ export default function CosSetAlbumPage({
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
   const [fit, setFit] = useCosFit(setId);
-  const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto } = useCosFavorites();
+  const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto, favoriteNotice } = useCosFavorites();
   const manualRefreshRef = useRef(null);
   const generationRef = useRef(0);
   const loadingMoreRef = useRef(null);
@@ -390,7 +385,7 @@ export default function CosSetAlbumPage({
 
   const controls = (
     <CosHeaderControls
-      sortFields={SORT_FIELDS}
+      sortFields={COS_ALBUM_SORT_FIELDS}
       sort={sort}
       onSortChange={setSort}
       density={density}
@@ -540,7 +535,7 @@ export default function CosSetAlbumPage({
           />
         ) : null}
       </div>
-      <StatusBar>{multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张` : null)}</StatusBar>
+      <StatusBar>{favoriteNotice || multi.message || batchMessage || (multi.selectedPaths.length ? `已选 ${multi.selectedPaths.length} 张` : null)}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

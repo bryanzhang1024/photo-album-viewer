@@ -123,9 +123,16 @@ describe('FavoritesService', () => {
     const save = electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
       folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep, newest]
     }, 2);
+    const fs = require('fs');
+    fs.mkdirSync('/new/trip', { recursive: true });
     const paths = ['/new/trip/deleted.jpg', '/new/trip/legacy.jpg'];
-    const remove = FavoritesService.removeTrashedImages(paths);
-    await Promise.all([save, remove]);
+    for (const photo of paths) fs.writeFileSync(photo, 'photo');
+    const captures = await Promise.all(paths.map(async (photo) => (
+      FavoritesService.captureTrashedImageFavorites(photo, await fs.promises.stat(photo))
+    )));
+    await save;
+    for (const photo of paths) fs.unlinkSync(photo);
+    await FavoritesService.removeTrashedImages(captures.flat());
 
     const expected = { folders: [folder], albums: [album], images: [keep, newest], version: 4 };
     expect(await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES)).toMatchObject(expected);
@@ -136,8 +143,41 @@ describe('FavoritesService', () => {
       })
     );
     windowStub.webContents.send.mockClear();
-    await FavoritesService.removeTrashedImages(paths);
+    await FavoritesService.removeTrashedImages(captures.flat());
     expect(windowStub.webContents.send).not.toHaveBeenCalled();
+  });
+
+  test('trash cleanup preserves a favorite whose fingerprint belongs to an older file at the same path', async () => {
+    const fs = require('fs');
+    const photo = '/mock/replaced.jpg';
+    const record = { id: 'old-image', path: photo, size: 3 };
+    const { captureFavoriteIdentity } = require('../../../src/main/services/FavoriteIdentity');
+    fs.writeFileSync(photo, 'old');
+    const identity = await captureFavoriteIdentity('images', record);
+    expect(identity?.sha256).toBeTruthy();
+    fs.unlinkSync(photo);
+    fs.writeFileSync(photo, 'new');
+    const old = { ...record, identity };
+    const replacement = { ...record, id: 'new-image', identity: await captureFavoriteIdentity('images', record) };
+    fs.writeFileSync('/mock/userData/favorites.json', JSON.stringify({ images: [old, replacement], version: 5 }));
+
+    FavoritesService.registerIpcHandlers();
+    const capture = await FavoritesService.captureTrashedImageFavorites(photo, await fs.promises.stat(photo));
+    fs.unlinkSync(photo);
+    await FavoritesService.removeTrashedImages(capture);
+    expect((await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES)).images).toEqual([old]);
+  });
+
+  test('saving removal of one Cos set does not restore it from another set at the same path', async () => {
+    const fs = require('fs');
+    const old = { id: 'old', cosSetId: 'set-1', path: '/mock/cos' };
+    const replacement = { id: 'new', cosSetId: 'set-2', path: old.path };
+    const original = { folders: [], albums: [old, replacement], version: 3 };
+    fs.writeFileSync('/mock/userData/favorites.json', JSON.stringify(original));
+    FavoritesService.registerIpcHandlers();
+
+    const saved = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...original, albums: [old] }, 3);
+    expect(saved.data.albums).toEqual([old]);
   });
 
   test('saving favorites bumps version and broadcasts updates', async () => {
@@ -340,7 +380,7 @@ describe('FavoritesService', () => {
     expect(result.error).toContain('circular');
   });
 
-  test('favorites watcher broadcasts updates on file change', async () => {
+  test('favorites watcher publishes external restores after newer saves', async () => {
     const fs = require('fs');
     const favoritesPath = path.join('/mock/userData', 'favorites.json');
 
@@ -350,7 +390,7 @@ describe('FavoritesService', () => {
         albums: [],
         images: [],
         collections: [],
-        version: 1,
+        version: 7,
         lastModified: Date.now()
       })
     );
@@ -371,6 +411,8 @@ describe('FavoritesService', () => {
     await FavoritesService.startFavoritesWatcher();
 
     expect(electron.BrowserWindow.getAllWindows()).toHaveLength(1);
+    const save = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { albums: [] }, 7);
+    expect(save.data).toMatchObject({ version: 8, broadcastSeq: 1 });
 
     fs.writeFileSync(
       favoritesPath,
@@ -384,13 +426,19 @@ describe('FavoritesService', () => {
     );
 
     expect(typeof watchHandler).toBe('function');
-    watchHandler('change');
+    watchHandler('rename', 'favorites.json');
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     expect(windowStub.webContents.send).toHaveBeenCalledWith(
       CHANNELS.FAVORITES_UPDATED,
-      expect.objectContaining({ albums: ['fresh'] })
+      expect.objectContaining({ albums: ['fresh'], version: 2, broadcastSeq: 2 })
     );
+
+    const reload = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    expect(reload).toMatchObject({ broadcastSeq: 2, version: 2 });
+    const next = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...reload, albums: [] }, reload.version);
+    expect(next.data).toMatchObject({ broadcastSeq: 3, version: 3 });
+    expect(JSON.parse(fs.readFileSync(favoritesPath, 'utf8'))).not.toHaveProperty('broadcastSeq');
 
     FavoritesService.stopFavoritesWatcher();
     expect(watcherClose).toHaveBeenCalled();

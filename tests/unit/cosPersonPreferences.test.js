@@ -16,6 +16,88 @@ test('imports approved likes once; explicit false survives metadata refresh and 
 test('serializes concurrent likes without losing either change', async () => {
   const service = new CosPersonPreferencesService({ configPath, metadataDir }); await service.initialize(); await Promise.all([service.setLiked('coser:B', true), service.setLiked('coser:C', true)]); expect(service.getData().likedIds).toEqual(expect.arrayContaining(['coser:B', 'coser:C']));
 });
+test('a late first import serializes with pending explicit likes and keeps their decisions', async () => {
+  const identityFile = path.join(metadataDir, '人物身份.json');
+  fs.unlinkSync(identityFile);
+  let releaseWrite;
+  const holdWrite = new Promise(resolve => { releaseWrite = resolve; });
+  let writing;
+  const startedWrite = new Promise(resolve => { writing = resolve; });
+  let published;
+  const validatedPublication = new Promise(resolve => { published = resolve; });
+  const api = {
+    ...fs.promises,
+    async rename(from, to) {
+      const next = JSON.parse(await fs.promises.readFile(from, 'utf8'));
+      if (!next.imported && next.people['person:a']?.liked === false) {
+        writing();
+        await holdWrite;
+      }
+      await fs.promises.rename(from, to);
+    }
+  };
+  const service = new CosPersonPreferencesService({ configPath, metadataDir, fs: api });
+  await service.initialize();
+  await service.setLiked('person:b', true);
+  const dislike = service.setLiked('person:a', false);
+  await startedWrite;
+  fs.writeFileSync(identityFile, JSON.stringify({
+    ...identity,
+    people: [
+      ...identity.people,
+      { person_id: 'person:b', canonical_name: 'B', liked: false },
+      { person_id: 'person:c', canonical_name: 'C', liked: true }
+    ]
+  }));
+  const validate = service.validate.bind(service);
+  jest.spyOn(service, 'validate').mockImplementation((...args) => {
+    validate(...args);
+    published();
+  });
+  const importing = service.reloadMetadata();
+  await validatedPublication;
+  releaseWrite();
+  await Promise.all([dislike, importing]);
+
+  expect(service.getData()).toMatchObject({ likedIds: ['person:b', 'person:c'], error: null });
+  expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toMatchObject({
+    imported: true,
+    people: { 'person:a': { liked: false }, 'person:b': { liked: true }, 'person:c': { liked: true } }
+  });
+});
+
+test('atomic preference writes use distinct temporary filenames', async () => {
+  const temporaryNames = [];
+  const service = new CosPersonPreferencesService({
+    configPath,
+    metadataDir,
+    fs: {
+      ...fs.promises,
+      writeFile(file, ...args) {
+        temporaryNames.push(file);
+        return fs.promises.writeFile(file, ...args);
+      }
+    }
+  });
+  await service.initialize();
+  await service.setLiked('person:a', false);
+  expect(new Set(temporaryNames).size).toBe(2);
+  expect(temporaryNames.every(file => file.startsWith(`${configPath}.`) && file.endsWith('.tmp'))).toBe(true);
+});
+
+test('a metadata refresh before initialize reads existing explicit preferences before importing', async () => {
+  fs.writeFileSync(configPath, JSON.stringify({
+    version: 1, imported: false, people: { 'person:a': { liked: false }, 'person:b': { liked: true } }
+  }));
+  const service = new CosPersonPreferencesService({ configPath, metadataDir });
+
+  await service.reloadMetadata();
+
+  expect(service.getData().likedIds).toEqual(['person:b']);
+  expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toMatchObject({
+    imported: true, people: { 'person:a': { liked: false }, 'person:b': { liked: true } }
+  });
+});
 test('failed write leaves prior in-memory and persisted likes unchanged', async () => {
   const api = Object.create(fs.promises); const service = new CosPersonPreferencesService({ configPath, metadataDir, fs: api }); await service.initialize(); api.rename = async () => { throw new Error('磁盘只读'); };
   await expect(service.setLiked('person:a', false)).rejects.toThrow('磁盘只读'); expect(service.getData().likedIds).toEqual(['person:a']); expect(JSON.parse(fs.readFileSync(configPath)).people['person:a'].liked).toBe(true);
