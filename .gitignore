@@ -10,6 +10,7 @@ docs/*
 !docs/plans/
 docs/plans/*
 !docs/plans/ADR-001.md
+!docs/plans/next-steps-post-4.25.md
 !docs/superpowers/
 docs/superpowers/*
 !docs/superpowers/plans/
