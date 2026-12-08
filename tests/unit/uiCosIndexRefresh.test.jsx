@@ -99,8 +99,8 @@ test.each([
   expect(window.electronAPI.invoke).toHaveBeenCalledWith(CHANNELS.COS_REFRESH);
 });
 
-test('入库时间排序的套内换套队列在索引刷新后使用新位置', async () => {
-  const options = { coserId: 'person:a', sortBy: 'intakeAt', sortDirection: 'desc' };
+test.each(['intakeAt', 'imageCount', 'displayName', 'lastModified', null])('%s 排序的套内换套队列跟随整库与单套更新', async (sortBy) => {
+  const options = sortBy && { coserId: 'person:a', sortBy, sortDirection: 'desc' };
   let ids = ['current', 'older'];
   const emit = installApi((channel, ...args) => {
     if (channel === CHANNELS.COS_LIST_SET_IDS) return ids;
@@ -120,10 +120,47 @@ test('入库时间排序的套内换套队列在索引刷新后使用新位置',
   await act(async () => emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready' }));
 
   expect(previous).toBeEnabled();
+  ids = ['latest', 'current'];
+  await act(async () => emit(CHANNELS.COS_SET_UPDATED, { setId: 'some-other-set' }));
+  expect(screen.getByRole('button', { name: '下一套' })).toBeDisabled();
   expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.COS_LIST_SET_IDS))
-    .toEqual([[CHANNELS.COS_LIST_SET_IDS, options], [CHANNELS.COS_LIST_SET_IDS, options]]);
+    .toEqual(Array.from({ length: 3 }, () => [CHANNELS.COS_LIST_SET_IDS, options || {}]));
   await act(async () => fireEvent.click(previous));
-  expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'newer', options }));
+  expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'latest', options }));
+});
+
+test('最近添加保留离线卡片，但换套与随机使用独立的在线队列', async () => {
+  const items = [{ id: 'shown', displayName: '离线仍然展示' }, { id: 'current', displayName: '当前套图' }];
+  const recent = { sortBy: 'firstIntakeAt', sortDirection: 'desc', viewKind: 'recent' };
+  installApi((channel, id) => {
+    if (channel === CHANNELS.COS_GET_STATUS) return homeStatus(2);
+    if (channel === CHANNELS.COS_LIST_SETS) return { items };
+    if (channel === CHANNELS.COS_LIST_SET_IDS) return ['current', 'next'];
+    if (channel === CHANNELS.COS_LIST_RANDOM_SET_IDS) return ['current', 'random'];
+    if (channel === CHANNELS.COS_GET_SET) return { id, displayName: id };
+    if (channel === CHANNELS.COS_GET_SET_IMAGES) {
+      return { images: [{ path: '/cos/01.jpg', name: '01.jpg' }], totalCount: 1, hasMore: false };
+    }
+    return {};
+  });
+  const navigate = jest.fn();
+  const home = render(<CosHomePage onNavigate={navigate} />);
+  expect(await screen.findByText('离线仍然展示')).toBeVisible();
+  fireEvent.click(screen.getByText('当前套图'));
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ origin: { viewKind: 'recent' } }));
+  const [location] = navigate.mock.calls[0];
+  home.unmount();
+
+  const navigateSet = jest.fn();
+  render(<CosSetAlbumPage {...location} onNavigateSet={navigateSet} />);
+  await screen.findByText('01.jpg');
+  expect(screen.getByRole('button', { name: '上一套' })).toBeDisabled();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '下一套' })));
+  expect(navigateSet).toHaveBeenLastCalledWith(expect.objectContaining({ setId: 'next' }));
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith(CHANNELS.COS_LIST_SET_IDS, recent);
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '随机一套' })));
+  expect(navigateSet).toHaveBeenLastCalledWith(expect.objectContaining({ setId: 'random' }));
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith(CHANNELS.COS_LIST_RANDOM_SET_IDS, recent);
 });
 
 test('图库仍可浏览时，只从单一状态入口查看离线位置和故障详情', async () => {

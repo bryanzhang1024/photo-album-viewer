@@ -135,6 +135,10 @@ export default function useTabSession({ ephemeral, initialLocation }) {
     try {
       window.localStorage.setItem(TAB_SESSION_KEY, encodeSnapshot());
       dirtyTabs.current.clear();
+      if (writeFailed.current) {
+        writeFailed.current = false;
+        setSessionWriteFailed(false);
+      }
     } catch (_error) {
       if (!writeFailed.current) {
         writeFailed.current = true;

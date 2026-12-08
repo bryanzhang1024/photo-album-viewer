@@ -139,6 +139,11 @@ export default function ImageViewer({
     setPosition({ index, path: images[index]?.path });
   }, [images]);
 
+  const toggleDualPage = () => {
+    if (dual && activeRight) selectImage(activeIndex);
+    setDual(!dual);
+  };
+
   useLayoutEffect(() => {
     const pending = pendingAdvanceRef.current;
     if (pending) {
@@ -621,7 +626,7 @@ export default function ImageViewer({
   // 查看器键位：用 ref 保持最新回调，避免拖图/移动鼠标时反复重绑 window 监听。
   const keyActionsRef = useRef(null);
   keyActionsRef.current = {
-    close, go, infoOpen, copyCurrent, rotateBy, barVisible,
+    close, go, infoOpen, copyCurrent, rotateBy, barVisible, toggleDualPage,
     zoomIn, zoomOut, fitWindow, actualPixels, toggleFavorite, revealCurrent, deleteCurrent, hasSelectedInfoText,
     randomImage: async () => {
       const canLoad = hasMore && typeof onLoadMore === 'function';
@@ -701,7 +706,7 @@ export default function ImageViewer({
       } else if (lower === 'i' && !event.repeat) {
         setInfoOpen((value) => !value);
       } else if (lower === 'v' && !event.repeat) {
-        setDual((value) => !value);
+        actions.toggleDualPage();
       } else if (lower === 'f' && !event.repeat) {
         toggleWindowFullscreen();
       } else if (lower === 'e') {
@@ -877,7 +882,7 @@ export default function ImageViewer({
         <span className="viewer-sep" />
         <button className="icon-button" type="button" aria-label="旋转" title="旋转 90°（E / Q）" onClick={() => rotateBy(1)}><RotateIcon /></button>
         <button className={`icon-button${dual ? ' active' : ''}`} type="button" aria-label="双页" title="双页查看（V）" aria-pressed={dual}
-          onClick={() => setDual((value) => !value)}><DualPageIcon /></button>
+          onClick={toggleDualPage}><DualPageIcon /></button>
         <button className="icon-button" type="button" aria-label="适应窗口" title="适应窗口（⌘0）"
           onClick={() => fitWindow()}><FitIcon /></button>
         <button className="icon-button" type="button" aria-label="实际像素"

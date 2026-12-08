@@ -57,6 +57,7 @@ export default function FolderPage({
   relativePath,
   viewMode,
   onViewModeChange,
+  onSnapshotReady,
   onOpenFolder,
   onOpenRoots,
   favoriteNavigation, onOpenFavorites, onOpenOriginal,
@@ -69,7 +70,7 @@ export default function FolderPage({
   const {
     status, snapshot, items, error, reload, refreshGeneration, refreshPending,
     sourceId: snapshotSourceId, relativePath: snapshotPath
-  } = useFolderSnapshot(source, relativePath);
+  } = useFolderSnapshot(source, relativePath, onSnapshotReady);
   const breakpoint = useBreakpoint();
   const windowWidth = useWindowWidth();
   const ignoreSelectionKey = useIgnoreSelectionKey();

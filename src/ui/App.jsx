@@ -13,7 +13,7 @@ import {
   resolveDroppedFolders, subscribeSourceRoots
 } from './data/sources';
 import { getFavoritesView, getFolderView, setFavoritesView, setFolderView } from './data/prefs';
-import { recordLocation } from './data/recentLocations';
+import { recordFolderSnapshot } from './data/recentLocations';
 import RootsPage from './features/roots/RootsPage';
 import FolderPage from './features/folder/FolderPage';
 import CosHomePage from './features/cos/CosHomePage';
@@ -110,7 +110,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     const isCurrent = () => navigationScope.current === scope && scope.requestId === id;
     let target;
     try {
-      target = await resolveTarget();
+      target = await resolveTarget(isCurrent);
     } catch (error) {
       if (isCurrent()) throw error;
       return;
@@ -139,7 +139,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   };
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
   useEffect(() => {
-    if (sessionWriteFailed) showNotice('无法保存浏览会话，可继续浏览，但重启可能丢失最近的位置。');
+    const message = '无法保存浏览会话，可继续浏览，但重启可能丢失最近的位置。';
+    if (sessionWriteFailed) showNotice(message);
+    else setNotice(current => current === message ? '' : current);
   }, [sessionWriteFailed]);
   const changeFavoritesViewMode = mode => {
     setFavoritesViewOverride(mode);
@@ -200,12 +202,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     setSearchExpanded(false);
   }, [location]);
 
-  // 「接着看」：记住每个来源最近打开的文件夹。返回/前进/恢复会话都会走到这里。
-  useEffect(() => {
-    if (location.kind !== 'folder') return;
-    recordLocation(location.sourceId, location.relativePath || '');
-  }, [location]);
-
   const changeViewMode = (mode) => {
     setViewMode(mode);
     if (location.kind === 'folder' && source) {
@@ -231,14 +227,26 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }));
   };
 
-  const openFavorite = (queue, index) => requestNavigation(async () => {
-    const item = queue[index];
-    const target = await openFavoriteFolder(item.collection, item.id);
-    if (!target || (target.kind !== 'cos-set' && !target.source)) {
-      throw new Error('收藏位置暂不可用，请重试');
+  const openFavorite = (queue, startIndex, step = 0) => requestNavigation(async isCurrent => {
+    let skipped = 0;
+    for (let index = startIndex; index >= 0 && index < queue.length && isCurrent(); index += step) {
+      const item = queue[index];
+      let target;
+      try {
+        if (item) target = await openFavoriteFolder(item.collection, item.id);
+      } catch (error) {
+        if (!step) throw error;
+      }
+      if (target && (target.kind === 'cos-set' || target.source)) {
+        return { target, origin: { viewKind: 'favorites', queue, index }, name: item.name, skipped };
+      }
+      if (!step) break;
+      skipped += 1;
     }
-    return { target, origin: { viewKind: 'favorites', queue, index }, name: item.name };
-  }, ({ target, origin, name }) => {
+    if (!isCurrent()) return null;
+    throw new Error(skipped ? `沿这个方向没有可打开的收藏（已跳过 ${skipped} 项）` : '收藏位置暂不可用，请重试');
+  }, ({ target, origin, name, skipped }) => {
+    if (skipped) showNotice(`已跳过 ${skipped} 项暂不可用的收藏`);
     if (target.kind === 'cos-set') {
       navigate({ kind: 'cos-set', setId: target.setId, name, origin });
     } else {
@@ -256,7 +264,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     move: (step) => {
       const index = favoriteIndex + step;
       if (!favoriteQueue?.[index]) return;
-      openFavorite(favoriteQueue, index).catch(error => showNotice(error.message));
+      openFavorite(favoriteQueue, index, step).catch(error => showNotice(error.message));
     }
   } : null;
 
@@ -1020,7 +1028,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               selectionScope={activeTabId}
               key={`${source.sourceId}:${location.relativePath}`}
               source={source}
-              relativePath={location.relativePath}
+              relativePath={location.relativePath || ''}
+              onSnapshotReady={recordFolderSnapshot}
               viewMode={viewMode}
               onViewModeChange={changeViewMode}
               favoriteNavigation={favoriteNavigation}

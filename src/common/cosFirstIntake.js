@@ -1,4 +1,6 @@
 const SCHEMA = 'cos-first-intake/1';
+const RECENT_COS_SORT = Object.freeze({ sortBy: 'firstIntakeAt', sortDirection: 'desc' });
+const RECENT_SET_LIMIT = 200;
 
 function intakeTimestamp(date) {
   if (typeof date !== 'string') return NaN;
@@ -26,4 +28,4 @@ function readFirstIntake(ledger) {
   return dates;
 }
 
-module.exports = { SCHEMA, readFirstIntake };
+module.exports = { SCHEMA, readFirstIntake, RECENT_COS_SORT, RECENT_SET_LIMIT };

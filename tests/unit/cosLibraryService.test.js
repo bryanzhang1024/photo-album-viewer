@@ -203,6 +203,111 @@ describe('CosLibraryService', () => {
     expect(service.listSetIds(desc)).toEqual(refreshed);
   });
 
+  test('publishes intake dates and the scanned directory in the same paginated snapshot', async () => {
+    const intakePath = path.join(fixturePath, 'intake.json');
+    const writeLedger = id => fs.writeFileSync(intakePath, JSON.stringify({
+      schema: 'cos-first-intake/1', entries: [{ id, date: '2026-11-05', source: 'receipt' }]
+    }));
+    writeLedger('set-one');
+    const service = new CosLibraryService({ configPath, cachePath, intakePath });
+    await service.initialize();
+    await service.addRoot(rootPath);
+
+    const sort = { sortBy: 'firstIntakeAt', sortDirection: 'desc' };
+    const before = service.listSets(sort);
+    const nextSet = path.join(rootPath, 'new-set');
+    fs.mkdirSync(nextSet);
+    fs.writeFileSync(path.join(nextSet, 'cosset.json'), JSON.stringify({
+      schema: 'cosset/1', id: 'new-set', characters: ['新角色']
+    }));
+    writeLedger('new-set');
+
+    let during;
+    await service.refresh({ onProgress: () => { during = service.listSets(sort); } });
+    expect(during).toEqual(before);
+    expect(before.snapshotRevision).toEqual(expect.any(Number));
+    const after = service.listSets(sort);
+    expect(after.items.map(({ id }) => id)).toEqual(['new-set']);
+    expect(after.snapshotRevision).not.toBe(before.snapshotRevision);
+    for (const page of [service.listCharacters(), service.listCosers(), service.listLooks({ characterId: 'character:新角色' })]) {
+      expect(page.snapshotRevision).toBe(after.snapshotRevision);
+    }
+  });
+
+  test.each([true, false])('cache-backed startup holds the catalog together with its prior ledger (had dates: %s)', async (hadDates) => {
+    const intakePath = path.join(fixturePath, 'intake.json');
+    const writeLedger = (...ids) => fs.writeFileSync(intakePath, JSON.stringify({
+      schema: 'cos-first-intake/1', entries: ids.map((id, index) => ({
+        id, date: `2026-11-0${5 + index}`, source: 'receipt'
+      }))
+    }));
+    if (hadDates) writeLedger('set-one');
+    const service = new CosLibraryService({ configPath, cachePath, intakePath });
+    await service.initialize();
+    await service.addRoot(rootPath);
+
+    const sort = { sortBy: 'firstIntakeAt', sortDirection: 'desc' };
+    const before = service.listSets(sort).items;
+    const nextSet = path.join(rootPath, 'new-set');
+    fs.mkdirSync(nextSet);
+    fs.writeFileSync(path.join(nextSet, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: 'new-set' }));
+    if (hadDates) writeLedger('new-set');
+    else writeLedger('set-one', 'new-set');
+
+    let allowScan;
+    const scanGate = new Promise(resolve => { allowScan = resolve; });
+    const restored = new CosLibraryService({
+      configPath, cachePath, intakePath,
+      fs: { ...fs.promises, async readdir(target, options) {
+        if (target === rootPath) await scanGate;
+        return fs.promises.readdir(target, options);
+      } }
+    });
+    await restored.initialize();
+    try {
+      expect(restored.listSets(sort).items).toEqual(before);
+      expect(restored.listSets().items.map(({ id }) => id)).toEqual(['set-one']);
+      expect(restored.getSet('set-one').firstIntakeAt).toBe(hadDates ? before[0].firstIntakeAt : null);
+    } finally {
+      allowScan();
+      await restored.backgroundRefresh;
+    }
+    expect(restored.listSets(sort).items.map(({ id }) => id)).toEqual(hadDates ? ['new-set'] : ['new-set', 'set-one']);
+  });
+
+  test('recent cards include unavailable sets, while their navigation and random pools do not', async () => {
+    const online = path.join(rootPath, 'empty-set');
+    const undated = path.join(rootPath, 'undated-set');
+    const detached = path.join(fixturePath, 'detached');
+    const offline = path.join(detached, 'offline-set');
+    fs.mkdirSync(online);
+    fs.mkdirSync(undated);
+    fs.mkdirSync(offline, { recursive: true });
+    for (const [id, folder] of [['empty-set', online], ['offline-set', offline], ['undated-set', undated]]) {
+      fs.writeFileSync(path.join(folder, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id }));
+    }
+    fs.writeFileSync(path.join(offline, '01.jpg'), 'image');
+    fs.writeFileSync(path.join(undated, '01.jpg'), 'image');
+    const intakePath = path.join(fixturePath, 'intake.json');
+    fs.writeFileSync(intakePath, JSON.stringify({
+      schema: 'cos-first-intake/1',
+      entries: ['set-one', 'empty-set', 'offline-set'].map((id, index) => ({
+        id, date: `2026-11-0${index + 1}`, source: 'receipt'
+      }))
+    }));
+    const service = new CosLibraryService({ configPath, cachePath, intakePath });
+    await service.initialize();
+    await service.addRoot(rootPath);
+    await service.addRoot(detached);
+    fs.renameSync(detached, detached + '-offline');
+    await service.refresh();
+
+    const recent = { sortBy: 'firstIntakeAt', sortDirection: 'desc', viewKind: 'recent' };
+    expect(service.listSets(recent).items.map(({ id }) => id)).toEqual(['offline-set', 'empty-set', 'set-one']);
+    expect(service.listSetIds(recent)).toEqual(['set-one']);
+    expect(service.listRandomSetIds(recent)).toEqual(['set-one']);
+  });
+
   test('a dirty identity file does not prevent a cached library opening on cold start', async () => {
     const seeded = new CosLibraryService({ configPath, cachePath });
     await seeded.initialize();
@@ -657,6 +762,8 @@ describe('Cos physical copies', () => {
     const twice = path.join(roots[1], 'newer name');
     const refresh = jest.spyOn(service, 'refresh');
     const first = await service.getSetImagesPage('stable', { limit: 1 });
+    // With no usable alternate copy, a normal open can still discover a rename.
+    fs.rmSync(path.join(roots[0], 'original'), { recursive: true });
     fs.renameSync(original, renamed);
     const [normal, parallel] = await Promise.all([
       service.getSetImagesPage('stable', { limit: 1 }),
@@ -692,6 +799,23 @@ describe('Cos physical copies', () => {
     await expect(service.getSetImagesPage('stable')).resolves.toMatchObject({ success: false });
     await expect(service.getSetImagesPage('stable', { refreshIfMissing: false })).resolves.toMatchObject({ success: false });
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['disconnected', 'broken metadata'])('an automatic update tries other indexed copies when the bound copy has %s', async (failure) => {
+    const first = await service.getSetImagesPage('stable');
+    const alternatePath = path.join(roots[0], 'original');
+    fs.writeFileSync(path.join(alternatePath, 'another.jpg'), 'image');
+    await service.getSetImagesPage('stable', {
+      locationId: service.getSet('stable').locations.find(location => location.rootId === 'root-0').locationId,
+      forceRefresh: true
+    });
+    if (failure === 'disconnected') fs.renameSync(roots[1], roots[1] + '-offline');
+    else fs.writeFileSync(path.join(roots[1], 'original', 'cosset.json'), '{broken');
+    const refresh = jest.spyOn(service, 'refresh');
+
+    await expect(service.getSetImagesPage('stable', { locationId: first.locationId, refreshIfMissing: false }))
+      .resolves.toMatchObject({ success: true, albumPath: alternatePath, images: [{ name: 'another.jpg' }] });
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   test('changes only the bound copy on refresh and sends distinct set events for refresh and deletion', async () => {

@@ -411,6 +411,7 @@ test('最近添加可沿原来的顺序翻套，⌘↑ 回 Cos 总览', async ()
   const second = { ...COS_SET, id: 's2', displayName: '第二套' };
   api.mockImplementation(async (channel, payload, ...rest) => {
     if (channel === 'cos-list-sets') return { items: [COS_SET, second], total: 2 };
+    if (channel === 'cos-list-set-ids' && payload?.viewKind === 'recent') return ['s1', 's2'];
     if (channel === 'cos-get-set' && payload === 's2') return second;
     return original(channel, payload, ...rest);
   });
@@ -495,8 +496,11 @@ test('等候 Cos 翻套信息时离开并返回，旧结果仍不会覆盖当前
   const api = window.electronAPI.invoke;
   const original = api.getMockImplementation();
   let finish;
-  api.mockImplementation((channel, payload, ...args) => channel === 'cos-get-set' && payload === 's2'
-    ? new Promise(resolve => { finish = resolve; }) : original(channel, payload, ...args));
+  api.mockImplementation((channel, payload, ...args) => {
+    if (channel === 'cos-list-set-ids' && payload?.viewKind === 'recent') return Promise.resolve(['s1', 's2']);
+    if (channel === 'cos-get-set' && payload === 's2') return new Promise(resolve => { finish = resolve; });
+    return original(channel, payload, ...args);
+  });
   await renderApp();
   await screen.findByText('001.jpg');
   fireEvent.keyDown(window, { key: 'd' });

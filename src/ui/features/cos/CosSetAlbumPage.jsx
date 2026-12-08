@@ -29,9 +29,11 @@ import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
 import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
+import { RECENT_COS_SORT } from '../../../common/cosFirstIntake';
 import './cos.css';
 
 const PAGE_SIZE = 120;
+const RECENT_QUEUE = { ...RECENT_COS_SORT, viewKind: 'recent' };
 
 const ENTRANCE = {
   characters: { label: '按角色', kind: 'cos-characters' },
@@ -56,8 +58,9 @@ export default function CosSetAlbumPage({
   const [error, setError] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
   const [resolvedQueue, setResolvedQueue] = useState(null);
-  const queueKey = options && JSON.stringify(options);
-  const setIds = origin?.setIds || (resolvedQueue?.key === queueKey ? resolvedQueue.ids : []);
+  const queueOptions = origin?.viewKind === 'recent' ? RECENT_QUEUE : options || {};
+  const queueKey = origin?.viewKind === 'favorites' ? null : JSON.stringify(queueOptions);
+  const setIds = resolvedQueue?.key === queueKey ? resolvedQueue.ids : [];
   const position = favoriteNavigation?.index ?? setIds.indexOf(setId);
   const queueLength = favoriteNavigation?.count ?? setIds.length;
   const [menu, setMenu] = useState(null);
@@ -191,27 +194,29 @@ export default function CosSetAlbumPage({
   useCosAutoRefresh(onAutoRefresh, onManualRefresh, { setId });
 
   useEffect(() => {
-    if (!queueKey || origin?.setIds || origin?.viewKind === 'favorites') return undefined;
+    if (!queueKey) return undefined;
+    const query = JSON.parse(queueKey);
     let request = 0;
     const reloadQueue = async () => {
       const current = ++request;
       try {
-        const ids = await listSetIds(options);
+        const ids = await listSetIds(query);
         if (current === request) setResolvedQueue({ key: queueKey, ids: Array.isArray(ids) ? ids : [] });
       } catch {
         // Retain the last usable queue if the index is temporarily unavailable.
       }
     };
     reloadQueue();
-    const offIndex = options.sortBy === 'intakeAt' ? subscribe(CHANNELS.COS_LIBRARY_UPDATED, payload => {
+    const offIndex = subscribe(CHANNELS.COS_LIBRARY_UPDATED, payload => {
       if (isCosIndexReady(payload)) reloadQueue();
-    }) : null;
+    });
+    const offSet = subscribe(CHANNELS.COS_SET_UPDATED, reloadQueue);
     return () => {
       request++;
-      offIndex?.();
+      offIndex();
+      offSet();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queueKey, origin]);
+  }, [queueKey]);
 
   const navigateTo = useCallback(async (resolveId, targetOrigin = origin) => {
     const resolve = async () => {
@@ -234,7 +239,7 @@ export default function CosSetAlbumPage({
 
   const openRandom = () => {
     navigateTo(async () => {
-      const pool = origin?.setIds || await listRandomSetIds(options || {}).catch(() => []);
+      const pool = await listRandomSetIds(queueOptions).catch(() => []);
       if (!Array.isArray(pool)) return null;
       const candidates = pool.filter(id => id !== setId);
       return candidates[Math.floor(Math.random() * candidates.length)];

@@ -655,6 +655,35 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+test.each(['V 键', '双页按钮'])('%s 切回单页时保留已点选的右图及其操作目标', async control => {
+  const probe = prepareOrientationProbes();
+  const { container } = renderViewer();
+  const invoke = window.electronAPI.invoke;
+  invoke.mockResolvedValue({ success: true });
+  fireEvent.keyDown(window, { key: 'v' });
+  await probe.complete('1.jpg', '2.jpg');
+  fireEvent.click(container.querySelector('[data-viewer-page="right"] img'));
+  if (control === 'V 键') fireEvent.keyDown(window, { key: 'v' });
+  else {
+    fireEvent.keyDown(window, { key: 't' });
+    fireEvent.click(screen.getByRole('button', { name: '双页' }));
+  }
+
+  expect(screen.getByText(/2 \/ 3/)).toBeInTheDocument();
+  expect(screen.queryByAltText('1.jpg')).not.toBeInTheDocument();
+  fireEvent.load(screen.getByAltText('2.jpg'));
+  await act(async () => {
+    fireEvent.keyDown(window, { key: 'i' });
+    fireEvent.keyDown(window, { key: 'c', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '收藏' }));
+  });
+  expect(invoke).toHaveBeenCalledWith('get-image-metadata', IMAGES[1].path);
+  expect(invoke).toHaveBeenCalledWith('copy-image-to-clipboard', IMAGES[1].path, 'file');
+  expect(invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
+    images: [expect.objectContaining({ path: IMAGES[1].path })]
+  }), null);
+});
+
 test('双页只配对方向已确认的图片，走过单双页后可原样翻回', async () => {
   const probe = prepareOrientationProbes();
   const images = [...IMAGES, { path: '/A/a/4.jpg', name: '4.jpg' }];

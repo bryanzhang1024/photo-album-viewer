@@ -26,6 +26,47 @@ test('a rebuilt index during paging reloads the collection instead of mixing ver
   await waitFor(() => expect(screen.getByTestId('items').textContent).toBe('r2-head'));
 });
 
+test('a generic snapshot change rereads the entire loaded range and the requested next page', async () => {
+  const old = Array.from({ length: 180 }, (_, id) => ({ id }));
+  const fresh = [{ id: 'new' }, ...old.slice(0, 150)];
+  let data = old;
+  const fetcher = jest.fn(async ({ offset, limit }) => ({
+    items: data.slice(offset, offset + limit), total: data.length, snapshotRevision: data === old ? 1 : 2
+  }));
+  const { result } = renderHook(() => useCosPagedList(fetcher, {}));
+  await waitFor(() => expect(result.current.items).toHaveLength(60));
+  await act(async () => { await result.current.loadMore(); });
+  expect(result.current.items).toHaveLength(120);
+
+  data = fresh;
+  await act(async () => { await result.current.loadMore(); });
+  expect(result.current.items).toEqual(fresh);
+  expect(result.current.hasMore).toBe(false);
+  expect(fetcher).toHaveBeenLastCalledWith({ offset: 0, limit: 180 });
+});
+
+test('a capped prefix reload restarts if a second revision arrives before it finishes', async () => {
+  const old = Array.from({ length: 200 }, (_, id) => ({ id }));
+  const intermediate = [{ id: 'intermediate' }, ...old];
+  const fresh = [{ id: 'fresh' }, ...old];
+  let revision = 1;
+  const fetcher = jest.fn(async ({ offset, limit }) => {
+    if (revision === 2 && offset === 45) revision = 3;
+    const items = [old, intermediate, fresh][revision - 1];
+    return { items: items.slice(offset, offset + Math.min(limit, 45)), total: items.length, snapshotRevision: revision };
+  });
+  const { result } = renderHook(() => useCosPagedList(fetcher, {}));
+  await waitFor(() => expect(result.current.items).toHaveLength(45));
+  await act(async () => { await result.current.loadMore(); });
+  expect(result.current.items).toEqual(old.slice(0, 90));
+
+  revision = 2;
+  await act(async () => { await result.current.loadMore(); });
+  expect(result.current.items).toEqual(fresh.slice(0, 150));
+  expect(result.current.hasMore).toBe(true);
+  expect(fetcher.mock.calls.slice(2).map(([options]) => options.offset)).toEqual([90, 0, 45, 0, 45, 90, 135]);
+});
+
 test('return jump and near-bottom prefetch share one append and reach the last item', async () => {
   const width = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
   const height = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400);

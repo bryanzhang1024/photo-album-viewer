@@ -9,6 +9,7 @@ const {
 
 let mainWindow;
 const windows = new Set();
+const RETRY_URL = 'https://pav-retry.invalid/';
 
 function buildWindowUrl(startUrl, launchTarget = null) {
   if (launchTarget === null) {
@@ -158,27 +159,32 @@ function createWindow(launchTarget = null, options = {}) {
     console.log('创建窗口的URL:', finalUrl);
   }
 
-  if (isDev) {
-    console.log('开发模式: 等待开发服务器启动...');
-    waitForServer(startUrl, (err) => {
-      if (err) {
-        console.error('等待开发服务器超时:', err);
-        // 如果开发服务器超时，显示错误页面
-        newWindow.loadURL(`data:text/html,
-          <html><body style="font-family: Arial, sans-serif; padding: 20px; text-align: center;">
-            <h1>开发服务器连接失败</h1>
-            <p>请检查webpack开发服务器是否正常运行</p>
-            <p>错误: ${err.message}</p>
-            <button onclick="location.reload()" style="padding: 10px 20px; margin: 10px;">重试</button>
-          </body></html>`);
-      } else {
-        console.log('开发服务器准备就绪，加载应用...');
-        newWindow.loadURL(finalUrl);
-      }
-    });
-  } else {
-    newWindow.loadURL(finalUrl);
-  }
+  let errorPageUrl;
+  const showLoadError = (title, message) => {
+    const html = `
+      <!doctype html><html lang="zh-CN">
+        <meta charset="utf-8"><title>${title}</title>
+        <body style="font-family: Arial, sans-serif; padding: 20px; text-align: center;">
+          <h1>${title}</h1><p>${message}</p>
+          <a href="${RETRY_URL}" style="display: inline-block; padding: 10px 20px; border: 1px solid; border-radius: 4px;">重试</a>
+        </body>
+      </html>`;
+    errorPageUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+    newWindow.loadURL(errorPageUrl);
+  };
+
+  newWindow.webContents.on('will-navigate', (event, url) => {
+    if ((event.url ?? url) !== RETRY_URL) return;
+    event.preventDefault();
+    // Only this window's error page can retry its original launch URL.
+    if (errorPageUrl && newWindow.webContents.getURL() === errorPageUrl) newWindow.loadURL(finalUrl);
+  });
+
+  newWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, url, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 || url === errorPageUrl) return;
+    console.error('页面加载失败:', errorCode, errorDescription);
+    showLoadError('页面加载失败', `错误代码: ${errorCode}`);
+  });
 
   // 强制显示窗口的保险机制
   const forceShowTimer = setTimeout(() => {
@@ -191,18 +197,6 @@ function createWindow(launchTarget = null, options = {}) {
   if (typeof forceShowTimer.unref === 'function') {
     forceShowTimer.unref();
   }
-
-  // 监听加载失败事件
-  newWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
-    console.error('页面加载失败:', errorCode, errorDescription);
-    newWindow.loadURL(`data:text/html,
-      <html><body style="font-family: Arial, sans-serif; padding: 20px; text-align: center;">
-        <h1>页面加载失败</h1>
-        <p>错误代码: ${errorCode}</p>
-        <p>错误描述: ${errorDescription}</p>
-        <button onclick="location.reload()" style="padding: 10px 20px; margin: 10px;">重试</button>
-      </body></html>`);
-  });
 
   // 监听DOM就绪事件
   newWindow.webContents.on('dom-ready', () => {
@@ -223,6 +217,22 @@ function createWindow(launchTarget = null, options = {}) {
   // 如果是第一个窗口，设为mainWindow
   if (!mainWindow) {
     mainWindow = newWindow;
+  }
+
+  if (isDev) {
+    console.log('开发模式: 等待开发服务器启动...');
+    waitForServer(startUrl, (error) => {
+      if (newWindow.isDestroyed()) return;
+      if (error) {
+        console.error('等待开发服务器超时:', error);
+        showLoadError('开发服务器连接失败', '请检查 webpack 开发服务器是否正常运行');
+      } else {
+        console.log('开发服务器准备就绪，加载应用...');
+        newWindow.loadURL(finalUrl);
+      }
+    });
+  } else {
+    newWindow.loadURL(finalUrl);
   }
 
   return newWindow;

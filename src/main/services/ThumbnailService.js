@@ -850,13 +850,24 @@ class ThumbnailService {
     }
   }
 
-  async collectCacheFiles() {
+  async collectCacheFiles(onPartialError) {
     const files = [];
+    let listedDirectory = false;
+    let listingError;
     for (const directory of [this.cacheDir, path.join(this.cacheDir, FULL_PREVIEW_DIRNAME)]) {
-      const entries = await fs.promises.readdir(directory, { withFileTypes: true }).catch((error) => {
-        if (error.code === 'ENOENT') return [];
-        throw error;
-      });
+      let entries;
+      try {
+        entries = await fs.promises.readdir(directory, { withFileTypes: true });
+        listedDirectory = true;
+      } catch (error) {
+        if (error.code === 'ENOENT') {
+          if (!onPartialError || directory !== this.cacheDir || !this.cacheDirError) continue;
+          error = this.cacheDirError;
+        }
+        if (!onPartialError) throw error;
+        listingError ??= error;
+        continue;
+      }
       for (const entry of entries) {
         if (!entry.isFile() || entry.name === CLEANUP_MARKER) continue;
         const temporary = /\.(\d+)(?:\.\d+)?\.tmp(?:\.png)?$/.exec(entry.name);
@@ -864,10 +875,18 @@ class ThumbnailService {
         const file = path.join(directory, entry.name);
         const stats = await fs.promises.stat(file).catch((error) => {
           if (error.code === 'ENOENT') return null;
+          if (onPartialError) {
+            onPartialError(error);
+            return null;
+          }
           throw error;
         });
         if (stats?.isFile()) files.push({ file, stats });
       }
+    }
+    if (listingError) {
+      if (!listedDirectory) throw listingError;
+      onPartialError(listingError);
     }
     return files;
   }
@@ -926,9 +945,12 @@ class ThumbnailService {
 
   async getCacheStats() {
     try {
-      const files = await this.collectCacheFiles();
+      let readError;
+      const files = await this.collectCacheFiles((error) => { readError ??= error; });
       const size = files.reduce((total, { stats }) => total + stats.size, 0);
+      if (readError) console.warn('缩略图缓存统计不完整:', readError);
       return {
+        status: readError ? 'partial' : 'ok',
         count: files.length,
         size,
         maxSize: this.MAX_CACHE_SIZE,
@@ -936,7 +958,7 @@ class ThumbnailService {
       };
     } catch (err) {
       console.error('获取缓存统计失败:', err);
-      return { count: 0, size: 0 };
+      return { status: 'error', error: err.message };
     }
   }
 

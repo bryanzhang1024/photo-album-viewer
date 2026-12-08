@@ -127,9 +127,6 @@ const setupMainProcess = ({
   jest.doMock('../../src/main/services/SourceRootService', () => ({
     createSourceRootService
   }));
-  jest.doMock('../../src/main/services/NavigationStateCutover', () => ({
-    resetLegacyNavigationFiles: jest.fn(() => Promise.resolve({ removed: [], failed: [] }))
-  }));
 
   const metadataDir = process.env.PAV_COS_METADATA_DIR;
   process.env.PAV_COS_METADATA_DIR = require('path').join(electron.app.getPath('userData'), 'test-cos-metadata');

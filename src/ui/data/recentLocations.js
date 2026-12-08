@@ -63,6 +63,13 @@ export function recordLocation(sourceId, relativePath, at = Date.now()) {
   return writeRaw(next);
 }
 
+/** 「接着看」只认实际扫描完成的目标；错误页、占位数据及过期结果都不算打开。 */
+export function recordFolderSnapshot(sourceId, relativePath, snapshot) {
+  if (snapshot?.status !== 'ready' || snapshot.ref?.sourceId !== sourceId
+    || snapshot.ref?.relativePath !== relativePath) return false;
+  return recordLocation(sourceId, relativePath);
+}
+
 /** 只删除已确认失效的记录；异步检查期间写入的新位置不应被一并删除。 */
 export function forgetLocation(sourceId, expected = null) {
   if (typeof sourceId !== 'string' || sourceId.length === 0) return false;

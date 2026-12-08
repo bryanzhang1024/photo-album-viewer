@@ -37,6 +37,7 @@ function cleanPreferences(value, identity) {
     clean.cosSort = { field: sort.field, direction: sort.direction };
   }
   if (['folders', 'images'].includes(value?.favoriteCategory)) clean.favoriteCategory = value.favoriteCategory;
+  if (identity?.kind === 'cos-cosers' && typeof value?.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   return clean;
 }
 
@@ -59,12 +60,28 @@ function cleanMemory(value, identity, includeVariants = true) {
   return clean;
 }
 
+function encodeHistory(history, referenceQueue) {
+  const queues = new Map();
+  const historyJson = JSON.stringify(history.map(location => {
+    const origin = location.origin;
+    if (origin?.viewKind !== 'favorites' || !Array.isArray(origin.queue)) return location;
+    const { queue, ...entry } = origin;
+    const [json, queueId] = referenceQueue(queue);
+    queues.set(json, queueId);
+    return { ...location, origin: { ...entry, queueId } };
+  }));
+  return { historyJson, queues };
+}
+
 /** Cache data-only JSON per tab; dirty browsing records are grouped in one pass.
  * The caller marks mutations and clears dirty IDs only after a successful write.
- * Session format stays pav.tabs.v1, so older installations can still read it.
+ * Favorite queues are stored once per snapshot, outside the location histories.
  */
 export function createSessionSerializer() {
   const cache = new Map();
+  const queueJson = new WeakMap();
+  let previousQueues = new Map();
+  let nextQueueId = 0;
   return (tabs, activeIndex, queries, memories, dirtyTabs, preferences = new Map()) => {
     const open = new Set(tabs.map(tab => tab.id));
     for (const id of cache.keys()) if (!open.has(id)) cache.delete(id);
@@ -105,17 +122,34 @@ export function createSessionSerializer() {
         browsing.memories = browsing.memories.slice(-MAX_SCROLL_MEMORIES);
       }
     }
+    const favoriteQueues = new Map();
+    const referenceQueue = queue => {
+      let json = queueJson.get(queue);
+      if (json === undefined) {
+        json = JSON.stringify(queue);
+        queueJson.set(queue, json);
+      }
+      const id = favoriteQueues.get(json) ?? previousQueues.get(json) ?? nextQueueId++;
+      favoriteQueues.set(json, id);
+      return [json, id];
+    };
     const entries = tabs.map(tab => {
       const previous = cache.get(tab.id);
-      const historyJson = previous?.history === tab.history ? previous.historyJson : JSON.stringify(tab.history);
+      const { historyJson, queues } = previous?.history === tab.history
+        ? previous : encodeHistory(tab.history, referenceQueue);
+      for (const [queue, id] of queues) favoriteQueues.set(queue, id);
       const browsingJson = changed.has(tab.id) ? JSON.stringify(changed.get(tab.id)) : previous.browsingJson;
       const json = previous && historyJson === previous.historyJson && browsingJson === previous.browsingJson && tab.historyIndex === previous.historyIndex
         ? previous.json
         : `{"history":${historyJson},"historyIndex":${JSON.stringify(tab.historyIndex)},"browsing":${browsingJson}}`;
-      cache.set(tab.id, { history: tab.history, historyJson, historyIndex: tab.historyIndex, browsingJson, json });
+      cache.set(tab.id, { history: tab.history, historyJson, queues, historyIndex: tab.historyIndex, browsingJson, json });
       return json;
     });
-    return `{"tabs":[${entries.join(',')}],"activeIndex":${JSON.stringify(activeIndex)}}`;
+    previousQueues = favoriteQueues;
+    const table = favoriteQueues.size
+      ? `,"favoriteQueues":{${[...favoriteQueues].map(([queue, id]) => `"${id}":${queue}`).join(',')}}`
+      : '';
+    return `{"tabs":[${entries.join(',')}],"activeIndex":${JSON.stringify(activeIndex)}${table}}`;
   };
 }
 
@@ -148,10 +182,13 @@ export function loadBrowsing(saved, tabId, queries, memories, activeLocation, pr
     const previous = memories.get(key);
     const clean = cleanMemory(value, page);
     if (preferences) {
-      const { cosSort } = clean;
-      delete clean.cosSort;
-      if (cosSort && (!legacyPreferences.has(pageKey) || query === (queries[pageKey] || ''))) {
-        legacyPreferences.set(pageKey, { cosSort });
+      const legacy = legacyPreferences.get(pageKey) || {};
+      for (const field of page.kind === 'cos-cosers' ? ['cosSort', 'likedOnly'] : ['cosSort']) {
+        if (clean[field] !== undefined && (legacy[field] === undefined || query === (queries[pageKey] || ''))) {
+          legacy[field] = clean[field];
+          legacyPreferences.set(pageKey, legacy);
+        }
+        delete clean[field];
       }
     }
     if (Object.keys(clean).length) memories.set(key, { ...previous, ...clean, tabId });
@@ -190,7 +227,14 @@ export function decodeTabSnapshot(raw, createId) {
     const id = createId();
     const historyIndex = Math.max(0, Math.min(Math.trunc(Number(entry.historyIndex) || 0), entry.history.length - 1));
     loadBrowsing(entry.browsing, id, pageQueries, scrollMemories, entry.history[historyIndex], preferences);
-    const history = entry.history.map(location => {
+    const history = entry.history.map(savedLocation => {
+      let location = savedLocation;
+      if (location.origin?.viewKind === 'favorites' && Number.isSafeInteger(location.origin.queueId)) {
+        const { queueId, ...origin } = location.origin;
+        const queue = parsed.favoriteQueues?.[queueId];
+        if (Array.isArray(queue)) origin.queue = queue;
+        location = { ...location, origin };
+      }
       if (location.kind === 'folder') {
         const { siblings, ...position } = location;
         return position;

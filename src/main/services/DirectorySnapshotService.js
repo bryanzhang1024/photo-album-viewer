@@ -122,6 +122,13 @@ function createMediaEntry(name, relativePath, stats) {
   };
 }
 
+function getDirectoryMetadata(stats) {
+  const mtimeMs = Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null;
+  // ctime catches permission changes; device and inode catch replacements.
+  const version = mtimeMs === null ? null : [mtimeMs, stats.ctimeMs, stats.dev, stats.ino].join(':');
+  return { mtimeMs, version };
+}
+
 function createDirectorySnapshotService({
   fsApi = fs.promises,
   now = () => Date.now(),
@@ -169,13 +176,14 @@ function createDirectorySnapshotService({
     };
   }
 
-  async function readDirectoryMtime(absolutePath) {
+  async function readDirectoryMetadata(absolutePath) {
     try {
       const stats = await fsApi.stat(absolutePath);
-      return Number.isFinite(stats?.mtimeMs) ? stats.mtimeMs : null;
+      if (stats.isDirectory()) return getDirectoryMetadata(stats);
     } catch (_error) {
-      return null;
+      // The actual directory read below reports the filesystem error.
     }
+    return { mtimeMs: null, version: null };
   }
 
   function scanDirectorySnapshot(locator, options = {}) {
@@ -212,7 +220,13 @@ function createDirectorySnapshotService({
       if (cached.snapshot.locator.absolutePath !== parent) continue;
       const child = cached.snapshot.children.find(entry => entry.name === name);
       if (force || child?.status !== 'ready' || child.mtimeMs !== mtimeMs) {
-        snapshotCache.delete(key);
+        if (cached.snapshot.ref.relativePath === '') {
+          // Keep the other child summaries so the next home refresh doesn't
+          // have to enumerate all albums again.
+          cached.invalidatedChildren.add(name);
+        } else {
+          snapshotCache.delete(key);
+        }
       }
     }
     // 不让并发中较早读取过子目录的父快照重新写回。
@@ -224,15 +238,21 @@ function createDirectorySnapshotService({
   async function scan(locator, cacheKey, active, concurrencyLimit, forceRefresh) {
     const { sequence } = active;
     const pathApi = locator.pathFlavor === 'win32' ? path.win32 : path.posix;
-    const directoryMtimeMs = await readDirectoryMtime(locator.absolutePath);
+    const { mtimeMs: directoryMtimeMs, version: directoryVersion } = await readDirectoryMetadata(locator.absolutePath);
     const cachedBeforeRead = snapshotCache.get(cacheKey);
-    if (!forceRefresh && !active.invalidated && directoryMtimeMs !== null
-      && cachedBeforeRead?.mtimeMs === directoryMtimeMs) {
-      // 命中后挪到末尾，保持 LRU
-      snapshotCache.delete(cacheKey);
-      snapshotCache.set(cacheKey, cachedBeforeRead);
+    const isSourceRoot = locator.ref.relativePath === '';
+    const canReuseCache = !forceRefresh && !active.invalidated && directoryVersion !== null
+      && cachedBeforeRead?.version === directoryVersion;
+
+    function reuseCachedSnapshot() {
+      if (snapshotCache.get(cacheKey) === cachedBeforeRead) {
+        // 命中后挪到末尾，保持 LRU
+        snapshotCache.delete(cacheKey);
+        snapshotCache.set(cacheKey, cachedBeforeRead);
+      }
       return cachedBeforeRead.snapshot;
     }
+    if (canReuseCache && !isSourceRoot) return reuseCachedSnapshot();
 
     const schedule = createScheduler(concurrencyLimit);
     const readDirectory = (target) => schedule(() => fsApi.readdir(target, { withFileTypes: true }));
@@ -246,9 +266,6 @@ function createDirectorySnapshotService({
       && entries[0]
       && typeof entries[0].isDirectory === 'function'
     );
-    const observedAt = now();
-    const revision = makeRevision();
-
     function isSupportedMedia(name) {
       return mediaExtensions.has(pathApi.extname(name).toLowerCase());
     }
@@ -283,7 +300,7 @@ function createDirectorySnapshotService({
           name,
           relativePath,
           absolutePath,
-          mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null
+          ...getDirectoryMetadata(stats)
         };
       }
       if (!stats.isFile() || !isSupportedMedia(name)) {
@@ -397,35 +414,71 @@ function createDirectorySnapshotService({
       };
     }
 
-    let entryNames;
-    try {
-      entryNames = await readDirectory(locator.absolutePath);
-    } catch (error) {
-      if (MISSING_ERROR_CODES.has(error?.code)) {
-        invalidateParent(locator.absolutePath, pathApi, null, true);
+    async function readRootEntries() {
+      let entryNames;
+      try {
+        entryNames = await readDirectory(locator.absolutePath);
+      } catch (error) {
+        if (MISSING_ERROR_CODES.has(error?.code)) {
+          invalidateParent(locator.absolutePath, pathApi, null, true);
+        }
+        throw createUnavailableRootError(error);
       }
-      throw createUnavailableRootError(error);
+      const rootHasTypes = hasDirentTypes(entryNames);
+      const completeness = { entries: 'complete', directMedia: 'complete', children: 'complete' };
+      const directMedia = [];
+      const childCandidates = [];
+      await forEachWithConcurrency(entryNames, concurrencyLimit, async (entryOrName) => {
+        const name = rootHasTypes ? entryOrName.name : entryOrName;
+        const dirent = rootHasTypes ? entryOrName : null;
+        const entry = await inspectEntry(locator.absolutePath, locator.ref.relativePath, name, dirent);
+        if (entry.kind === 'media') directMedia.push(entry.media);
+        if (entry.kind === 'directory') childCandidates.push(entry);
+        if (entry.kind === 'skipped' || entry.kind === 'unknown') {
+          setCompletenessPartial(completeness, ROOT_COMPLETENESS_FIELDS);
+        }
+      });
+      directMedia.sort((left, right) => naturalCompare(left.relativePath, right.relativePath));
+      return { completeness, directMedia, childCandidates };
     }
-    const rootHasTypes = hasDirentTypes(entryNames);
 
-    const completeness = { entries: 'complete', directMedia: 'complete', children: 'complete' };
-    const directMedia = [];
-    const childCandidates = [];
-    await forEachWithConcurrency(entryNames, concurrencyLimit, async (entryOrName) => {
-      const name = rootHasTypes ? entryOrName.name : entryOrName;
-      const dirent = rootHasTypes ? entryOrName : null;
-      const entry = await inspectEntry(locator.absolutePath, locator.ref.relativePath, name, dirent);
-      if (entry.kind === 'media') directMedia.push(entry.media);
-      if (entry.kind === 'directory') childCandidates.push(entry);
-      if (entry.kind === 'skipped' || entry.kind === 'unknown') {
-        setCompletenessPartial(completeness, ROOT_COMPLETENESS_FIELDS);
+    const previousSnapshot = cachedBeforeRead?.snapshot;
+    const previousChildren = new Map(isSourceRoot && !forceRefresh
+      ? previousSnapshot?.children.map(child => [child.name, child])
+      : []);
+    function reusableChild(candidate) {
+      if (cachedBeforeRead?.invalidatedChildren.has(candidate.name)) return null;
+      const child = previousChildren.get(candidate.name);
+      return child?.status === 'ready' && candidate.version !== null
+        && cachedBeforeRead.childVersions.get(candidate.name) === candidate.version
+        && CHILD_COMPLETENESS_FIELDS.every(field => child.completeness[field] === 'complete')
+        ? child
+        : null;
+    }
+
+    // Finder edits inside an album don't change the source root's own mtime.
+    // Reuse the root listing and stat just its known first-level directories.
+    let rootEntries;
+    if (canReuseCache && ROOT_COMPLETENESS_FIELDS.every(field => previousSnapshot.completeness[field] === 'complete')) {
+      const childCandidates = new Array(previousSnapshot.children.length);
+      await forEachWithConcurrency(previousSnapshot.children, concurrencyLimit, async (child, index) => {
+        childCandidates[index] = await inspectEntry(locator.absolutePath, locator.ref.relativePath, child.name);
+      });
+      if (childCandidates.every(candidate => candidate.kind === 'directory')) {
+        if (!active.invalidated && childCandidates.every(reusableChild)) return reuseCachedSnapshot();
+        rootEntries = {
+          completeness: previousSnapshot.completeness,
+          directMedia: previousSnapshot.directMedia,
+          childCandidates
+        };
       }
-    });
+    }
 
-    directMedia.sort((left, right) => naturalCompare(left.relativePath, right.relativePath));
+    const observedAt = now();
+    const { completeness, directMedia, childCandidates } = rootEntries || await readRootEntries();
     const children = [];
     await forEachWithConcurrency(childCandidates, concurrencyLimit, async (candidate) => {
-      children.push(await scanChild(candidate));
+      children.push(reusableChild(candidate) || await scanChild(candidate));
     });
     children.sort((left, right) => naturalCompare(left.name, right.name));
     const facts = {
@@ -448,7 +501,7 @@ function createDirectorySnapshotService({
       name: locator.name,
       status: 'ready',
       observedAt,
-      revision,
+      revision: makeRevision(),
       completeness,
       facts,
       directMedia,
@@ -462,10 +515,13 @@ function createDirectorySnapshotService({
     invalidateParent(locator.absolutePath, pathApi, directoryMtimeMs, forceRefresh);
     const cached = snapshotCache.get(cacheKey);
     // An older scan may finish after a forced refresh of the same directory.
-    if (!active.invalidated && (directoryMtimeMs !== null || forceRefresh) && !(cached?.sequence > sequence)) {
+    if (!active.invalidated && (directoryVersion !== null || forceRefresh) && !(cached?.sequence > sequence)) {
       snapshotCache.delete(cacheKey);
-      if (directoryMtimeMs !== null) {
-        snapshotCache.set(cacheKey, { mtimeMs: directoryMtimeMs, snapshot, sequence });
+      if (directoryVersion !== null) {
+        snapshotCache.set(cacheKey, {
+          version: directoryVersion, snapshot, sequence, invalidatedChildren: new Set(),
+          childVersions: new Map(isSourceRoot ? childCandidates.map(child => [child.name, child.version]) : [])
+        });
       }
       if (snapshotCache.size > snapshotCacheLimit) {
         const oldestKey = snapshotCache.keys().next().value;

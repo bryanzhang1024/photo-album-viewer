@@ -118,6 +118,14 @@ export default function SettingsPage() {
   const disk = tab === 2 ? current?.value?.thumbnailService.disk : null;
   const cosStatus = tab === 3 ? current?.value : null;
   const readMessage = current?.failed ? '读取失败' : '读取中…';
+  let diskMessage = readMessage;
+  if (disk?.status === 'error') {
+    diskMessage = '读取失败';
+  } else if (disk) {
+    const total = `${formatBytes(disk.size)} · ${Number(disk.count).toLocaleString('zh-CN')} 项`;
+    diskMessage = disk.status !== 'partial' ? total
+      : disk.count > 0 ? `部分可读：${total}` : '部分可读，统计不完整';
+  }
   const reread = () => setReadAttempt(attempt => attempt + 1);
 
   async function runOperation(action, failure) {
@@ -223,7 +231,7 @@ export default function SettingsPage() {
             <div className="set-title">缓存</div>
             <Row label="缩略图缓存">
               <span className="set-value">
-                {disk ? `${formatBytes(disk.size)} · ${Number(disk.count).toLocaleString('zh-CN')} 项` : readMessage}
+                {diskMessage}
               </span>
             </Row>
             <Row label="清理缓存">
