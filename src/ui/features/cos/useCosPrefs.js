@@ -6,7 +6,7 @@ import { PagePreferencesContext } from '../../hooks/useScrollMemory';
 const DENSITY_KEY = 'pav.cos.density.v1';
 const SORT_KEY = (pageKey) => `pav.cos.sort.v1:${pageKey}`;
 const FIT_KEY = (setId) => `pav.cos.fit.v1:${setId}`;
-const SET_LIST_SORT_KEYS = ['sourceOrder', 'name', 'imageCount', 'lastModified'];
+const SET_LIST_SORT_KEYS = ['name', 'imageCount', 'lastModified'];
 export const COS_ALBUM_SORT_FIELDS = [
   { key: 'name', label: '名称' },
   { key: 'size', label: '大小' },
@@ -59,11 +59,12 @@ export function minWidthForDensity(density, windowWidth = Number.POSITIVE_INFINI
 }
 
 /** 排序偏好：每类页面各记一份（全部作品 / 某个署名下的套图 / 某套照片）。 */
-export function useCosSort(pageKey, field = 'name', legacyPageKey = null) {
+export function useCosSort(pageKey, legacyPageKey = null) {
   const memory = useContext(PagePreferencesContext);
   const readSort = () => {
-    if (memory?.cosSort) return memory.cosSort;
     const fields = pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
+    const fallback = { field: 'name', direction: defaultSortDirection('name') };
+    if (memory?.cosSort) return fields.includes(memory.cosSort.field) ? memory.cosSort : fallback;
     try {
       const raw = window.localStorage.getItem(SORT_KEY(pageKey)) || (legacyPageKey ? window.localStorage.getItem(SORT_KEY(legacyPageKey)) : null);
       const parsed = raw ? JSON.parse(raw) : null;
@@ -73,7 +74,7 @@ export function useCosSort(pageKey, field = 'name', legacyPageKey = null) {
     } catch (_error) {
       // 退回默认
     }
-    return { field, direction: defaultSortDirection(field) };
+    return fallback;
   };
   const [stored, setStored] = useState(() => ({ pageKey, sort: readSort() }));
   const sort = stored.pageKey === pageKey ? stored.sort : readSort();
@@ -88,7 +89,7 @@ export function useCosSort(pageKey, field = 'name', legacyPageKey = null) {
     }
   }, [pageKey, memory]);
   useEffect(() => {
-    if (memory && !memory.cosSort) {
+    if (memory && memory.cosSort !== sort) {
       memory.cosSort = sort;
       memory.onChange();
     }
@@ -121,22 +122,4 @@ export function useCosFit(setId) {
     }
   }, [setId]);
   return [fit, setFit];
-}
-
-/** Source choice belongs to the person, while scroll positions remain tab-local. */
-export function useCosSource(personId) {
-  const memory = useContext(PagePreferencesContext);
-  const key = `pav.cos.source.v1:${personId}`;
-  const [source, setSourceState] = useState(() => {
-    if (memory?.cosSource !== undefined) return memory.cosSource;
-    try { return window.localStorage.getItem(key) || ''; } catch (_) { return ''; }
-  });
-  const setSource = next => { setSourceState(next); if (memory) { memory.cosSource = next; memory.onChange?.(); } write(key, next); };
-  useEffect(() => {
-    if (memory && memory.cosSource === undefined) {
-      memory.cosSource = source;
-      memory.onChange();
-    }
-  }, [memory, source]);
-  return [source, setSource];
 }

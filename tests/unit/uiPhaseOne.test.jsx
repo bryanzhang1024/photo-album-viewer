@@ -68,15 +68,6 @@ test.each(['all', 'characters'])('%s 列表不显示署名同步错误', async (
   expect(window.electronAPI.invoke).not.toHaveBeenCalledWith('cos-get-person-state');
 });
 
-test('全未知时只在排序入口解释实际顺序', async () => {
-  installCos(null);
-  render(<CosSetListPage viewKind="cosers" entity={entity} />);
-  await screen.findByText('未知套图');
-  expect(screen.queryByText(/本来源顺序未知|顺序未知|未编号 1 套/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /排序/ }));
-  expect(screen.getByText(/暂无可用编号.*按名称/)).toBeVisible();
-});
-
 test('收藏初次加载和空态严格互斥', async () => {
   let resolve;
   const pending = new Promise(done => { resolve = done; });
@@ -96,7 +87,7 @@ test('收藏读取失败不同时显示空态或加载中', async () => {
   expect(screen.queryByText(/还没有收藏|读取中…/)).not.toBeInTheDocument();
 });
 
-test('有编号与未编号混排只保留一个分组标签', async () => {
+test('旧来源编号数据不显示卡片编号或分组标签', async () => {
   installCos(null, 1);
   const invoke = window.electronAPI.invoke.getMockImplementation();
   window.electronAPI.invoke.mockImplementation(async (channel, ...args) => {
@@ -108,8 +99,10 @@ test('有编号与未编号混排只保留一个分组标签', async () => {
     ] };
   });
   render(<CosSetListPage viewKind="cosers" entity={entity} />);
-  expect(await screen.findByText('NO.042')).toBeVisible();
-  expect(screen.getAllByText('未编号 1 套')).toHaveLength(1);
+  expect(await screen.findByText('有编号套图')).toBeVisible();
+  expect(screen.getByText('未知套图')).toBeVisible();
+  expect(screen.queryByText('NO.042')).not.toBeInTheDocument();
+  expect(screen.queryByText('未编号 1 套')).not.toBeInTheDocument();
   expect(screen.queryByText('顺序未知')).not.toBeInTheDocument();
 });
 

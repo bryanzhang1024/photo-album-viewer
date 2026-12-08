@@ -25,9 +25,13 @@ const MAX_SCROLL_VARIANTS = 16;
 
 function cleanPreferences(value) {
   const clean = {};
-  if (['sourceOrder', 'name', 'imageCount', 'lastModified', 'size'].includes(value?.cosSort?.field)
-    && ['asc', 'desc'].includes(value.cosSort.direction)) clean.cosSort = { field: value.cosSort.field, direction: value.cosSort.direction };
-  if (typeof value?.cosSource === 'string') clean.cosSource = value.cosSource;
+  const sort = value?.cosSort;
+  if (sort?.field === 'sourceOrder') {
+    clean.cosSort = { field: 'name', direction: 'asc' };
+  } else if (['name', 'imageCount', 'lastModified', 'size'].includes(sort?.field)
+    && ['asc', 'desc'].includes(sort.direction)) {
+    clean.cosSort = { field: sort.field, direction: sort.direction };
+  }
   if (['folders', 'images'].includes(value?.favoriteCategory)) clean.favoriteCategory = value.favoriteCategory;
   return clean;
 }
@@ -139,16 +143,10 @@ export function loadBrowsing(saved, tabId, queries, memories, activeLocation, pr
     const previous = memories.get(key);
     const clean = cleanMemory(value);
     if (preferences) {
-      const { cosSort, cosSource } = clean;
+      const { cosSort } = clean;
       delete clean.cosSort;
-      delete clean.cosSource;
-      if (cosSort || cosSource !== undefined) {
-        const old = legacyPreferences.get(pageKey);
-        if (!old || query === (queries[pageKey] || '')) {
-          legacyPreferences.set(pageKey, { ...old,
-            ...(cosSort ? { cosSort } : {}),
-            ...(cosSource !== undefined ? { cosSource } : {}) });
-        }
+      if (cosSort && (!legacyPreferences.has(pageKey) || query === (queries[pageKey] || ''))) {
+        legacyPreferences.set(pageKey, { cosSort });
       }
     }
     if (Object.keys(clean).length) memories.set(key, { ...previous, ...clean, tabId });
@@ -194,6 +192,10 @@ export function decodeTabSnapshot(raw, createId) {
       if (location.kind === 'cos-sets') {
         const { returnSetId, returnToken, ...position } = location;
         return position;
+      }
+      if (location.kind === 'cos-set' && location.options?.sortBy === 'sourceOrder') {
+        const { sequenceId, orderRevision, ...options } = location.options;
+        return { ...location, options: { ...options, sortBy: 'name', sortDirection: 'asc' } };
       }
       return location;
     });

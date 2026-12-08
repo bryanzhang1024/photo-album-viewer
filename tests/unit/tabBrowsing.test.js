@@ -4,13 +4,13 @@ const page = JSON.stringify(['old', location]);
 const key = JSON.stringify([page, 'query']);
 const grid = { anchor: 'image:a', top: 45, index: 1, offset: 5, count: 120 };
 
-test('存档仅含数据，重建标签身份，保留排序来源与分范围位置', () => {
+test('存档仅含数据，重建标签身份，保留排序与分范围位置，不再保存编号来源', () => {
   const value = { tabId: 'old', grid, cosSort: { field: 'imageCount', direction: 'desc' }, cosSource: 's', likedOnly: true, variants: { scope: { grid, onChange: () => {} } }, onChange: () => {}, lastReturnToken: 'temporary' };
   const tabs = ['old', 'other'].map(id => ({ id, history: [location], historyIndex: 0 }));
   const serialize = createSessionSerializer();
   const saved = JSON.parse(serialize(tabs, 0, { [page]: 'query' }, new Map([[key, value]]), new Set()));
   const browsing = saved.tabs[0].browsing;
-  const clean = { grid, cosSort: value.cosSort, cosSource: 's', likedOnly: true, variants: { scope: { grid } } };
+  const clean = { grid, cosSort: value.cosSort, likedOnly: true, variants: { scope: { grid } } };
   expect(browsing).toEqual({ version: 1, queries: [[location, 'query']], memories: [[location, 'query', clean]] });
   expect(saved.tabs[1].browsing).toEqual({ version: 1, queries: [], memories: [] });
   const queries = {}, memories = new Map();
@@ -28,8 +28,9 @@ test.each([undefined, { version: 2 }, { version: 1, queries: [null, {}, [locatio
 
 test.each([NaN, Infinity, -1])('非法数值 %s 丢弃快照，仍保留有效偏好', top => {
   const queries = {}, memories = new Map();
-  loadBrowsing({ version: 1, memories: [[location, '', { grid: { ...grid, top }, cosSource: 's' }]] }, 'new', queries, memories);
-  expect([...memories.values()][0]).toEqual({ tabId: 'new', cosSource: 's' });
+  const cosSort = { field: 'imageCount', direction: 'desc' };
+  loadBrowsing({ version: 1, memories: [[location, '', { grid: { ...grid, top }, cosSort }]] }, 'new', queries, memories);
+  expect([...memories.values()][0]).toEqual({ tabId: 'new', cosSort });
 });
 
 test('顶部留白对应的负行内偏移合法，不能丢弃顶部快照', () => {

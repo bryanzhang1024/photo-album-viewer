@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import CosEntityPage from '../../src/ui/features/cos/CosEntityPage';
+import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 test('人物置顶星标独立操作，不打开卡片；筛选向主进程请求完整置顶集合', async () => {
   window.localStorage.clear(); let liked = true;
   const invoke = jest.fn(async (channel, ...args) => {
@@ -18,9 +19,24 @@ test('人物置顶星标独立操作，不打开卡片；筛选向主进程请�
   await waitFor(() => expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-cosers' && o.likedOnly === true)).toBe(true));
 });
 
-test('来源未知区有独立分区标题，且不伪装成普通编号卡片', async () => {
-  const { default: VirtualGrid } = require('../../src/ui/components/VirtualGrid');
-  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  render(<VirtualGrid items={[{ key: 'u' }]} sectionBoundary={{ index: 0, title: '本来源顺序未知 1 套' }} renderItem={x => <span key={x.key}>未知套图</span>} />);
-  expect(screen.getByText('本来源顺序未知 1 套')).toBeInTheDocument();
+test('人物套图页保留置顶和取消置顶', async () => {
+  const person = { id: 'person:a', name: 'A' };
+  const invoke = jest.fn(async (channel, id, liked) => {
+    if (channel === 'cos-get-person-state') return { likedIds: [] };
+    if (channel === 'cos-set-person-liked') return { likedIds: liked ? [id] : [] };
+    if (channel === 'cos-list-sets') return { items: [], total: 0 };
+    return null;
+  });
+  window.electronAPI = { invoke };
+  render(<CosSetListPage viewKind="cosers" entity={person} />);
+  await screen.findByText('还没有套图');
+
+  fireEvent.click(screen.getByRole('button', { name: '置顶人物' }));
+  const pinned = await screen.findByRole('button', { name: '已置顶' });
+  expect(pinned).toHaveAttribute('aria-pressed', 'true');
+  expect(invoke).toHaveBeenCalledWith('cos-set-person-liked', person.id, true);
+
+  fireEvent.click(pinned);
+  expect(await screen.findByRole('button', { name: '置顶人物' })).toHaveAttribute('aria-pressed', 'false');
+  expect(invoke).toHaveBeenCalledWith('cos-set-person-liked', person.id, false);
 });

@@ -63,7 +63,7 @@ export default function CosSetAlbumPage({
   const [menu, setMenu] = useState(null);
   const [batchMessage, setBatchMessage] = useState('');
 
-  const [sort, setSort] = useCosSort(`set:${setId}`, 'name');
+  const [sort, setSort] = useCosSort(`set:${setId}`);
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
