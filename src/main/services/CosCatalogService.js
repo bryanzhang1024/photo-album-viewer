@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { RECENT_COS_SORT, RECENT_SET_LIMIT } = require('../../common/cosFirstIntake');
 const { SUPPORTED_FORMATS } = require('./FileSystemService');
 
 const MIXED_LOOK_ID = 'look:__mixed__';
@@ -708,7 +709,10 @@ class CosCatalogService {
 
   listSetIds(options = {}) {
     // Navigation skips unavailable sets; return anchors use the complete displayed order.
-    return this.orderedSets(options, this.matchingNavigationSets(options)).filter(record => options.includeUnavailable === true
+    const records = options.viewKind === 'recent'
+      ? this.orderedSets(RECENT_COS_SORT).slice(0, RECENT_SET_LIMIT)
+      : this.orderedSets(options, this.matchingNavigationSets(options));
+    return records.filter(record => options.includeUnavailable === true
       || record.status === 'online' && record.imageCount > 0).map(record => record.id);
   }
 
@@ -742,6 +746,7 @@ class CosCatalogService {
   }
 
   listRandomSetIds(options = {}) {
+    if (options.viewKind === 'recent') return this.listSetIds({ viewKind: 'recent' }).sort();
     return this.matchingNavigationSets(options)
       .filter(record => record.status === 'online' && record.imageCount > 0)
       .map(record => record.id)

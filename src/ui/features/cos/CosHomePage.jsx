@@ -12,6 +12,7 @@ import { confirmAction } from '../../data/dialog';
 import useCosFavorites from './useCosFavorites';
 import { isCosIndexReady } from './useCosAutoRefresh';
 import { RotateIcon } from '../../icons';
+import { RECENT_COS_SORT, RECENT_SET_LIMIT } from '../../../common/cosFirstIntake';
 import './cos.css';
 
 function BigCard({ title, count, coverMediaId, onClick }) {
@@ -163,7 +164,7 @@ export default function CosHomePage({ onNavigate }) {
   useEffect(() => {
     if (!status) return undefined;
     let alive = true;
-    listSets({ sortBy: 'firstIntakeAt', sortDirection: 'desc', limit: 200 })
+    listSets({ ...RECENT_COS_SORT, limit: RECENT_SET_LIMIT })
       .then((result) => {
         if (alive) setRecent(result.items || []);
       })
@@ -298,7 +299,7 @@ export default function CosHomePage({ onNavigate }) {
                     onToggleFavorite={entry ? () => toggleAlbum(entry) : undefined}
                     onClick={() => onNavigate?.({
                       kind: 'cos-set', setId: card.payload.id, name: card.name,
-                      origin: { viewKind: 'recent', setIds: recent.map(set => set.id) }
+                      origin: { viewKind: 'recent' }
                     })}
                   />
                 );

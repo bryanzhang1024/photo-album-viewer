@@ -4,6 +4,39 @@ const page = JSON.stringify(['old', location]);
 const key = JSON.stringify([page, 'query']);
 const grid = { anchor: 'image:a', top: 45, index: 1, offset: 5, count: 120 };
 
+test('跨标签与历史的相同收藏队列只写一次，并兼容内联队列', () => {
+  const queue = ['first', 'second'].map(id => ({ collection: 'albums', id, name: id }));
+  const history = queue.map(({ id }, index) => ({
+    kind: 'cos-set', setId: id, origin: { viewKind: 'favorites', queue: [...queue], index }
+  }));
+  const tabs = ['old', 'other'].map(id => ({ id, history, historyIndex: 1 }));
+  const serialize = createSessionSerializer();
+  const raw = serialize(tabs, 1, {}, new Map(), new Set());
+  expect(raw.match(/"collection":"albums"/g)).toHaveLength(2);
+  const restored = decodeTabSnapshot(raw, () => 'new');
+  expect(restored.tabs.map(tab => tab.history)).toEqual([history, history]);
+  expect(restored.tabs[0].history[0].origin.queue).toBe(restored.tabs[1].history[1].origin.queue);
+  expect(decodeTabSnapshot(JSON.stringify(tabs), () => 'legacy').tabs[0].history).toEqual(history);
+  expect(serialize(tabs.slice(1), 0, {}, new Map(), new Set())).toContain('"queueId"');
+  expect(serialize([{ id: 'other', history: [location], historyIndex: 0 }], 0, {}, new Map(), new Set()))
+    .not.toContain('"favoriteQueues"');
+});
+
+test('旧署名会话用当前搜索词的筛选迁移到页面偏好，保留各搜索词的滚动记录', () => {
+  const person = { kind: 'cos-cosers' };
+  const scoped = { 'people:true': { grid } };
+  const restored = decodeTabSnapshot(JSON.stringify({ tabs: [{
+    history: [person], browsing: {
+      version: 1,
+      queries: [[person, 'A']],
+      memories: [[person, 'A', { likedOnly: true, variants: scoped }], [person, '', { likedOnly: false }]]
+    }
+  }] }), () => 'new');
+  const pageKey = JSON.stringify(['new', person]);
+  expect(restored.preferences.get(pageKey)).toEqual({ likedOnly: true });
+  expect(restored.scrollMemories.get(JSON.stringify([pageKey, 'A']))).toEqual({ tabId: 'new', variants: scoped });
+});
+
 test('存档仅含数据，重建标签身份，保留排序与分范围位置，不再保存编号来源', () => {
   const value = { tabId: 'old', grid, cosSort: { field: 'imageCount', direction: 'desc' }, cosSource: 's', likedOnly: true, variants: { scope: { grid, onChange: () => {} } }, onChange: () => {}, lastReturnToken: 'temporary' };
   const tabs = ['old', 'other'].map(id => ({ id, history: [location], historyIndex: 0 }));

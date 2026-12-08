@@ -181,6 +181,9 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       (data?.[collection] || []).map((item) => ({ item, collection, key: favoriteKey({ collection, id: item.id || item.path }) })));
     return items.sort((left, right) => compare(folderSortKey, left.item, right.item));
   }, [data, folderSortKey, sortDir]);
+  const folderQueue = useMemo(() => folders.map(({ item, collection }) => ({
+    collection, id: item.id, name: item.name
+  })), [folders]);
 
   const images = useMemo(
     () => (data?.images || []).slice().sort((left, right) => compare(imageSortKey, left, right)),
@@ -283,9 +286,8 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
   async function openFolder(item, collection) {
     setLocationNotice('');
     try {
-      const queue = folders.map(({ item, collection }) => ({ collection, id: item.id, name: item.name }));
       const index = folders.findIndex(row => row.item === item && row.collection === collection);
-      await onOpenFolder?.(item, collection, queue, index);
+      await onOpenFolder?.(item, collection, folderQueue, index);
     } catch (reason) {
       if (locationOf(item, collection)?.status === 'missing') {
         openRepair({ collection, id: item.id });

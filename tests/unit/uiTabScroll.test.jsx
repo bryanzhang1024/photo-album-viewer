@@ -26,6 +26,12 @@ function installMock(locations) {
       return { images: images.slice(pageOptions.offset, pageOptions.offset + Math.min(pageOptions.limit, photoCap)), totalCount: photoTotal, hasMore: pageOptions.offset + Math.min(pageOptions.limit, photoCap) < photoTotal };
     }
     if (channel === 'cos-list-sets') return { items: sets.slice(payload.offset, payload.offset + Math.min(payload.limit, pageCap)), total: sets.length };
+    if (channel === 'cos-list-cosers') {
+      const items = sets.slice(payload.offset, payload.offset + payload.limit).map((set) => ({
+        id: set.id, name: `${payload.query || '署名'} ${set.displayName}`, setCount: 2, liked: payload.likedOnly
+      }));
+      return { items, total: sets.length, likedCount: sets.length };
+    }
     return { ok: true, data: {} };
   });
   window.electronAPI = { invoke, platform: 'darwin' };
@@ -90,6 +96,35 @@ test('不同目录切走再回来，列表位置与对应可见行一起恢复',
   expect(viewport().querySelector('[data-key="image:A/052.jpg"]')).toBeTruthy();
   await switchTab(1, '文件列表');
   expect(viewport().scrollTop).toBe(3400);
+});
+
+test('署名的滚动位置按筛选和搜索词分别恢复', async () => {
+  installMock([{ kind: 'cos-cosers' }]);
+  render(<App />);
+  await ready();
+  scroll(1000);
+  fireEvent.click(screen.getByRole('button', { name: /^已置顶 \d/ }));
+  await ready();
+  expect(viewport().scrollTop).toBe(0);
+  scroll(1700);
+
+  if (!screen.queryByRole('searchbox')) fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'Alice' } });
+  await ready();
+  expect(viewport().scrollTop).toBe(0);
+  scroll(2300);
+
+  fireEvent.change(search, { target: { value: '' } });
+  await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1700));
+  fireEvent.click(screen.getByRole('button', { name: '全部' }));
+  await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1000));
+  fireEvent.click(screen.getByRole('button', { name: /^已置顶 \d/ }));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Alice' } });
+  await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(2300));
 });
 
 test.each([Infinity, 60])('COS 多页恢复，服务端每次最多 %s 条', async (cap) => {
@@ -323,6 +358,21 @@ test('连续切标签合并保存，落盘的是最终标签与各标签最后�
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('会话写入恢复后立即清除上一次的保存失败提示', async () => {
+  installMock([folder()]);
+  render(<App />);
+  await ready();
+  const writer = jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  try {
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    expect(screen.getByText(/无法保存浏览会话/)).toBeVisible();
+  } finally {
+    writer.mockRestore();
+  }
+  act(() => window.dispatchEvent(new Event('pagehide')));
+  expect(screen.queryByText(/无法保存浏览会话/)).not.toBeInTheDocument();
 });
 
 test('合并保存尚未执行就退出时，仍保存最新搜索、标签和真实滚动位置', async () => {

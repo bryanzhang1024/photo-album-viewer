@@ -579,6 +579,57 @@ describe('DirectorySnapshotService', () => {
     expect(updated.mtimeMs).toBe(OBSERVED_AT);
   });
 
+  test('来源根自身 mtime 不变时，只复核首层目录并重扫变动的相册', async () => {
+    const directories = new Map([
+      ['/photos', ['changed', 'unchanged']],
+      ['/photos/changed', ['old.jpg']],
+      ['/photos/unchanged', ['cover.jpg', 'nested']]
+    ]);
+    const stats = new Map([
+      ['/photos', createStats('directory')],
+      ['/photos/changed', createStats('directory', { mtimeMs: 100 })],
+      ['/photos/changed/old.jpg', createStats('file')],
+      ['/photos/unchanged', createStats('directory', { mtimeMs: 100 })],
+      ['/photos/unchanged/cover.jpg', createStats('file')],
+      ['/photos/unchanged/nested', createStats('directory')]
+    ]);
+    const io = createMappedFs({ directories, stats });
+    const readdir = jest.fn(io.readdir);
+    const service = loadService({ fsApi: { ...io, readdir } });
+    const root = resolveRoot(service);
+    const initial = await service.scanDirectorySnapshot(root);
+
+    readdir.mockClear();
+    directories.set('/photos/changed', ['new.jpg', 'new2.jpg']);
+    stats.set('/photos/changed', createStats('directory', { mtimeMs: 200 }));
+    stats.set('/photos/changed/new.jpg', createStats('file'));
+    stats.set('/photos/changed/new2.jpg', createStats('file'));
+    const updated = await service.scanDirectorySnapshot(root);
+
+    expect(updated.mtimeMs).toBe(initial.mtimeMs);
+    expect(readdir.mock.calls.map(([target]) => target)).toEqual(['/photos/changed']);
+    expect(updated.children[0]).toMatchObject({
+      mtimeMs: 200,
+      facts: { directMediaCount: 2 },
+      approximate: { coverSamples: ['changed/new.jpg', 'changed/new2.jpg'] }
+    });
+    expect(updated.children[1]).toBe(initial.children[1]);
+    await expect(service.scanDirectorySnapshot(root)).resolves.toBe(updated);
+    expect(readdir).toHaveBeenCalledTimes(1);
+  });
+
+  test('权限变更即使不修改 mtime，也不能把旧缓存当成成功读取', async () => {
+    const directories = new Map([['/photos', []]]);
+    const stats = new Map([['/photos', createStats('directory', { ctimeMs: 100 })]]);
+    const service = loadService({ fsApi: createMappedFs({ directories, stats }) });
+    const root = resolveRoot(service);
+    await expect(service.scanDirectorySnapshot(root)).resolves.toMatchObject({ status: 'ready' });
+
+    directories.set('/photos', createIoError('EACCES'));
+    stats.set('/photos', createStats('directory', { ctimeMs: 200 }));
+    await expect(service.scanDirectorySnapshot(root)).rejects.toMatchObject({ code: 'EACCES' });
+  });
+
   test('较早开始的父目录扫描不能把子目录刷新前的卡片写回缓存', async () => {
     const childPath = '/photos/album';
     const directories = new Map([['/photos', ['album']], [childPath, ['old.jpg']]]);

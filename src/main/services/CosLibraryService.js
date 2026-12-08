@@ -66,6 +66,17 @@ function rootIdForPath(rootPath) {
   return `root:${crypto.createHash('sha1').update(rootPath).digest('hex')}`;
 }
 
+function cachedIntakeSnapshot(cache) {
+  if (!cache || ![1, 2].includes(cache.version) || !Object.hasOwn(cache, 'firstIntake')) return null;
+  try {
+    const ledger = cache.firstIntake;
+    return { dates: ledger === null ? new Map() : readFirstIntake(ledger), ledger, error: null };
+  } catch {
+    // A damaged cache cannot supply reliable dates.
+    return null;
+  }
+}
+
 class CosLibraryService {
   constructor(options = {}) {
     if (!options.configPath || !options.cachePath) {
@@ -76,7 +87,7 @@ class CosLibraryService {
     this.cachePath = options.cachePath;
     this.intakePath = options.intakePath;
     this.autoIntakePath = options.autoIntakePath;
-    this.intakeDates = new Map();
+    this.intake = { dates: new Map(), ledger: null, error: null };
     this.fs = options.fs || fs.promises;
     this.now = options.now || Date.now;
     this.catalog = options.catalog || new CosCatalogService({ fs: this.fs });
@@ -108,29 +119,19 @@ class CosLibraryService {
     try { return await this.initializing; } finally { this.initializing = null; }
   }
 
-  async reloadIntake(fallback) {
-    if (!this.intakePath) return;
+  async readIntake() {
+    if (!this.intakePath) return this.intake;
     try {
       const ledger = await readJson(this.fs, this.intakePath);
       if (!ledger) throw new Error('找不到首次入库清单');
-      this.intakeDates = readFirstIntake(ledger);
-      this.intakeLedger = ledger;
-      this.intakeError = null;
+      return { dates: readFirstIntake(ledger), ledger, error: null };
     } catch (error) {
-      if (!this.intakeLedger && fallback) {
-        try {
-          this.intakeDates = readFirstIntake(fallback);
-          this.intakeLedger = fallback;
-        } catch {
-          // A damaged cache cannot supply reliable dates.
-        }
-      }
-      this.intakeError = this.intakeLedger
+      const message = this.intake.ledger
         ? '首次入库清单未更新，正在使用上次成功读取的记录'
         : '首次入库清单不可用';
-      console.warn('[Cos]', this.intakeError, error.message);
+      console.warn('[Cos]', message, error.message);
+      return { ...this.intake, error: message };
     }
-    this.applyIntakeDates();
   }
 
   async loadAutoIntake() {
@@ -153,21 +154,14 @@ class CosLibraryService {
     }
   }
 
-  applyIntakeDates() {
-    this.catalog.firstIntakeDates = new Map([
-      ...Object.entries(this.autoIntake?.discoveredAt || {}), ...this.intakeDates
-    ]);
-    this.catalog.clearSetListCache();
-  }
-
-  async recordAutoIntake(previousIds, hasInventory) {
-    if (!this.autoIntake || !hasInventory) return;
+  recordAutoIntake(inventoryIds, confirmedDates) {
+    if (!this.autoIntake) return;
     const { baselineInitialized, knownIds, discoveredAt } = this.autoIntake;
     const known = new Set(knownIds);
     const discovered = new Map(Object.entries(discoveredAt));
     const seenAt = this.now();
-    for (const id of [...previousIds, ...this.catalog.sets.keys()]) {
-      if (baselineInitialized && !known.has(id) && !this.intakeDates.has(id) && !discovered.has(id)) {
+    for (const id of inventoryIds) {
+      if (baselineInitialized && !known.has(id) && !confirmedDates.has(id) && !discovered.has(id)) {
         discovered.set(id, seenAt);
       }
       known.add(id);
@@ -177,8 +171,10 @@ class CosLibraryService {
         version: 1, baselineInitialized: true, knownIds: [...known], discoveredAt: Object.fromEntries(discovered)
       };
       this.autoIntakeDirty = true;
-      this.applyIntakeDates();
     }
+  }
+
+  async saveAutoIntake() {
     if (this.autoIntakeDirty) {
       try {
         await writeJsonAtomic(this.fs, this.autoIntakePath, this.autoIntake, { pretty: false });
@@ -267,9 +263,14 @@ class CosLibraryService {
     }
     await this.updateRootStatuses();
 
+    const hasOnlineRoot = this.roots.some(root => root.status === 'online');
     const cache = await readJson(this.fs, this.cachePath).catch(() => null);
     await this.loadAutoIntake();
-    await this.reloadIntake(cache?.firstIntake);
+    const cachedIntake = this.intakePath ? cachedIntakeSnapshot(cache) : null;
+    if (cachedIntake) this.intake = cachedIntake;
+    // An online startup serves the previous snapshot until its background scan completes.
+    // Offline startup and older caches without dates can still use the current ledger.
+    if (!hasOnlineRoot || !cachedIntake) this.intake = await this.readIntake();
     if (cache && [1, 2].includes(cache.version)) {
       if (cache.rootCatalogs && typeof cache.rootCatalogs === 'object' && !Array.isArray(cache.rootCatalogs)) {
         for (const root of this.roots) {
@@ -278,14 +279,16 @@ class CosLibraryService {
       } else if (Array.isArray(cache.catalog?.sets)) {
         await this.migrateSharedCache(cache);
       }
-      this.rebuildCatalog();
+      this.publishCatalog(this.buildCatalog());
       this.lastIndexedAt = cache.createdAt || null;
       this.cached = this.rootCatalogs.size > 0;
     }
     await this.loadPersonData({ initial: true });
-    const hasOnlineRoot = this.roots.some(root => root.status === 'online');
     // An offline cache can seed an initial baseline, but a later cache-only open is not a scan.
-    if (!hasOnlineRoot && !this.autoIntake?.baselineInitialized) await this.recordAutoIntake([], this.cached);
+    if (!hasOnlineRoot && !this.autoIntake?.baselineInitialized && this.cached) {
+      this.recordAutoIntake(this.catalog.sets.keys(), this.intake.dates);
+      await this.saveAutoIntake();
+    }
     this.initialized = true;
     if (hasOnlineRoot) {
       this.backgroundRefresh = this.refresh().catch(() => {}).finally(() => {
@@ -330,8 +333,8 @@ class CosLibraryService {
     for (const listener of this.listeners) listener({ type, payload });
   }
 
-  async updateRootStatuses() {
-    await Promise.all(this.roots.map(async (root) => {
+  async updateRootStatuses(roots = this.roots) {
+    await Promise.all(roots.map(async (root) => {
       root.readError = null;
       try {
         const stats = await this.fs.stat(root.path);
@@ -392,7 +395,7 @@ class CosLibraryService {
       while (this.refreshing) await this.refreshing.catch(() => {});
       this.roots = roots;
       this.rootCatalogs.delete(rootId);
-      this.rebuildCatalog();
+      this.publishCatalog(this.buildCatalog());
       if (this.roots.length === 0) {
         this.catalog.reset();
         this.summary = { ...EMPTY_SUMMARY };
@@ -430,13 +433,15 @@ class CosLibraryService {
   async refreshOnce(options = {}) {
     await this.loadPersonData();
     await this.loadAutoIntake();
-    await this.reloadIntake();
+    const intake = await this.readIntake();
     const needsBaseline = this.autoIntake && !this.autoIntake.baselineInitialized;
     const baselineIds = needsBaseline ? [...this.catalog.sets.keys()] : [];
-    await this.updateRootStatuses();
+    const roots = this.roots.map(root => ({ ...root }));
+    const rootCatalogs = new Map(this.rootCatalogs);
+    await this.updateRootStatuses(roots);
     let refreshed = 0;
     const failures = [];
-    for (const root of this.roots) {
+    for (const root of roots) {
       if (root.status !== 'online') {
         if (root.readError) failures.push(root.readError);
         continue;
@@ -457,11 +462,11 @@ class CosLibraryService {
         continue;
       }
       root.cacheError = null;
-      if (errors.length && this.rootCatalogs.has(root.id)) {
+      if (errors.length && rootCatalogs.has(root.id)) {
         failures.push(...errors);
         // 仅个别子目录损坏：保留受损子目录的旧记录，其余健康套图正常更新。
         const failedRelPaths = new Set(errors.map((item) => item.relativePath).filter(Boolean));
-        const previousSnapshot = this.rootCatalogs.get(root.id);
+        const previousSnapshot = rootCatalogs.get(root.id);
         const mergedSnapshot = next.exportSnapshot();
         // Retain failed *locations*, not all locations of a logical set with one failed copy.
         const previous = new CosCatalogService({ fs: this.fs });
@@ -470,18 +475,26 @@ class CosLibraryService {
           const failed = record.locations.filter(location => failedRelPaths.has(location.relativePath));
           if (failed.length) mergedSnapshot.sets.push(previous.exportSet(record, failed));
         }
-        this.rootCatalogs.set(root.id, mergedSnapshot);
+        rootCatalogs.set(root.id, mergedSnapshot);
         refreshed += 1;
         continue;
       }
-      this.rootCatalogs.set(root.id, next.exportSnapshot());
+      rootCatalogs.set(root.id, next.exportSnapshot());
       refreshed += 1;
     }
-    this.pruneDeletedMedia(this.refreshDeletes || []);
-    this.rebuildCatalog();
+    this.pruneDeletedMedia(this.refreshDeletes || [], roots, rootCatalogs);
+    const catalog = this.buildCatalog(roots, rootCatalogs);
+    if (refreshed > 0 || (needsBaseline && rootCatalogs.size)) {
+      this.recordAutoIntake([...baselineIds, ...catalog.sets.keys()], intake.dates);
+    }
+    // Readers must see the old catalog and dates until the replacement is complete.
+    this.roots = roots;
+    this.rootCatalogs = rootCatalogs;
+    this.intake = intake;
+    this.publishCatalog(catalog);
     if (refreshed) this.lastIndexedAt = this.now();
-    this.cached = this.rootCatalogs.size > 0;
-    await this.recordAutoIntake(baselineIds, refreshed > 0 || (needsBaseline && this.cached));
+    this.cached = rootCatalogs.size > 0;
+    await this.saveAutoIntake();
     let revision;
     do {
       revision = this.revision;
@@ -496,18 +509,18 @@ class CosLibraryService {
     };
   }
 
-  rebuildCatalog() {
+  buildCatalog(roots = this.roots, rootCatalogs = this.rootCatalogs) {
     const next = new CosCatalogService({ fs: this.fs });
     // Prefer online locations; keep each root's independent media snapshot on disk.
-    const ordered = [...this.roots].sort((a,b) => Number(b.status === 'online') - Number(a.status === 'online'));
+    const ordered = [...roots].sort((a,b) => Number(b.status === 'online') - Number(a.status === 'online'));
     for (const root of ordered) {
-      if (!this.rootCatalogs.has(root.id)) continue;
-      const snapshot = this.rootCatalogs.get(root.id);
+      if (!rootCatalogs.has(root.id)) continue;
+      const snapshot = rootCatalogs.get(root.id);
       const part = new CosCatalogService({ fs: this.fs });
       try {
         part.importSnapshot(snapshot, [root], { rootId: root.id });
       } catch {
-        this.rootCatalogs.delete(root.id);
+        rootCatalogs.delete(root.id);
         root.cacheError = this.catalog.makeError(root.id, '', {
           code: 'INVALID_ROOT_CACHE', message: '该 Cos 位置的缓存已损坏，将在磁盘可用时重建'
         });
@@ -516,10 +529,16 @@ class CosLibraryService {
       for (const record of part.sets.values()) next.ingestRecord(record);
       next.errors.push(...part.getErrors());
     }
-    if (this.people) this.applyPersonData(next);
-    this.catalog = next;
-    this.applyIntakeDates();
-    this.summary = { ...EMPTY_SUMMARY, ...next.getSummary() };
+    return next;
+  }
+
+  publishCatalog(catalog) {
+    if (this.people) this.applyPersonData(catalog);
+    catalog.firstIntakeDates = new Map([
+      ...Object.entries(this.autoIntake?.discoveredAt || {}), ...this.intake.dates
+    ]);
+    this.catalog = catalog;
+    this.summary = { ...EMPTY_SUMMARY, ...catalog.getSummary() };
     this.revision += 1;
   }
 
@@ -533,7 +552,7 @@ class CosLibraryService {
   async saveCache() {
     await writeJsonAtomic(this.fs, this.cachePath, {
       version: 2,
-      ...(this.intakeLedger ? { firstIntake: this.intakeLedger } : {}),
+      firstIntake: this.intake.ledger,
       rootCatalogs: Object.fromEntries(this.rootCatalogs),
       createdAt: this.lastIndexedAt,
       summary: this.summary
@@ -578,7 +597,7 @@ class CosLibraryService {
       refreshing,
       configError: this.configError,
       refreshError: this.refreshError || null,
-      intakeError: this.intakeError || null,
+      intakeError: this.intake.error,
       revision: this.revision,
       facets: this.catalog.getFacets(),
       errors: [...this.catalog.getErrors(), ...rootReadErrors]
@@ -621,20 +640,23 @@ class CosLibraryService {
   }
 
   listCharacters(options) {
-    return this.catalog.listCharacters(options);
+    return { ...this.catalog.listCharacters(options), snapshotRevision: this.revision };
   }
 
   listLooks(options) {
-    return this.catalog.listLooks(options);
+    return { ...this.catalog.listLooks(options), snapshotRevision: this.revision };
   }
 
   listCosers(options) {
-    return this.catalog.listCosers(options);
+    return { ...this.catalog.listCosers(options), snapshotRevision: this.revision };
   }
 
   listSets(options) {
     const result = this.catalog.listSets(options);
-    return { ...result, revision: this.revision, items: result.items.map(item => this.withFavoriteTargets(item)) };
+    return {
+      ...result, revision: this.revision, snapshotRevision: this.revision,
+      items: result.items.map(item => this.withFavoriteTargets(item))
+    };
   }
 
   listSetIds(options) {
@@ -677,29 +699,37 @@ class CosLibraryService {
   }
 
   async findSetAlbumLocation(setId, { locationId, refreshIfMissing = true, preferNonempty = false } = {}) {
-    const indexed = () => {
-      const bound = this.catalog.getLocation(setId, locationId);
-      const preferred = this.catalog.getLocation(setId);
-      if (preferNonempty && bound?.media.length === 0 && preferred?.media.length) return preferred;
-      return bound || preferred;
-    };
-    const validate = async (location) => {
-      if (location?.status !== 'online') return null;
-      try {
-        const metadata = JSON.parse(await this.fs.readFile(path.join(location.albumPath, 'cosset.json'), 'utf8'));
-        return metadata.schema === 'cosset/1' && metadata.id?.trim() === setId ? location : null;
-      } catch { return null; }
+    const findAvailableCopy = async (catalog) => {
+      const bound = catalog.getLocation(setId, locationId);
+      const preferred = catalog.getLocation(setId);
+      const copies = catalog.sets.get(setId)?.locations || [];
+      const ordered = new Set([
+        preferNonempty && !bound?.media.length ? preferred : bound,
+        preferred,
+        ...copies.filter(copy => copy.media.length > 0),
+        ...(preferNonempty ? [bound] : []),
+        ...copies
+      ]);
+      for (const copy of ordered) {
+        if (copy?.status !== 'online') continue;
+        try {
+          const metadata = JSON.parse(await this.fs.readFile(path.join(copy.albumPath, 'cosset.json'), 'utf8'));
+          if (metadata?.schema === 'cosset/1' && metadata.id?.trim() === setId) return copy;
+        } catch {
+          // The indexed disk may have disconnected, or this copy's metadata may be damaged.
+        }
+      }
+      return null;
     };
 
     const catalog = this.catalog;
-    const current = await validate(indexed());
+    const current = await findAvailableCopy(catalog);
     // A parallel open/Finder request may already have rebuilt the index while we read.
     if (catalog !== this.catalog) return this.findSetAlbumLocation(setId, { locationId, refreshIfMissing: false, preferNonempty });
     if (current || !refreshIfMissing || this.configError || !this.roots.length) return current;
     // Regular opens, explicit album refreshes and Finder share one in-flight reindex.
     await (this.refreshing || this.refresh());
-    const refreshed = await validate(indexed());
-    return refreshed || validate(this.catalog.getLocation(setId));
+    return this.findSetAlbumLocation(setId, { locationId, refreshIfMissing: false, preferNonempty });
   }
 
   async resolveSetAlbumPath(setId, options = {}) {
@@ -729,8 +759,10 @@ class CosLibraryService {
       } catch (error) {
         if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
           // The directory may have been renamed between validation and enumeration.
-          const reconnected = await this.findSetAlbumLocation(setId, { locationId: location.locationId });
-          if (reconnected && reconnected.albumPath !== location.albumPath) return this.getSetImagesPage(setId, options);
+          const reconnected = await this.findSetAlbumLocation(setId, { locationId: location.locationId, refreshIfMissing });
+          if (reconnected && reconnected.albumPath !== location.albumPath) {
+            return this.getSetImagesPage(setId, { ...options, locationId: reconnected.locationId });
+          }
         }
         return { success: false, images: [], totalCount: 0, error: error.message };
       }
@@ -750,7 +782,9 @@ class CosLibraryService {
       // Keep the current nonempty copy; if it was emptied, use another nonempty online copy.
       const preferred = this.catalog.getLocation(setId);
       if (!location.media.length && preferred !== location) {
-        const rebound = await this.findSetAlbumLocation(setId, { locationId: preferred.locationId });
+        const rebound = await this.findSetAlbumLocation(setId, {
+          locationId: preferred.locationId, refreshIfMissing: false, preferNonempty: true
+        });
         if (rebound?.media.length) location = rebound;
       }
     }
@@ -782,14 +816,14 @@ class CosLibraryService {
     return { ...page, snapshotRev, locationId: location.locationId, ...(firstPage && { set: this.getSet(setId, { locationId: location.locationId }) }) };
   }
 
-  pruneDeletedMedia(deletedPaths) {
+  pruneDeletedMedia(deletedPaths, roots = this.roots, rootCatalogs = this.rootCatalogs) {
     let changed = false;
     for (const target of deletedPaths) {
-      for (const root of this.roots) {
+      for (const root of roots) {
         const relative = path.relative(root.path, target);
         if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
         const directory = relative.split(path.sep)[0];
-        const snapshot = this.rootCatalogs.get(root.id);
+        const snapshot = rootCatalogs.get(root.id);
         for (const record of snapshot?.sets || []) {
           const location = record.locations?.find(loc => loc.rootId === root.id && loc.relativePath === directory);
           if (!location) continue;

@@ -2,6 +2,27 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
 const PAGE_SIZE = 60;
+const snapshotRevision = result => result.snapshotRevision ?? result.revision ?? null;
+
+async function readSnapshotPrefix(fetchPage, limit, isCurrent) {
+  let items = [];
+  let revision = null;
+  while (isCurrent()) {
+    const metadata = await fetchPage(items.length, limit - items.length);
+    if (!isCurrent()) return null;
+    const nextRevision = snapshotRevision(metadata);
+    if (items.length && revision !== nextRevision) {
+      items = [];
+      continue;
+    }
+    revision = nextRevision;
+    const page = metadata.items || [];
+    for (const item of page) items.push(item);
+    const total = page.length ? metadata.total || 0 : items.length;
+    if (items.length >= Math.min(limit, total)) return { metadata, items, total, revision };
+  }
+  return null;
+}
 
 /** Cos 列表分页：换条件重载，滚到底继续加载；reload 用于 ⌘R 与索引更新后重取。 */
 export default function useCosPagedList(fetcher, options, memoryOverride) {
@@ -31,7 +52,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
       .then((result) => {
         if (sessionRef.current !== session) return;
         const firstPage = result.items || [];
-        session.revision = result.revision ?? null;
+        session.revision = snapshotRevision(result);
         session.offset = firstPage.length;
         session.total = result.total || 0;
         setMetadata(result);
@@ -61,12 +82,21 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
     if (session.offset >= session.total) return;
     setLoading(true);
     setError('');
+    const isCurrent = () => sessionRef.current === session;
+    const fetchPage = (offset, limit) => fetcher({ ...session.options, offset, limit });
     session.flight = Promise.resolve()
-      .then(() => fetcher({ ...session.options, offset: session.offset, limit: PAGE_SIZE }))
-      .then((result) => {
-        if (sessionRef.current !== session) return;
-        if ((result.revision ?? null) !== session.revision) {
-          reload();
+      .then(() => fetchPage(session.offset, PAGE_SIZE))
+      .then(async (result) => {
+        if (!isCurrent()) return;
+        if (snapshotRevision(result) !== session.revision) {
+          const prefix = await readSnapshotPrefix(fetchPage, session.offset + PAGE_SIZE, isCurrent);
+          if (!prefix || !isCurrent()) return;
+          session.revision = prefix.revision;
+          session.offset = prefix.items.length;
+          session.total = prefix.total;
+          setMetadata(prefix.metadata);
+          setItems(prefix.items);
+          setTotal(session.total);
           return;
         }
         const page = result.items || [];
@@ -82,7 +112,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
         if (sessionRef.current === session) setLoading(false);
       });
     return session.flight;
-  }, [fetcher, key, reload]);
+  }, [fetcher, key]);
 
   return { metadata, items, total, loading, error, loadMore, reload, hasMore: items.length < total };
 }

@@ -6,7 +6,6 @@ const os = require('os');
 const { createWindow, getMainWindow, windows } = require('./services/WindowService');
 const FileSystemService = require('./services/FileSystemService');
 const DirectorySnapshotService = require('./services/DirectorySnapshotService');
-const { resetLegacyNavigationFiles } = require('./services/NavigationStateCutover');
 const ThumbnailService = require('./services/ThumbnailService');
 const FavoritesService = require('./services/FavoritesService');
 const { createThumbnailLeases } = require('./services/ThumbnailLeases');
@@ -411,10 +410,6 @@ app.whenReady().then(async () => {
     win.once('closed', () => refreshAppMenu());
   });
 
-  const cleanup = await resetLegacyNavigationFiles(app.getPath('userData'));
-  for (const { fileName, error } of cleanup.failed) {
-    console.warn(`[Navigation v3] 清理旧导航文件失败: ${fileName}`, error?.message || error);
-  }
   // 说明：以前启动时自动创建「电脑」来源（根目录 /），这等于默认授权整盘。
   // 现在改为只在用户主动打开（--folder）或自己添加来源时才建立，
   // 已有来源的机器不受影响。
@@ -1085,6 +1080,7 @@ ipcMain.handle(CHANNELS.GET_CACHE_STATS, async () => {
         hitRate: protocolHitRate
       },
       thumbnailService: {
+        // Disk read failures do not invalidate the runtime counters.
         disk: diskStats,
         runtime: runtimeStats
       }

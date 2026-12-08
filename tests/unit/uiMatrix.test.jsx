@@ -309,7 +309,7 @@ describe('能力矩阵收尾', () => {
         fireEvent.click(cards[position - 1]);
         expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({
           kind: 'cos-set', setId: `recent-${position}`,
-          origin: { viewKind: 'recent', setIds: Array.from({ length: 200 }, (_, i) => `recent-${i + 1}`) }
+          origin: { viewKind: 'recent' }
         }));
       }
     }
@@ -347,7 +347,7 @@ describe('能力矩阵收尾', () => {
       expect(card.querySelector('.thumb-empty')).toBeInTheDocument();
       fireEvent.click(card);
       expect(navigate).toHaveBeenCalledWith(expect.objectContaining({
-        kind: 'cos-set', setId: 'lazy-recent', origin: { viewKind: 'recent', setIds: ['first-recent', 'lazy-recent'] }
+        kind: 'cos-set', setId: 'lazy-recent', origin: { viewKind: 'recent' }
       }));
     } finally {
       window.IntersectionObserver = originalObserver;

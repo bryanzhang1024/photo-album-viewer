@@ -52,6 +52,88 @@ describe('App · 标签页与照片来源', () => {
     return within(screen.getByLabelText('侧栏'));
   }
 
+  test('署名的已置顶筛选不随搜索词、标签页或会话恢复而重置', async () => {
+    const location = { kind: 'cos-cosers' };
+    localStorage.setItem('pav.tabs.v1', JSON.stringify({ tabs: [
+      { history: [location], historyIndex: 0 }, { history: [location], historyIndex: 0 }
+    ] }));
+    const { invoke } = installElectronMock();
+    const baseInvoke = invoke.getMockImplementation();
+    invoke.mockImplementation((channel, payload) => channel === 'cos-list-cosers'
+      ? Promise.resolve({ items: [], total: 0, likedCount: 4 })
+      : baseInvoke(channel, payload));
+    const view = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /^已置顶/ }));
+    const search = screen.queryByRole('searchbox') || (() => {
+      fireEvent.keyDown(window, { key: 'f', metaKey: true });
+      return screen.getByRole('searchbox');
+    })();
+    fireEvent.change(search, { target: { value: 'Alice' } });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-list-cosers', expect.objectContaining({
+      likedOnly: true, query: 'Alice'
+    })));
+    expect(screen.getByRole('button', { name: /^已置顶/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getAllByRole('tab')[0]);
+    expect(screen.getByRole('button', { name: /^已置顶/ })).toHaveAttribute('aria-pressed', 'true');
+    view.unmount();
+    render(<App />);
+    expect(await screen.findByRole('button', { name: /^已置顶/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('收藏里的下一套跳过已删和离线项，回翻也跳过且不删除收藏', async () => {
+    const queue = ['first', 'deleted', 'offline', 'last'].map(id => ({ collection: 'albums', id, name: id }));
+    const location = { kind: 'cos-set', setId: 'first', origin: { viewKind: 'favorites', queue, index: 0 } };
+    localStorage.setItem('pav.tabs.v1', JSON.stringify([{ history: [location], historyIndex: 0 }]));
+    const { invoke } = installElectronMock();
+    const baseInvoke = invoke.getMockImplementation();
+    invoke.mockImplementation(async (channel, payload) => {
+      if (channel === 'open-favorite-folder') {
+        if (payload.id === 'deleted') return null;
+        if (payload.id === 'offline') throw new Error('盘未连接');
+        return { kind: 'cos-set', setId: payload.id };
+      }
+      if (channel === 'cos-get-set-images') return { images: [], totalCount: 0 };
+      if (channel === 'cos-get-set') return { id: payload, displayName: `作品 ${payload}` };
+      return baseInvoke(channel, payload);
+    });
+    render(<App />);
+    await screen.findByText('作品 first');
+    fireEvent.click(screen.getByRole('button', { name: '下一套' }));
+    expect(await screen.findByText('作品 last')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'a' });
+    expect(await screen.findByText('作品 first')).toBeInTheDocument();
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'open-favorite-folder').map(([, item]) => item.id))
+      .toEqual(['deleted', 'offline', 'last', 'offline', 'deleted', 'first']);
+    expect(invoke).not.toHaveBeenCalledWith('save-favorites', expect.anything(), expect.anything());
+  });
+
+  test('切到新位置后，旧收藏翻套请求不继续探测也不覆盖新位置', async () => {
+    const queue = ['first', 'delayed', 'last'].map(id => ({ collection: 'albums', id, name: id }));
+    const location = { kind: 'cos-set', setId: 'first', origin: { viewKind: 'favorites', queue, index: 0 } };
+    localStorage.setItem('pav.tabs.v1', JSON.stringify([{ history: [location], historyIndex: 0 }]));
+    const { invoke } = installElectronMock();
+    const baseInvoke = invoke.getMockImplementation();
+    let settle;
+    const delayed = new Promise(resolve => { settle = resolve; });
+    invoke.mockImplementation(async (channel, payload) => {
+      if (channel === 'open-favorite-folder') return payload.id === 'delayed' ? delayed : { kind: 'cos-set', setId: 'last' };
+      if (channel === 'cos-get-set-images') return { images: [], totalCount: 0 };
+      if (channel === 'cos-get-set') return { id: payload, displayName: `作品 ${payload}` };
+      return baseInvoke(channel, payload);
+    });
+    render(<App />);
+    await screen.findByText('作品 first');
+    fireEvent.keyDown(window, { key: 'd' });
+    expect(invoke).toHaveBeenCalledWith('open-favorite-folder', { collection: 'albums', id: 'delayed' });
+    fireEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
+    await act(async () => settle(null));
+    expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('我的收藏');
+    expect(invoke).not.toHaveBeenCalledWith('open-favorite-folder', { collection: 'albums', id: 'last' });
+    expect(screen.queryByText(/没有可打开的收藏/)).not.toBeInTheDocument();
+  });
+
   test.each([false, true])('从收藏进 Cos 套图并可切下一套（普通来源已登记：%s）', async (hasSource) => {
     const { invoke } = installElectronMock({ sources: hasSource ? [SOURCE_A] : [] });
     const baseInvoke = invoke.getMockImplementation();

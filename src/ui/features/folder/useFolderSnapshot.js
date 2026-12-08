@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDirectoryLevel, toFolderItems } from '../../data/directory';
 
 /** 读取一层目录快照并摊平成卡片列表。 */
-export default function useFolderSnapshot(source, relativePath) {
+export default function useFolderSnapshot(source, relativePath, onSnapshotReady) {
   const [state, setState] = useState({ status: 'idle', snapshot: null, items: [], error: '' });
   const [tick, setTick] = useState(0);
   const forceNextRef = useRef(false);
+  const reportedNavigation = useRef(null);
   const reload = useCallback(() => {
     forceNextRef.current = true;
     setTick((value) => value + 1);
@@ -25,6 +26,12 @@ export default function useFolderSnapshot(source, relativePath) {
       .then((snapshot) => {
         if (alive) {
           setState({ status: 'ready', snapshot, items: toFolderItems(snapshot), error: '', sourceId, relativePath, settledTick: tick });
+          const previous = reportedNavigation.current;
+          if (snapshot.status === 'ready'
+            && (previous?.sourceId !== sourceId || previous.relativePath !== relativePath)) {
+            onSnapshotReady?.(sourceId, relativePath, snapshot);
+            reportedNavigation.current = { sourceId, relativePath };
+          }
         }
       })
       .catch((error) => {
@@ -35,7 +42,7 @@ export default function useFolderSnapshot(source, relativePath) {
     return () => {
       alive = false;
     };
-  }, [source, relativePath, tick]);
+  }, [source, relativePath, tick, onSnapshotReady]);
 
   return {
     ...state, reload, refreshGeneration: tick, refreshPending: tick > 0 && tick !== state.settledTick

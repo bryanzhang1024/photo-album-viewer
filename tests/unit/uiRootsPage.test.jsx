@@ -166,6 +166,26 @@ describe('「文件夹」页 · 接着看', () => {
 });
 
 describe('「文件夹」页 · 最近有变化', () => {
+  test('窗口重新获得焦点时轻量刷新，等待时保留原本的最近有变化', async () => {
+    let finishRefresh;
+    const pendingRefresh = new Promise((resolve) => { finishRefresh = resolve; });
+    const resolveSnapshot = jest.fn(({ relativePath }) => snapshot(relativePath, [child('套图甲', { images: 1 })]));
+    installSnapshots(resolveSnapshot);
+    renderPage({ sources: [SOURCE_A] });
+    expect(await screen.findByRole('button', { name: /套图甲.*1 张/ })).toBeInTheDocument();
+
+    resolveSnapshot.mockImplementation(() => pendingRefresh);
+    fireEvent(window, new Event('focus'));
+
+    expect(resolveSnapshot).toHaveBeenLastCalledWith({
+      sourceId: 'src_a', relativePath: '', options: undefined
+    });
+    expect(resolveSnapshot).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: /套图甲.*1 张/ })).toBeInTheDocument();
+    await act(async () => finishRefresh(snapshot('', [child('套图甲', { images: 2 })])));
+    expect(await screen.findByRole('button', { name: /套图甲.*2 张/ })).toBeInTheDocument();
+  });
+
   test('主动刷新强制读取来源和接着看的目录，等待时保留卡片与封面', async () => {
     recordLocation('src_a', '套图甲', Date.now() - 1000);
     const sourceMtime = Date.now() - DAY;

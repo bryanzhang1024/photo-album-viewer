@@ -95,6 +95,54 @@ describe('window URL bootstrap', () => {
       mainWindow.emit('closed');
     }
   });
+
+  test('the failure page retry navigates through main to the original image launch URL', () => {
+    const win = mockBrowserWindow();
+    win.webContents.getURL = () => win.loadURL.mock.lastCall[0];
+    const target = createNavigationTargetV1({
+      relativePath: '2026/旅行 100%',
+      initialMediaRelativePath: '2026/旅行 100%/cover.jpg',
+      viewMode: 'photoSet'
+    });
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      createWindow(target);
+      const original = win.loadURL.mock.lastCall[0];
+      win.webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', original, true);
+      const errorPage = win.loadURL.mock.lastCall[0];
+      expect(errorPage).toMatch(/^data:text\/html/);
+      const document = new DOMParser().parseFromString(decodeURIComponent(errorPage.split(',')[1]), 'text/html');
+      const retry = document.querySelector('a[href]');
+      expect(retry?.textContent).toBe('重试');
+      const event = { preventDefault: jest.fn(), url: retry.href };
+      win.webContents.emit('will-navigate', event, retry.href);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+      expect(win.loadURL.mock.lastCall[0]).toBe(original);
+      expect(new URLSearchParams(new URL(original).hash.split('?')[1]).get('image'))
+        .toBe(target.initialMediaRelativePath);
+
+      win.webContents.emit('will-navigate', event, retry.href);
+      expect(win.loadURL).toHaveBeenCalledTimes(3);
+    } finally {
+      win.emit('closed');
+      log.mockRestore();
+    }
+  });
+
+  test('ignores cancelled and non-main-frame navigations', () => {
+    const win = mockBrowserWindow();
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      createWindow();
+      const original = win.loadURL.mock.lastCall[0];
+      win.webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', original, false);
+      win.webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', original, true);
+      expect(win.loadURL).toHaveBeenCalledTimes(1);
+    } finally {
+      win.emit('closed');
+      log.mockRestore();
+    }
+  });
 });
 
 test.each([

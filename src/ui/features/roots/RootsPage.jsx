@@ -74,15 +74,20 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
   const [resume, setResume] = useState(null);
   const [resumeUnavailable, setResumeUnavailable] = useState(false);
   const [refreshRequest, setRefreshRequest] = useState(null);
-  const refresh = useCallback(() => setRefreshRequest({ sources }), [sources]);
+  const refresh = useCallback(() => setRefreshRequest({ sources, forceRefresh: true }), [sources]);
+  const recheck = useCallback(() => setRefreshRequest({ sources, forceRefresh: false }), [sources]);
   const refreshOptions = useMemo(() => (
-    refreshRequest?.sources === sources ? { forceRefresh: true } : null
+    refreshRequest?.sources === sources && refreshRequest.forceRefresh ? { forceRefresh: true } : null
   ), [refreshRequest, sources]);
 
   useEffect(() => {
     window.addEventListener('pav:refresh', refresh);
-    return () => window.removeEventListener('pav:refresh', refresh);
-  }, [refresh]);
+    window.addEventListener('focus', recheck);
+    return () => {
+      window.removeEventListener('pav:refresh', refresh);
+      window.removeEventListener('focus', recheck);
+    };
+  }, [refresh, recheck]);
 
   const sourcesById = useMemo(() => {
     const map = new Map();
@@ -105,7 +110,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
     }
 
     setResume((previous) => records.map(({ record }) => {
-      const existing = refreshOptions && previous?.find((item) => (
+      const existing = refreshRequest?.sources === sources && previous?.find((item) => (
         item.sourceId === record.sourceId && item.relativePath === record.relativePath
       ));
       return {
@@ -149,7 +154,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
     });
 
     return () => { alive = false; };
-  }, [sourcesById, refreshOptions]);
+  }, [sources, sourcesById, refreshRequest, refreshOptions]);
 
   // 最近有变化：每个来源根的首层快照，逐条填进来（不阻塞首屏）。
   useEffect(() => {
@@ -160,7 +165,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
       return undefined;
     }
     let alive = true;
-    if (!refreshOptions) setActivity({});
+    if (refreshRequest?.sources !== sources) setActivity({});
     setFailed({});
     setPendingSources(sources.length);
     const registeredPaths = registeredRootPaths(sources);
@@ -193,7 +198,7 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
     });
 
     return () => { alive = false; };
-  }, [sources, refreshOptions]);
+  }, [sources, refreshRequest, refreshOptions]);
 
   const allEntries = useMemo(() => mergeFeed(activity, Number.POSITIVE_INFINITY), [activity]);
   const feed = useMemo(() => allEntries.slice(0, FEED_LIMIT), [allEntries]);

@@ -18,7 +18,7 @@ import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
 import useCosListMemory from './useCosListMemory';
-import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
+import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
 const FETCHERS = {
   characters: listCharacters,
@@ -32,8 +32,15 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
   const [menu, setMenu] = useState(null);
-  const parentMemory = useContext(ScrollMemoryContext);
-  const [likedOnly, setLikedOnly] = useState(() => Boolean(parentMemory?.likedOnly));
+  const preferences = useContext(PagePreferencesContext);
+  const [likedOnly, setLikedOnly] = useState(() => Boolean(preferences?.likedOnly));
+  const changeFilter = (next) => {
+    setLikedOnly(next);
+    if (preferences) {
+      preferences.likedOnly = next;
+      preferences.onChange();
+    }
+  };
   const people = usePersonLikes(kind === 'cosers');
   const scopeKey = `people:${Boolean(kind === 'cosers' && likedOnly)}`;
   const listMemory = useCosListMemory(scopeKey);
@@ -67,8 +74,8 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const controls = (
     <>
     {kind === 'cosers' ? <div className="cos-person-filter" aria-label="人物筛选">
-      <button type="button" aria-pressed={!likedOnly} onClick={() => { setLikedOnly(false); if (parentMemory) { parentMemory.likedOnly = false; parentMemory.onChange?.(); } }}>全部</button>
-      <button type="button" aria-pressed={likedOnly} onClick={() => { setLikedOnly(true); if (parentMemory) { parentMemory.likedOnly = true; parentMemory.onChange?.(); } }}>已置顶 {metadata?.likedCount ?? people.count ?? 0}</button>
+      <button type="button" aria-pressed={!likedOnly} onClick={() => changeFilter(false)}>全部</button>
+      <button type="button" aria-pressed={likedOnly} onClick={() => changeFilter(true)}>已置顶 {metadata?.likedCount ?? people.count ?? 0}</button>
     </div> : null}
     <CosHeaderControls
       density={density}

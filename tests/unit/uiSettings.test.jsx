@@ -128,6 +128,21 @@ test.each([
 });
 
 test.each([
+  [{ status: 'ok', count: 0, size: 0 }, '0 B · 0 项'],
+  [{ status: 'error', error: 'permission denied' }, '读取失败'],
+  [{ status: 'partial', count: 2, size: 100 }, '部分可读：100 B · 2 项'],
+  [{ status: 'partial', count: 0, size: 0 }, '部分可读，统计不完整']
+])('设置区分缩略图缓存统计状态 %j', async (disk, summary) => {
+  window.electronAPI = { invoke: jest.fn(async (channel) => (
+    channel === 'get-cache-stats' ? { success: true, thumbnailService: { disk } } : null
+  )) };
+  render(<SettingsPage />);
+  await userEvent.click(screen.getByRole('button', { name: '缓存' }));
+  expect(await screen.findByText(summary)).toBeVisible();
+  if (disk.status !== 'ok') expect(screen.queryByText('0 B · 0 项')).not.toBeInTheDocument();
+});
+
+test.each([
   [{ success: false, deletedCount: 0, failedCount: 1, partial: false }, '未能清除缓存，请重试。', 3],
   [{ success: false, deletedCount: 2, failedCount: 1, partial: true }, '已清除 2 项，另有 1 项未能删除。', 1]
 ])('缩略图缓存清理明确反馈 %j', async (result, message, remaining) => {
