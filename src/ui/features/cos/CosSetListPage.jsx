@@ -9,6 +9,7 @@ import Menu from '../../components/Menu';
 import { StarIcon } from '../../icons';
 import PersonSyncStatus from './PersonSyncStatus';
 import { listSets, listSetIds, showSetInFolder } from '../../data/cos';
+import { isCosPersonPage } from '../../data/prefs';
 import { setCardItems, setFavoriteEntry } from './cardItems';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
@@ -23,6 +24,7 @@ import useCosListMemory from './useCosListMemory';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
 const SORT_FIELDS = [
+  { key: 'intakeAt', label: '入库时间' },
   { key: 'name', label: '名称' },
   { key: 'imageCount', label: '图片' },
   { key: 'lastModified', label: '修改日期' }
@@ -42,9 +44,11 @@ export default function CosSetListPage({
   const [menu, setMenu] = useState(null);
 
   const pageMemory = useContext(ScrollMemoryContext);
-  const personPage = viewKind === 'cosers' && entity?.id && !['coser:__singletons__', 'coser:__unknown__'].includes(entity.id);
+  const personPage = isCosPersonPage(viewKind, entity?.id);
   const legacyPageKey = personPage ? `sets:cosers:coser:${entity.name}` : null;
-  const [sort, setSort] = useCosSort(`sets:${viewKind}:${entity?.id || 'all'}`, legacyPageKey);
+  const [sort, setSort] = useCosSort(
+    `sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'intakeAt' : 'name', legacyPageKey
+  );
   const people = usePersonLikes(personPage);
   const [jumpIndex, setJumpIndex] = useState(null);
   // Preserve the existing scroll variant for ordinary sorts with no source choice.

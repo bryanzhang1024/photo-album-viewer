@@ -152,6 +152,56 @@ describe('CosLibraryService', () => {
     await restored.backgroundRefresh;
   });
 
+  test('intake sorting keeps undated sets after confirmed dates for pages, navigation and refreshed indexes', async () => {
+    for (const [id, displayName] of [
+      ['set-early', '套图 30'], ['set-new', '套图 20'], ['set-tie-10', '套图 15'],
+      ['set-tie-2', '套图 15'], ['set-old-2', '套图 2'], ['set-old-10', '套图 10']
+    ]) {
+      const folder = path.join(rootPath, id);
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, 'cosset.json'), JSON.stringify({
+        schema: 'cosset/1', id, display_name: displayName, cosers: ['Alice']
+      }));
+      fs.writeFileSync(path.join(folder, '01.jpg'), 'image');
+    }
+    const intakePath = path.join(fixturePath, 'intake.json');
+    const writeLedger = (newDate) => fs.writeFileSync(intakePath, JSON.stringify({
+      schema: 'cos-first-intake/1',
+      entries: [
+        ['set-early', '2026-11-01'], ['set-new', newDate],
+        ['set-tie-10', '2026-11-05'], ['set-tie-2', '2026-11-05']
+      ].map(([id, date]) => ({ id, date, source: 'receipt' }))
+    }));
+    writeLedger('2026-11-10');
+    const service = new CosLibraryService({ configPath, cachePath, intakePath });
+    await service.initialize();
+    await service.addRoot(rootPath);
+
+    const options = { coserId: 'coser:Alice', sortBy: 'intakeAt' };
+    const desc = { ...options, sortDirection: 'desc' };
+    const asc = { ...options, sortDirection: 'asc' };
+    const undated = ['set-one', 'set-old-2', 'set-old-10'];
+    const newest = ['set-new', 'set-tie-2', 'set-tie-10', 'set-early', ...undated];
+    const oldest = ['set-early', 'set-tie-2', 'set-tie-10', 'set-new', ...undated];
+
+    for (const [sort, expected] of [[desc, newest], [asc, oldest]]) {
+      const page = service.listSets({ ...sort, limit: 2, offset: 3 });
+      expect(page.total).toBe(expected.length);
+      expect(page.items.map(({ id }) => id)).toEqual(expected.slice(3, 5));
+      expect(service.listSets(sort).items.map(({ id }) => id)).toEqual(expected);
+      expect(service.listSetIds(sort)).toEqual(expected);
+      expect(service.listSetIds({ ...sort, includeUnavailable: true })).toEqual(expected);
+    }
+    expect(service.listSets({ sortBy: 'firstIntakeAt', sortDirection: 'desc' }).items.map(({ id }) => id))
+      .toEqual(['set-new', 'set-tie-2', 'set-tie-10', 'set-early']);
+
+    writeLedger('2026-11-05');
+    await service.refresh();
+    const refreshed = ['set-tie-2', 'set-tie-10', 'set-new', 'set-early', ...undated];
+    expect(service.listSets(desc).items.map(({ id }) => id)).toEqual(refreshed);
+    expect(service.listSetIds(desc)).toEqual(refreshed);
+  });
+
   test('serves a usable cached index before the online refresh finishes', async () => {
     const seeded = new CosLibraryService({ configPath, cachePath });
     await seeded.initialize();

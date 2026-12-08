@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import CosHomePage from '../../src/ui/features/cos/CosHomePage';
 import CosEntityPage from '../../src/ui/features/cos/CosEntityPage';
+import CosSetAlbumPage from '../../src/ui/features/cos/CosSetAlbumPage';
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 import { CHANNELS } from '../../src/ui/data/ipc';
 
@@ -96,6 +97,33 @@ test.each([
 
   expect(await screen.findByText('新条目')).toBeInTheDocument();
   expect(window.electronAPI.invoke).toHaveBeenCalledWith(CHANNELS.COS_REFRESH);
+});
+
+test('入库时间排序的套内换套队列在索引刷新后使用新位置', async () => {
+  const options = { coserId: 'person:a', sortBy: 'intakeAt', sortDirection: 'desc' };
+  let ids = ['current', 'older'];
+  const emit = installApi((channel, ...args) => {
+    if (channel === CHANNELS.COS_LIST_SET_IDS) return ids;
+    if (channel === CHANNELS.COS_GET_SET) return { id: args[0], displayName: args[0] };
+    if (channel === CHANNELS.COS_GET_SET_IMAGES) {
+      return { images: [{ path: '/cos/01.jpg', name: '01.jpg' }], totalCount: 1, hasMore: false };
+    }
+    return {};
+  });
+  const onNavigateSet = jest.fn();
+  render(<CosSetAlbumPage setId="current" setName="current" options={options} onNavigateSet={onNavigateSet} />);
+  await screen.findByText('01.jpg');
+  const previous = screen.getByRole('button', { name: '上一套' });
+  expect(previous).toBeDisabled();
+
+  ids = ['newer', 'current', 'older'];
+  await act(async () => emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready' }));
+
+  expect(previous).toBeEnabled();
+  expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === CHANNELS.COS_LIST_SET_IDS))
+    .toEqual([[CHANNELS.COS_LIST_SET_IDS, options], [CHANNELS.COS_LIST_SET_IDS, options]]);
+  await act(async () => fireEvent.click(previous));
+  expect(onNavigateSet).toHaveBeenCalledWith(expect.objectContaining({ setId: 'newer', options }));
 });
 
 test('图库仍可浏览时，只从单一状态入口查看离线位置和故障详情', async () => {

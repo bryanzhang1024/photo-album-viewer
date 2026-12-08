@@ -121,3 +121,19 @@ test('超出上限的搜索位置保留最近结果，不写入无锚点的空�
   expect(browsing.memories[0][1]).toBe('33');
   expect(browsing.memories.at(-1)[1]).toBe('128');
 });
+
+test('标签会话保存并恢复显式选择的入库时间升序', () => {
+  const person = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
+  const identity = pageIdentity(person);
+  const album = { kind: 'cos-set', setId: 'set-a', options: {
+    coserId: 'person:a', sortBy: 'intakeAt', sortDirection: 'asc'
+  } };
+  const tabs = [{ id: 'old', history: [person, album], historyIndex: 1 }];
+  const cosSort = { field: 'intakeAt', direction: 'asc' };
+  const preferences = new Map([[JSON.stringify(['old', identity]), { cosSort }]]);
+  const raw = createSessionSerializer()(tabs, 0, {}, new Map(), new Set(), preferences);
+  expect(JSON.parse(raw).tabs[0].browsing.preferences).toEqual([[identity, { cosSort }]]);
+  const restored = decodeTabSnapshot(raw, () => 'new');
+  expect(restored.preferences.get(JSON.stringify(['new', identity]))).toEqual({ cosSort });
+  expect(restored.tabs[0].history[1]).toEqual(album);
+});

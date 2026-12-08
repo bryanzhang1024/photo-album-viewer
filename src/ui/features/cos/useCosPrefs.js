@@ -6,7 +6,7 @@ import { PagePreferencesContext } from '../../hooks/useScrollMemory';
 const DENSITY_KEY = 'pav.cos.density.v1';
 const SORT_KEY = (pageKey) => `pav.cos.sort.v1:${pageKey}`;
 const FIT_KEY = (setId) => `pav.cos.fit.v1:${setId}`;
-const SET_LIST_SORT_KEYS = ['name', 'imageCount', 'lastModified'];
+const SET_LIST_SORT_KEYS = ['intakeAt', 'name', 'imageCount', 'lastModified'];
 export const COS_ALBUM_SORT_FIELDS = [
   { key: 'name', label: '名称' },
   { key: 'size', label: '大小' },
@@ -59,11 +59,11 @@ export function minWidthForDensity(density, windowWidth = Number.POSITIVE_INFINI
 }
 
 /** 排序偏好：每类页面各记一份（全部作品 / 某个署名下的套图 / 某套照片）。 */
-export function useCosSort(pageKey, legacyPageKey = null) {
+export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null) {
   const memory = useContext(PagePreferencesContext);
   const readSort = () => {
     const fields = pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
-    const fallback = { field: 'name', direction: defaultSortDirection('name') };
+    const fallback = { field: defaultField, direction: defaultSortDirection(defaultField) };
     if (memory?.cosSort) return fields.includes(memory.cosSort.field) ? memory.cosSort : fallback;
     try {
       const raw = window.localStorage.getItem(SORT_KEY(pageKey)) || (legacyPageKey ? window.localStorage.getItem(SORT_KEY(legacyPageKey)) : null);

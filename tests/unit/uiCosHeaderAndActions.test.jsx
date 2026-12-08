@@ -250,7 +250,7 @@ describe('Cos 页头与操作（S2/S3）', () => {
   });
 });
 
-test('人物页默认名称升序，只提供通用排序，且保留置顶', async () => {
+test('人物页默认入库时间降序，且保留置顶', async () => {
   window.localStorage.clear();
   const onOpenSet = jest.fn();
   installMock((channel) => {
@@ -261,13 +261,37 @@ test('人物页默认名称升序，只提供通用排序，且保留置顶', as
   render(<CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }} onOpenSet={onOpenSet} />);
   await screen.findByText('流萤');
   const sort = screen.getByRole('combobox', { name: '排序' });
-  expect(sort).toHaveValue('name');
-  expect(Array.from(sort.options, option => option.text)).toEqual(['名称', '图片', '修改日期']);
+  expect(sort).toHaveValue('intakeAt');
+  expect(Array.from(sort.options, option => option.text)).toEqual(['入库时间', '名称', '图片', '修改日期']);
   expect(screen.queryByLabelText('编号来源')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '升序，点击改为降序' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '降序，点击改为升序' })).toBeVisible();
   expect(screen.getByRole('button', { name: '已置顶' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByText('流萤'));
-  expect(onOpenSet.mock.calls[0][1]).toEqual({ coserId: 'person:a', sortBy: 'name', sortDirection: 'asc' });
+  expect(onOpenSet.mock.calls[0][1]).toEqual({ coserId: 'person:a', sortBy: 'intakeAt', sortDirection: 'desc' });
+});
+
+test.each([
+  ['all', undefined, {}],
+  ['characters', { id: 'character:firefly', name: '流萤角色' }, { characterId: 'character:firefly' }]
+])('%s 默认名称升序，主动选择入库时间时默认降序', async (viewKind, entity, filter) => {
+  window.localStorage.clear();
+  const { calls } = installMock(channel => channel === 'cos-list-sets' ? { items: [SET], total: 1 } : base(channel));
+  render(<CosSetListPage viewKind={viewKind} entity={entity} />);
+  await screen.findByText('流萤');
+  const sort = screen.getByRole('combobox', { name: '排序' });
+  expect(sort).toHaveValue('name');
+  const page = { ...filter, offset: 0, limit: 60 };
+  expect(calls.filter(([channel]) => channel === 'cos-list-sets')).toEqual([
+    ['cos-list-sets', { ...page, sortBy: 'name', sortDirection: 'asc' }]
+  ]);
+
+  fireEvent.change(sort, { target: { value: 'intakeAt' } });
+  expect(screen.getByRole('button', { name: '降序，点击改为升序' })).toBeVisible();
+  await waitFor(() => expect(calls.filter(([channel]) => channel === 'cos-list-sets')).toHaveLength(2));
+  expect(calls.filter(([channel]) => channel === 'cos-list-sets')[1]).toEqual([
+    'cos-list-sets', { ...page, sortBy: 'intakeAt', sortDirection: 'desc' }
+  ]);
+  await screen.findByText('流萤');
 });
 
 test.each(['person:a', 'coser:A'])('人物页忽略 localStorage 中 %s 的旧来源排序', async id => {
@@ -279,7 +303,7 @@ test.each(['person:a', 'coser:A'])('人物页忽略 localStorage 中 %s 的旧�
   await screen.findByText('流萤');
   const queries = calls.filter(([channel]) => channel === 'cos-list-sets');
   expect(queries).toEqual([['cos-list-sets', {
-    sortBy: 'name', sortDirection: 'asc', coserId: 'person:a', offset: 0, limit: 60
+    sortBy: 'intakeAt', sortDirection: 'desc', coserId: 'person:a', offset: 0, limit: 60
   }]]);
 });
 
