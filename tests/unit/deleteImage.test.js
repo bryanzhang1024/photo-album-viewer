@@ -51,6 +51,41 @@ describe('trash image IPC', () => {
     }
   });
 
+  test.each([{ size: 21 }, { mtimeMs: 101.75 }])(
+    'skips a same-path replacement during a batch when its version differs: %j', async (change) => {
+      const { electron } = setupMainProcess();
+      const firstPath = '/photos/trip/first.jpg';
+      const secondPath = '/photos/trip/second.jpg';
+      const original = { isFile: () => true, size: 20, mtimeMs: 100.75 };
+      let replaced = false;
+      fs.promises.stat.mockImplementation(async (target) => (
+        target === secondPath && replaced ? { ...original, ...change } : original
+      ));
+      electron.shell.trashItem.mockImplementationOnce(async () => { replaced = true; });
+
+      const first = await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, { path: firstPath, size: 20, mtimeMs: 100.75 });
+      const second = await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, { path: secondPath, size: 20, mtimeMs: 100.75 });
+
+      expect(first).toMatchObject({ success: true });
+      expect(second).toMatchObject({ success: false, skipped: true, conflict: 'file-changed' });
+      expect(electron.shell.trashItem.mock.calls).toEqual([[firstPath]]);
+      const { captureTrashedImageFavorites } = require('../../src/main/services/FavoritesService');
+      expect(captureTrashedImageFavorites).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('rechecks file identity after looking up favorites, immediately before trashing', async () => {
+    const { electron } = setupMainProcess();
+    const filePath = '/photos/trip/changed.jpg';
+    const original = { isFile: () => true, size: 20, mtimeMs: 100, ino: 1 };
+    fs.promises.stat.mockResolvedValueOnce(original).mockResolvedValueOnce({ ...original, ino: 2 });
+
+    const result = await electron.ipcMain.invoke(CHANNELS.TRASH_IMAGE, { path: filePath, size: 20, mtimeMs: 100 });
+
+    expect(result).toMatchObject({ success: false, skipped: true, conflict: 'file-changed' });
+    expect(electron.shell.trashItem).not.toHaveBeenCalled();
+  });
+
   test.each(['tif', 'tiff', 'jfif'])('moves .%s files to the trash', async extension => {
     const { electron } = setupMainProcess();
     const target = '/photos/trip/image.' + extension;

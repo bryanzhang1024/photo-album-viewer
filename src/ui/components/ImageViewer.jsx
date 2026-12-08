@@ -4,7 +4,7 @@ import {
   DualPageIcon, TrashIcon, HeartIcon, CopyIcon, CopyPathIcon, RevealIcon
 } from '../icons';
 import { confirmAction } from '../data/dialog';
-import { revealInFinder } from '../data/files';
+import { imageTrashTarget, revealInFinder, trashImage } from '../data/files';
 import { localImageUrl } from '../data/album';
 import { useFavoritesSnapshot, setImageFavorite } from '../data/favorites';
 import { invoke, CHANNELS } from '../data/ipc';
@@ -593,10 +593,11 @@ export default function ImageViewer({
     if (!current || loading || trashInProgress.current) return;
     const target = current;
     const { path, name } = target;
+    const confirmedTarget = imageTrashTarget(target);
     trashInProgress.current = true;
     try {
       if (!await confirmAction(`将「${name || path.split(/[\\/]/).pop()}」移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
-      const result = await invoke(CHANNELS.TRASH_IMAGE, path);
+      const result = await trashImage(confirmedTarget);
       if (!result?.success) throw new Error(result?.error || '移到废纸篓失败');
     } catch (error) {
       setNotice(error?.message || '移到废纸篓失败');

@@ -160,7 +160,9 @@ test('双页右图活动时，收藏、复制、信息、Finder 与废纸篓都�
   expect(api.invoke).toHaveBeenCalledWith('copy-paths-to-clipboard', [images[1].path]);
   expect(api.invoke).toHaveBeenCalledWith('get-image-metadata', images[1].path);
   expect(api.invoke).toHaveBeenCalledWith('show-in-folder', images[1].path);
-  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('trash-image', images[1].path));
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('trash-image', {
+    path: images[1].path, size: images[1].size, mtimeMs: images[1].mtimeMs
+  }));
   await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(images[1]));
   await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('save-favorites', expect.objectContaining({
     images: expect.arrayContaining([expect.objectContaining({ path: images[1].path })])
@@ -220,7 +222,7 @@ test('列表全选只选照片，裸退格不会删除，⌘⌫ 也不包含文�
     key('Delete', { repeat: true });
     expect(confirm).not.toHaveBeenCalled();
     await act(async () => key('Backspace', { metaKey: true }));
-    const trashed = api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image').map(([, path]) => path);
+    const trashed = api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image').map(([, target]) => target.path);
     expect(trashed.sort()).toEqual(images.map(image => image.path).sort());
   } finally {
     listHeight.mockRestore();

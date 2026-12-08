@@ -33,6 +33,7 @@ function coverSamples(item) {
 function locationBadge(location) {
   if (location?.status === 'missing') return '位置已失效';
   if (location?.status === 'offline') {
+    if (location.reason === 'source-registry-unavailable') return '照片来源表不可用';
     return location.reason === 'volume-unavailable' ? '磁盘未连接' : '暂不可读';
   }
   return null;
@@ -140,7 +141,8 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       try {
         const result = await inspectFavorites();
         if (current !== request || latestSnapshot.current !== data
-          || (result?.version ?? version) !== version) return;
+          || (result?.version ?? version) !== version
+          || (result?.contentRevision ?? data.contentRevision) !== data.contentRevision) return;
         const items = Array.isArray(result?.items) ? result.items : [];
         setInspection((previous) => updateInspection(previous, data, items, order));
       } catch {
@@ -211,7 +213,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         const result = await persistFavorites(next, snapshot.version);
         if (result?.success) return;
         if (!result?.conflict) throw new Error(result?.error || '取消收藏失败');
-        snapshot = await reloadFavorites();
+        snapshot = result.currentData ?? await reloadFavorites();
       }
       setLocationNotice('收藏已更新，请重试取消收藏');
     } catch (reason) {
@@ -301,7 +303,8 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       const response = await inspectFavorites({ collection: 'images', id: item.id });
       if (request !== lastImageOpen.current) return;
       const inspectedVersion = response?.version ?? version;
-      if (latestSnapshot.current !== data || version !== inspectedVersion) {
+      if (latestSnapshot.current !== data || version !== inspectedVersion
+        || (response?.contentRevision ?? data?.contentRevision) !== data?.contentRevision) {
         setLocationNotice('收藏已更新，请重新打开。');
         return;
       }

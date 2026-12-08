@@ -93,9 +93,10 @@ describe('收藏页', () => {
     window.electronAPI.on = (channel, listener) => {
       if (channel === 'favorites-updated') onFavorites = listener;
     };
-    window.electronAPI.invoke.mockImplementation(async (channel, path) => {
+    window.electronAPI.invoke.mockImplementation(async (channel, target) => {
       if (channel === 'load-favorites') return favorites;
       if (channel === 'trash-image') {
+        const path = target.path || target;
         favorites = {
           ...favorites, images: favorites.images.filter(image => image.path !== path), version: favorites.version + 1
         };
@@ -181,6 +182,26 @@ describe('收藏页', () => {
     expect(dialog.getByRole('button', { name: '选择新文件' })).toBeEnabled();
     expect(screen.queryByRole('dialog', { name: '大图查看器' })).not.toBeInTheDocument();
     expect(window.electronAPI.invoke).toHaveBeenCalledWith('plan-favorite-repair', { collection: 'images', id: 'i1' });
+  });
+
+  test('来源表异常只标记受影响的收藏，恢复后重新检查即可清除提示', async () => {
+    let repaired = false;
+    window.electronAPI.invoke.mockImplementation(async (channel) => {
+      if (channel === 'load-favorites') return DATA;
+      if (channel === 'inspect-favorites') return { items: [
+        { collection: 'folders', id: 'f1', ...(repaired ? { status: 'available' }
+          : { status: 'offline', reason: 'source-registry-unavailable' }) },
+        { collection: 'albums', id: 'a1', status: 'available' }
+      ] };
+      return { ok: true };
+    });
+    render(<FavoritesPage />);
+
+    expect(await screen.findByText('照片来源表不可用')).toBeVisible();
+    expect(screen.getByText('收藏的相簿')).toBeVisible();
+    repaired = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText('照片来源表不可用')).not.toBeInTheDocument());
   });
 
   test('选新父目录后仅预选已验证项，可明确勾选待确认项、应用并撤销', async () => {

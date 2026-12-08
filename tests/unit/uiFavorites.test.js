@@ -143,6 +143,29 @@ test('two windows adding the same photo keep the original add intent on conflict
   expect(state.data.images).toEqual([otherWindowRecord]);
 });
 
+test('a same-version restore replays the pending add on the returned snapshot', async () => {
+  const empty = { folders: [], albums: [], images: [], version: 4, contentRevision: 'original' };
+  const restored = { path: '/A/from-backup.jpg', id: 'restored' };
+  const currentData = { ...empty, contentRevision: 'restored', images: [restored] };
+  const photo = { path: '/A/new.jpg', name: 'new.jpg' };
+  const { state } = installMock(empty);
+  const save = window.electronAPI.invoke.getMockImplementation();
+  const attemptedRevisions = [];
+  window.electronAPI.invoke.mockImplementation(async (channel, payload) => {
+    if (channel === 'save-favorites') {
+      attemptedRevisions.push(payload.contentRevision);
+      if (payload.contentRevision === 'original') {
+        return { success: false, conflict: true, currentVersion: 4, currentData };
+      }
+    }
+    return save(channel, payload);
+  });
+  const { result } = renderHook(() => useCosFavorites());
+  await act(async () => result.current.togglePhoto(photo, '/A', 'A'));
+  expect(attemptedRevisions).toEqual(['original', 'restored']);
+  expect(state.data.images.map(item => item.path)).toEqual([restored.path, photo.path]);
+});
+
 test('a lower disk version with a newer broadcast sequence allows subsequent additions and removals', async () => {
   const { state } = installMock({ folders: [], albums: [], images: [], version: 12, broadcastSeq: 4 });
   let emit;

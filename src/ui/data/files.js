@@ -45,3 +45,22 @@ export async function revealInFinder(absolutePath) {
   const response = await invoke(CHANNELS.SHOW_IN_FOLDER, absolutePath);
   if (!response?.success) throw new Error(response?.error || '无法在 Finder 中显示');
 }
+
+/** Copy the displayed version before opening a confirmation dialog. */
+export function imageTrashTarget({ path, size, mtimeMs }) {
+  const target = { path };
+  if (Number.isFinite(size) && size >= 0) target.size = size;
+  if (Number.isFinite(mtimeMs)) target.mtimeMs = mtimeMs;
+  return target.size !== undefined || target.mtimeMs !== undefined ? target : path;
+}
+
+export function trashImage(target) {
+  return invoke(CHANNELS.TRASH_IMAGE, target);
+}
+
+export function trashBatchMessage(total, moved, skipped) {
+  const failed = total - moved - skipped;
+  return [`已移到废纸篓 ${moved} 张`,
+    skipped ? `${skipped} 张图片已变化，已跳过（请刷新后重试）` : '',
+    failed ? `失败 ${failed} 张` : ''].filter(Boolean).join(' · ');
+}

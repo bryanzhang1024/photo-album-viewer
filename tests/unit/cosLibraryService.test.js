@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { CosPersonPreferencesService } = require('../../src/main/services/CosPersonPreferencesService');
 const { CosLibraryService } = require('../../src/main/services/CosLibraryService');
 
 describe('CosLibraryService', () => {
@@ -200,6 +201,212 @@ describe('CosLibraryService', () => {
     const refreshed = ['set-tie-2', 'set-tie-10', 'set-new', 'set-early', ...undated];
     expect(service.listSets(desc).items.map(({ id }) => id)).toEqual(refreshed);
     expect(service.listSetIds(desc)).toEqual(refreshed);
+  });
+
+  test('a dirty identity file does not prevent a cached library opening on cold start', async () => {
+    const seeded = new CosLibraryService({ configPath, cachePath });
+    await seeded.initialize();
+    await seeded.addRoot(rootPath);
+    fs.renameSync(rootPath, rootPath + '-offline');
+    const peoplePath = path.join(fixturePath, '人物身份.json');
+    const prefsPath = path.join(fixturePath, 'personal.json');
+    fs.writeFileSync(peoplePath, JSON.stringify({
+      schema: 'cos-identity-mapping/1', people: [], automatic_matches: [null]
+    }));
+    fs.writeFileSync(path.join(fixturePath, '套图顺序.json'), JSON.stringify({
+      schema: 'cos-person-source-order/1', sets: [], sources: []
+    }));
+    fs.writeFileSync(prefsPath, JSON.stringify({
+      version: 1, imported: true, people: { 'coser:Alice': { liked: true } }
+    }));
+    const service = new CosLibraryService({
+      configPath, cachePath,
+      personPreferences: new CosPersonPreferencesService({ configPath: prefsPath, metadataDir: fixturePath })
+    });
+
+    await expect(service.initialize()).resolves.toMatchObject({ cached: true });
+    expect(service.getSet('set-one')).toMatchObject({ status: 'offline' });
+    expect(service.getPersonState()).toMatchObject({ metadataError: expect.any(String), personalError: null });
+    expect(service.listCosers().items[0]).toMatchObject({ id: 'coser:Alice', liked: true });
+  });
+
+  test('an exception while loading person data cannot prevent cache load or rebuild', async () => {
+    const seeded = new CosLibraryService({ configPath, cachePath });
+    await seeded.initialize();
+    await seeded.addRoot(rootPath);
+    const prefs = new CosPersonPreferencesService({
+      configPath: path.join(fixturePath, 'personal.json'), metadataDir: fixturePath
+    });
+    jest.spyOn(prefs, 'initialize').mockRejectedValue(new Error('external metadata unreadable'));
+    jest.spyOn(prefs, 'reloadMetadata').mockRejectedValue(new Error('external metadata still unreadable'));
+    const service = new CosLibraryService({ configPath, cachePath, personPreferences: prefs });
+
+    await expect(service.initialize()).resolves.toMatchObject({ cached: true });
+    await expect(service.backgroundRefresh).resolves.toMatchObject({ refreshedRoots: 1 });
+    expect(service.getPersonState().metadataError).toContain('external metadata');
+    expect(service.listSets().total).toBe(1);
+  });
+
+  test('failed alias application preserves a healthy cached library and personal pins', async () => {
+    const seeded = new CosLibraryService({ configPath, cachePath });
+    await seeded.initialize();
+    await seeded.addRoot(rootPath);
+    fs.renameSync(rootPath, rootPath + '-offline');
+    const prefs = new CosPersonPreferencesService({
+      configPath: path.join(fixturePath, 'personal.json'), metadataDir: fixturePath
+    });
+    jest.spyOn(prefs, 'getData').mockReturnValue({
+      identity: { people: [null], automatic_matches: [] },
+      likedIds: ['coser:Alice']
+    });
+    const service = new CosLibraryService({ configPath, cachePath, personPreferences: prefs });
+
+    await expect(service.initialize()).resolves.toMatchObject({ cached: true });
+    expect(service.getPersonState().metadataError).toBeTruthy();
+    expect(service.listCosers().items).toMatchObject([{ id: 'coser:Alice', liked: true }]);
+  });
+
+  test('explicit person retry rereads repaired pins while an index scan is already in flight', async () => {
+    const prefsPath = path.join(fixturePath, 'personal.json');
+    fs.writeFileSync(prefsPath, '{broken');
+    let signalScanning;
+    const scanning = new Promise(resolve => { signalScanning = resolve; });
+    let releaseScan;
+    const scanGate = new Promise(resolve => { releaseScan = resolve; });
+    let holdScan = false;
+    const service = new CosLibraryService({
+      configPath, cachePath,
+      personPreferences: new CosPersonPreferencesService({ configPath: prefsPath, metadataDir: fixturePath }),
+      fs: {
+        ...fs.promises,
+        async readdir(file, options) {
+          if (holdScan && file === rootPath) {
+            signalScanning();
+            await scanGate;
+          }
+          return fs.promises.readdir(file, options);
+        }
+      }
+    });
+    await service.initialize();
+    await service.addRoot(rootPath);
+    holdScan = true;
+    const indexRefresh = service.refresh();
+    await scanning;
+    try {
+      expect(service.getPersonState().personalError).toBeTruthy();
+      fs.writeFileSync(prefsPath, JSON.stringify({
+        version: 1, imported: true, people: { 'coser:Alice': { liked: true } }
+      }));
+
+      await expect(service.reloadPersonState()).resolves.toMatchObject({
+        personalError: null, likedIds: ['coser:Alice']
+      });
+      expect(service.listCosers().items[0].liked).toBe(true);
+    } finally {
+      releaseScan();
+      await indexRefresh;
+    }
+    expect(service.listCosers().items[0].liked).toBe(true);
+  });
+
+  test('baselines cached and scanned inventory, then persists new intake dates beneath authoritative dates', async () => {
+    const autoIntakePath = path.join(fixturePath, 'automatic.json');
+    const intakePath = path.join(fixturePath, 'intake.json');
+    const writeLedger = entries => fs.writeFileSync(intakePath, JSON.stringify({
+      schema: 'cos-first-intake/1', entries
+    }));
+    const addSet = (id) => {
+      const folder = path.join(rootPath, id);
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id }));
+    };
+    const seeded = new CosLibraryService({ configPath, cachePath });
+    await seeded.initialize();
+    await seeded.addRoot(rootPath);
+    expect(fs.existsSync(autoIntakePath)).toBe(false);
+    fs.renameSync(path.join(rootPath, 'set-one'), path.join(fixturePath, 'cached-only'));
+    addSet('scan-only');
+    writeLedger([]);
+    let now = Date.parse('2026-11-10T12:20:00Z');
+    const options = { configPath, cachePath, autoIntakePath, intakePath, now: () => now };
+    const service = new CosLibraryService(options);
+    await service.initialize();
+    await service.backgroundRefresh;
+
+    expect(service.getSet('scan-only').firstIntakeAt).toBeNull();
+    expect(JSON.parse(fs.readFileSync(autoIntakePath, 'utf8'))).toMatchObject({
+      version: 1, baselineInitialized: true, knownIds: expect.arrayContaining(['set-one', 'scan-only']),
+      discoveredAt: {}
+    });
+
+    fs.renameSync(path.join(fixturePath, 'cached-only'), path.join(rootPath, 'set-one'));
+    addSet('set-new');
+    await service.refresh();
+    const firstSeen = now;
+    expect(service.getSet('set-new').firstIntakeAt).toBe(firstSeen);
+    expect(service.getSet('set-one').firstIntakeAt).toBeNull();
+    expect(service.listSets({ sortBy: 'intakeAt', sortDirection: 'desc' }).items.map(({ id }) => id))
+      .toEqual(['set-new', 'set-one', 'scan-only']);
+
+    now += 60_000;
+    const reopened = new CosLibraryService(options);
+    await reopened.initialize();
+    await reopened.backgroundRefresh;
+    expect(reopened.getSet('set-new').firstIntakeAt).toBe(firstSeen);
+
+    writeLedger([{ id: 'set-new', date: '2026-11-05', source: 'curator' }]);
+    await reopened.refresh();
+    expect(reopened.getSet('set-new').firstIntakeAt).toBe(Date.parse('2026-11-05T00:00:00+08:00'));
+    expect(JSON.parse(fs.readFileSync(autoIntakePath, 'utf8')).discoveredAt).toEqual({ 'set-new': firstSeen });
+  });
+
+  test.each([
+    ['a missing record', snapshot => snapshot.sets.push(null)],
+    ['a malformed set field', snapshot => { snapshot.sets[0].cosers = 'Alice'; }],
+    ['a malformed album path', snapshot => { snapshot.sets[0].locations[0].relativePath = '../outside'; }]
+  ])('rebuilds only the root with %s and preserves the other offline root', async (_defect, damage) => {
+    const secondRoot = path.join(fixturePath, 'second-library');
+    const offlineAlbum = path.join(secondRoot, 'offline-album');
+    fs.mkdirSync(offlineAlbum, { recursive: true });
+    fs.writeFileSync(path.join(offlineAlbum, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: 'offline-set' }));
+    const seeded = new CosLibraryService({ configPath, cachePath });
+    await seeded.initialize();
+    const [online] = (await seeded.addRoot(rootPath)).roots;
+    const [, offline] = (await seeded.addRoot(secondRoot)).roots;
+    fs.renameSync(secondRoot, secondRoot + '-unmounted');
+    const cache = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    const healthy = cache.rootCatalogs[offline.id];
+    damage(cache.rootCatalogs[online.id]);
+    cache.personMetadata = { order: { deprecated: true } };
+    fs.writeFileSync(cachePath, JSON.stringify(cache));
+    let releaseScan;
+    const scanGate = new Promise(resolve => { releaseScan = resolve; });
+    const service = new CosLibraryService({
+      configPath, cachePath,
+      fs: {
+        ...fs.promises,
+        async readdir(file, options) {
+          if (file === rootPath) await scanGate;
+          return fs.promises.readdir(file, options);
+        }
+      }
+    });
+
+    await service.initialize();
+    try {
+      expect(service.getStatus().cached).toBe(true);
+      expect(service.getSet('offline-set')).toMatchObject({ status: 'offline' });
+      expect(service.getSet('set-one')).toBeNull();
+    } finally {
+      releaseScan();
+      await service.backgroundRefresh;
+    }
+    expect(service.getSet('set-one')).toMatchObject({ status: 'online' });
+    expect(service.getSet('offline-set')).toMatchObject({ status: 'offline' });
+    const saved = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    expect(saved.rootCatalogs[offline.id]).toEqual(healthy);
+    expect(saved.personMetadata?.order).toBeUndefined();
   });
 
   test('serves a usable cached index before the online refresh finishes', async () => {

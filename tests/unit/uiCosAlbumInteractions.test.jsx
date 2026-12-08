@@ -162,13 +162,14 @@ test.each(['⌘⌫', '右键菜单'])('Cos 通过 %s 确认后批量删除并更
   expect(screen.getByText('1 张照片')).toBeInTheDocument();
   expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
   expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([
-    ['trash-image', photos[0].path], ['trash-image', photos[1].path]
+    ['trash-image', { path: photos[0].path, size: 100, mtimeMs: 1000 }],
+    ['trash-image', { path: photos[1].path, size: 100, mtimeMs: 1000 }]
   ]);
 });
 
 test('Cos 批量删除只移除成功的照片，保留失败照片的选中状态', async () => {
   const photos = makeImages(3, 'partial-trash');
-  setup(photos, { 'trash-image': (path) => ({ success: path !== photos[1].path }) });
+  setup(photos, { 'trash-image': (target) => ({ success: (target.path || target) !== photos[1].path }) });
   mockConfirmDialog().mockResolvedValue(true);
   await screen.findByText('1.jpg');
   selectPhotos('1.jpg', '2.jpg');
@@ -179,6 +180,21 @@ test('Cos 批量删除只移除成功的照片，保留失败照片的选中状�
   expect(screen.getByText('2.jpg').closest('.grid-card')).toHaveClass('selected');
   expect(screen.getByText('3.jpg').closest('.grid-card')).not.toHaveClass('selected');
   expect(screen.getByText('2 张照片')).toBeInTheDocument();
+});
+
+test('Cos 跳过被同名替换的图片，与普通失败区分', async () => {
+  const photos = makeImages(3, 'changed-trash');
+  setup(photos, { 'trash-image': (target) => target.path === photos[0].path
+    ? { success: true }
+    : { success: false, skipped: true, conflict: 'file-changed' } });
+  mockConfirmDialog().mockResolvedValue(true);
+  await screen.findByText('1.jpg');
+  selectPhotos('1.jpg', '2.jpg');
+  fireEvent.keyDown(screen.getByLabelText('文件网格'), { key: 'Delete' });
+
+  expect(await screen.findByText('已移到废纸篓 1 张 · 1 张图片已变化，已跳过（请刷新后重试）')).toBeInTheDocument();
+  expect(screen.queryByText('1.jpg')).not.toBeInTheDocument();
+  expect(screen.getByText('2.jpg').closest('.grid-card')).toHaveClass('selected');
 });
 
 test('Cos ⌘R 将同一路径替换后的新修改时间传给缩略图加载', async () => {
@@ -274,7 +290,8 @@ test('Cos 在网格外的非输入控件仍能用 Del 删除多选', async () =>
   expect(outside).toHaveFocus();
   fireEvent.keyDown(outside, { key: 'Delete' });
   await waitFor(() => expect(api.invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([
-    ['trash-image', photos[0].path], ['trash-image', photos[1].path]
+    ['trash-image', { path: photos[0].path, size: 100, mtimeMs: 1000 }],
+    ['trash-image', { path: photos[1].path, size: 100, mtimeMs: 1000 }]
   ]));
 });
 

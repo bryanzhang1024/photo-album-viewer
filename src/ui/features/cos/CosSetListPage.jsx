@@ -75,7 +75,7 @@ export default function CosSetListPage({
     return () => { alive = false; };
   }, [returnSetId, returnToken, pageMemory, JSON.stringify(options)]);
 
-  const { refreshIndex, refreshError } = useCosIndexAutoRefresh(reload);
+  const { refreshError } = useCosIndexAutoRefresh(reload);
   const [revealError, setRevealError] = useState('');
   const liked = personPage && people.isLiked(entity.id, entity.liked);
   const changeSort = next => { setJumpIndex(null); setSort(next); };
@@ -124,7 +124,7 @@ export default function CosSetListPage({
       onDensityChange={setDensity}
       extra={personPage ? (
         <>
-          <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} />
+          <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} />
           <div className="person-pin-action">
             <button className="icon-button person-like-toggle" type="button" disabled={people.busy}
               aria-label={liked ? '已置顶' : '置顶人物'} title={liked ? '已置顶（点击取消）' : '置顶人物'}

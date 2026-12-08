@@ -63,7 +63,7 @@ describe('FavoritesService', () => {
     expect(() => require('fs').readFileSync(favoritesPath, 'utf8')).not.toThrow();
   });
 
-  test('concurrent first loads and a save initialize favorites only once', async () => {
+  test('concurrent first loads and a save without a fingerprint initialize favorites only once', async () => {
     const fs = require('fs');
     const rename = fs.rename;
     let releaseInitialization;
@@ -94,7 +94,12 @@ describe('FavoritesService', () => {
     await new Promise((resolve) => setImmediate(resolve));
     releaseInitialization();
 
-    const [, , result] = await Promise.all([firstLoad, secondLoad, save]);
+    const [snapshot, anotherSnapshot, blindSave] = await Promise.all([firstLoad, secondLoad, save]);
+    expect(anotherSnapshot.contentRevision).toBe(snapshot.contentRevision);
+    expect(blindSave).toMatchObject({ success: false, conflict: true, currentVersion: 1 });
+    const result = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
+      ...snapshot, images: [{ path: '/new.jpg' }]
+    }, 1);
     expect(result).toMatchObject({ success: true, version: 2 });
     expect(writtenVersions).toEqual([1, 2]);
     const stored = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
@@ -117,11 +122,12 @@ describe('FavoritesService', () => {
     });
     const windowStub = electron.BrowserWindow();
 
-    await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
-      folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep]
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    const initialSave = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
+      ...snapshot, folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep]
     }, 1);
     const save = electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, {
-      folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep, newest]
+      ...initialSave.data, folders: [folder], albums: [album], images: [movedFavorite, legacyFavorite, keep, newest]
     }, 2);
     const fs = require('fs');
     fs.mkdirSync('/new/trip', { recursive: true });
@@ -176,7 +182,8 @@ describe('FavoritesService', () => {
     fs.writeFileSync('/mock/userData/favorites.json', JSON.stringify(original));
     FavoritesService.registerIpcHandlers();
 
-    const saved = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...original, albums: [old] }, 3);
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    const saved = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...snapshot, albums: [old] }, 3);
     expect(saved.data.albums).toEqual([old]);
   });
 
@@ -198,7 +205,9 @@ describe('FavoritesService', () => {
 
     FavoritesService.registerIpcHandlers();
 
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
     const payload = {
+      contentRevision: snapshot.contentRevision,
       albums: ['b'],
       images: [],
       collections: []
@@ -216,6 +225,7 @@ describe('FavoritesService', () => {
     const stored = JSON.parse(fs.readFileSync(favoritesPath, 'utf8'));
     expect(stored.version).toBe(initialData.version + 1);
     expect(stored.albums).toEqual(['b']);
+    expect(stored).not.toHaveProperty('contentRevision');
 
     expect(windowStub.webContents.send).toHaveBeenCalledWith(
       CHANNELS.FAVORITES_UPDATED,
@@ -280,8 +290,7 @@ describe('FavoritesService', () => {
     const result = await electron.ipcMain.invoke(
       CHANNELS.SAVE_FAVORITES,
       {
-        folders: [],
-        albums: [],
+        ...await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES),
         images: [{ id: 'image_1', path: '/Volumes/NewCollection/album/a.jpg' }],
         collections: [],
         version: 4
@@ -355,7 +364,7 @@ describe('FavoritesService', () => {
 
     const result = await electron.ipcMain.invoke(
       CHANNELS.SAVE_FAVORITES,
-      { albums: ['x'], images: [], collections: [] },
+      { ...await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES), albums: ['x'] },
       storedData.version - 1
     );
 
@@ -364,16 +373,99 @@ describe('FavoritesService', () => {
     expect(result.currentVersion).toBe(storedData.version);
   });
 
+  test('rejects a stale snapshot after a same-version external favorites restore', async () => {
+    const fs = require('fs');
+    const storage = '/mock/userData/favorites.json';
+    const previous = { version: 4, images: [{ id: 'old', path: '/old.jpg' }] };
+    const restored = { version: 4, images: [{ id: 'restored', path: '/restored.jpg' }] };
+    fs.writeFileSync(storage, JSON.stringify(previous));
+    FavoritesService.registerIpcHandlers();
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    fs.writeFileSync(storage, JSON.stringify(restored));
+
+    const result = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...snapshot, images: [] }, 4);
+    expect(result).toMatchObject({ success: false, conflict: true, currentVersion: 4, currentData: restored });
+    expect(snapshot.contentRevision).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.currentData.contentRevision).not.toBe(snapshot.contentRevision);
+    expect(JSON.parse(fs.readFileSync(storage, 'utf8'))).toEqual(restored);
+  });
+
+  test('does not overwrite an external restore that lands during the save', async () => {
+    const fs = require('fs');
+    const storage = '/mock/userData/favorites.json';
+    const original = { version: 4, images: [] };
+    const restored = { version: 4, images: [{ path: '/restored.jpg' }] };
+    fs.writeFileSync(storage, JSON.stringify(original));
+    const listSourceRoots = jest.fn().mockResolvedValue([]);
+    FavoritesService.registerIpcHandlers({ sourceRootService: { listSourceRoots } });
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    listSourceRoots.mockImplementationOnce(async () => {
+      fs.writeFileSync(storage, JSON.stringify(restored));
+      return [];
+    });
+
+    const result = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...snapshot, images: [{ path: '/new.jpg' }] }, 4);
+    expect(result).toMatchObject({ success: false, conflict: true, currentData: restored });
+    expect(JSON.parse(fs.readFileSync(storage, 'utf8'))).toEqual(restored);
+  });
+
+  test('keeps Cos favorites usable while a corrupt SourceRoot registry is repaired', async () => {
+    const fs = require('fs');
+    const { createSourceRootService } = require('../../../src/main/services/SourceRootService');
+    const registryPath = '/mock/userData/library-sources-v3.json';
+    const cos = { id: 'cos', path: '/mock/Cos/Set', cosSetId: 'set-1' };
+    const legacyCos = { id: 'legacy-cos', path: '/mock/Cos/Legacy' };
+    const folder = { id: 'folder', path: '/mock/Old/Trip', sourceId: SOURCE_ID, relativePath: 'Trip' };
+    const legacyFolder = { id: 'legacy-folder', path: '/mock/New/Trip' };
+    const image = { id: 'image', path: '/mock/Old/Trip/a.jpg', sourceId: SOURCE_ID, relativePath: 'Trip/a.jpg' };
+    fs.mkdirSync(cos.path, { recursive: true });
+    fs.writeFileSync(path.join(cos.path, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: 'set-1' }));
+    fs.mkdirSync(legacyCos.path);
+    fs.writeFileSync(path.join(legacyCos.path, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id: 'legacy-set' }));
+    fs.mkdirSync('/mock/New/Trip', { recursive: true });
+    fs.writeFileSync('/mock/New/Trip/a.jpg', 'photo');
+    fs.writeFileSync(registryPath, '{bad json');
+    fs.writeFileSync('/mock/userData/favorites.json', JSON.stringify({
+      version: 1, albums: [cos, legacyCos], folders: [folder, legacyFolder], images: [image]
+    }));
+    FavoritesService.registerIpcHandlers({
+      sourceRootService: createSourceRootService({ registryPath }),
+      listAdditionalRoots: () => [{ rootPath: '/mock/Cos' }]
+    });
+
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    expect(snapshot.albums).toEqual([cos, legacyCos]);
+    expect((await electron.ipcMain.invoke(CHANNELS.INSPECT_FAVORITES)).items).toMatchObject([
+      { id: 'folder', status: 'offline', reason: 'source-registry-unavailable' },
+      { id: 'legacy-folder', status: 'offline', reason: 'source-registry-unavailable' },
+      { id: 'cos', status: 'available' },
+      { id: 'legacy-cos', status: 'available' },
+      { id: 'image', status: 'offline', reason: 'source-registry-unavailable' }
+    ]);
+    expect(fs.readFileSync(registryPath, 'utf8')).toBe('{bad json');
+
+    fs.writeFileSync(registryPath, JSON.stringify({ schemaVersion: 1, sources: [{
+      schemaVersion: 1, sourceId: SOURCE_ID, label: 'Photos', rootPath: '/mock/New', sourceGeneration: 1
+    }] }));
+    expect((await electron.ipcMain.invoke(CHANNELS.INSPECT_FAVORITES)).items).toMatchObject([
+      { id: 'folder', status: 'available', path: '/mock/New/Trip' },
+      { id: 'legacy-folder', status: 'available' },
+      { id: 'cos', status: 'available' },
+      { id: 'legacy-cos', status: 'available' },
+      { id: 'image', status: 'available', path: '/mock/New/Trip/a.jpg' }
+    ]);
+  });
+
   test('saving favorites handles serialization errors gracefully', async () => {
     FavoritesService.registerIpcHandlers();
 
-    const payload = { albums: [], images: [], collections: [] };
+    const payload = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
     payload.self = payload;
 
     const result = await electron.ipcMain.invoke(
       CHANNELS.SAVE_FAVORITES,
       payload,
-      undefined
+      payload.version
     );
 
     expect(result.success).toBe(false);
@@ -411,7 +503,8 @@ describe('FavoritesService', () => {
     await FavoritesService.startFavoritesWatcher();
 
     expect(electron.BrowserWindow.getAllWindows()).toHaveLength(1);
-    const save = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { albums: [] }, 7);
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
+    const save = await electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...snapshot, albums: [] }, 7);
     expect(save.data).toMatchObject({ version: 8, broadcastSeq: 1 });
 
     fs.writeFileSync(
@@ -458,9 +551,10 @@ describe('FavoritesService', () => {
 
     FavoritesService.registerIpcHandlers();
 
+    const snapshot = await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES);
     const [first, second] = await Promise.all([
-      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { folders: [], albums: [{ path: '/a' }], images: [], collections: [] }, 1),
-      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { folders: [], albums: [{ path: '/b' }], images: [], collections: [] }, 1)
+      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...snapshot, albums: [{ path: '/a' }] }, 1),
+      electron.ipcMain.invoke(CHANNELS.SAVE_FAVORITES, { ...snapshot, albums: [{ path: '/b' }] }, 1)
     ]);
 
     expect(first.success).toBe(true);

@@ -209,6 +209,23 @@ test('person preference IPC uses the library service and broadcasts the saved st
   expect(service.setPersonLiked).toHaveBeenCalledWith('person:a', false);
 });
 
+test('person state IPC explicitly reloads person files without asking the index to refresh', async () => {
+  const ipcMain = createIpcMain();
+  const service = {
+    initialized: true,
+    reloadPersonState: jest.fn(async () => ({ likedIds: ['person:recovered'], personalError: null })),
+    getPersonState: jest.fn(),
+    refresh: jest.fn()
+  };
+  registerCosLibraryIpcHandlers({ ipcMain, service });
+
+  await expect(ipcMain.handlers.get(CHANNELS.COS_GET_PERSON_STATE)(null, { reload: true }))
+    .resolves.toEqual({ likedIds: ['person:recovered'], personalError: null });
+  expect(service.reloadPersonState).toHaveBeenCalledTimes(1);
+  expect(service.getPersonState).not.toHaveBeenCalled();
+  expect(service.refresh).not.toHaveBeenCalled();
+});
+
 test('the main process wires the live Cos IPC adapter', () => {
   const { electron } = setupMainProcess();
   expect(electron.ipcMain._handlers.has(CHANNELS.COS_GET_STATUS)).toBe(true);

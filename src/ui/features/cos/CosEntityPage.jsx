@@ -45,7 +45,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const options = { sortBy: 'name', ...(kind === 'cosers' ? { likedOnly } : {}) };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
-  const { refreshIndex, refreshError } = useCosIndexAutoRefresh(reload);
+  const { refreshError } = useCosIndexAutoRefresh(reload);
   const cards = useMemo(() => entityCardItems(items), [items]);
 
   const openEntity = useCallback((card, navigateOptions) => {
@@ -73,7 +73,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
     <CosHeaderControls
       density={density}
       onDensityChange={setDensity}
-      extra={kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={refreshIndex} /> : null}
+      extra={kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}
     />
     </>
   );

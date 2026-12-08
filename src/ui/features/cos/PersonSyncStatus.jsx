@@ -1,16 +1,9 @@
 import React, { useState } from 'react';
 import HeaderPopover from '../../components/HeaderPopover';
 
-export default function PersonSyncStatus({ problem, refresh }) {
+function RetryWarning({ label, description, reason, refresh }) {
   const [retrying, setRetrying] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
-  if (!problem) return null;
-
-  const { reason, readAt } = problem;
-  const date = readAt ? new Date(readAt) : null;
-  const cacheDate = date && Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(date)
-    : null;
 
   async function retry() {
     setRetrying(true);
@@ -25,9 +18,8 @@ export default function PersonSyncStatus({ problem, refresh }) {
   }
 
   return (
-    <HeaderPopover label="顺序资料未更新" warning>
-      {cacheDate ? <strong>{cacheDate}缓存</strong> : null}
-      <p>{readAt ? '当前沿用上次同步的本地资料，仍可正常浏览。' : '暂未取得顺序资料，仍可浏览现有套图。'}</p>
+    <HeaderPopover label={label} warning>
+      <p>{description}</p>
       <button className="btn-primary" type="button" onClick={retry} disabled={retrying}>
         {retrying ? '正在重试…' : '立即重试'}
       </button>
@@ -35,8 +27,22 @@ export default function PersonSyncStatus({ problem, refresh }) {
       <details>
         <summary>查看技术详情</summary>
         <div>{reason}</div>
-        {readAt ? <div>{readAt}</div> : null}
       </details>
     </HeaderPopover>
+  );
+}
+
+export default function PersonSyncStatus({ problem, refresh }) {
+  return (
+    <>
+      {problem?.metadata ? (
+        <RetryWarning label="人物资料异常" reason={problem.metadata} refresh={refresh}
+          description="暂不合并人物别名，仍可按原署名浏览套图。" />
+      ) : null}
+      {problem?.personal ? (
+        <RetryWarning label="人物置顶文件损坏" reason={problem.personal} refresh={refresh}
+          description="未能读取或保存置顶。修复置顶文件后可立即重试。" />
+      ) : null}
+    </>
   );
 }

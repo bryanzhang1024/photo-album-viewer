@@ -10,7 +10,8 @@ const setupMainProcess = ({
   directorySnapshotService = {},
   sourceRootService = {},
   configureElectron,
-  useRealFavoritesIpc = false
+  useRealFavoritesIpc = false,
+  useRealThumbnailService = false
 } = {}) => {
   jest.resetModules();
 
@@ -94,17 +95,21 @@ const setupMainProcess = ({
     getMainWindow: jest.fn(() => null),
     windows: new Set()
   }));
-  jest.doMock('../../src/main/services/ThumbnailService', () => ({
-    THUMBNAIL_CACHE_DIR: '/tmp/photo-album-viewer-thumbnails',
-    FULL_PREVIEW_DIRNAME: 'full-preview',
-    setMaxWorkers: jest.fn(),
-    ensureCacheDir: jest.fn(() => Promise.resolve()),
-    generateThumbnail: jest.fn(),
-    thumbnailService: {
-      getCacheStats: jest.fn(() => Promise.resolve({})),
-      getRuntimeStats: jest.fn(() => ({}))
-    }
-  }));
+  jest.doMock('../../src/main/services/ThumbnailService', () => {
+    if (useRealThumbnailService) return jest.requireActual('../../src/main/services/ThumbnailService');
+    return {
+      THUMBNAIL_CACHE_DIR: '/tmp/photo-album-viewer-thumbnails',
+      FULL_PREVIEW_DIRNAME: 'full-preview',
+      setMaxWorkers: jest.fn(),
+      ensureCacheDir: jest.fn(() => Promise.resolve(true)),
+      generateThumbnail: jest.fn(),
+      thumbnailService: {
+        getCacheStats: jest.fn(() => Promise.resolve({})),
+        getRuntimeStats: jest.fn(() => ({})),
+        scheduleIdleCleanup: jest.fn()
+      }
+    };
+  });
   jest.doMock('../../src/main/services/FavoritesService', () => ({
     registerIpcHandlers: useRealFavoritesIpc
       ? jest.requireActual('../../src/main/services/FavoritesService').registerIpcHandlers

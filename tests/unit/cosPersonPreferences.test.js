@@ -5,8 +5,7 @@ const path = require('path');
 const { CosPersonPreferencesService } = require('../../src/main/services/CosPersonPreferencesService');
 let dir, configPath, metadataDir;
 const identity = { schema: 'cos-identity-mapping/1', people: [{ person_id: 'person:a', canonical_name: 'A', liked: true }], automatic_matches: [] };
-const order = { schema: 'cos-person-source-order/1', sources: [], sets: [] };
-beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-people-')); configPath = path.join(dir, 'preferences.json'); metadataDir = dir; fs.writeFileSync(path.join(dir, '人物身份.json'), JSON.stringify(identity)); fs.writeFileSync(path.join(dir, '套图顺序.json'), JSON.stringify(order)); });
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pav-people-')); configPath = path.join(dir, 'preferences.json'); metadataDir = dir; fs.writeFileSync(path.join(dir, '人物身份.json'), JSON.stringify(identity)); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 test('imports approved likes once; explicit false survives metadata refresh and restart', async () => {
   const service = new CosPersonPreferencesService({ configPath, metadataDir }); await service.initialize(); expect(service.getData().likedIds).toEqual(['person:a']);
@@ -105,14 +104,92 @@ test('failed write leaves prior in-memory and persisted likes unchanged', async 
 test('corrupt personal data is preserved and does not reseed or overwrite on toggle', async () => {
   fs.writeFileSync(configPath, '{broken'); const service = new CosPersonPreferencesService({ configPath, metadataDir }); await service.initialize(); expect(service.getData().error).toBeTruthy(); await expect(service.setLiked('person:a', true)).rejects.toThrow(); expect(fs.readFileSync(configPath, 'utf8')).toBe('{broken');
 });
-test('missing source retains last valid data with visible stale status, independent of likes', async () => {
-  const service = new CosPersonPreferencesService({ configPath, metadataDir }); await service.initialize(); fs.unlinkSync(path.join(dir, '套图顺序.json')); await service.reloadMetadata(); expect(service.getData().identity.people).toHaveLength(1); expect(service.getData().error).toBeTruthy(); expect(service.getData().likedIds).toEqual(['person:a']);
+test('missing identity is normal, even after a prior successful load', async () => {
+  const service = new CosPersonPreferencesService({ configPath, metadataDir });
+  await service.initialize();
+  fs.unlinkSync(path.join(dir, '人物身份.json'));
+
+  await service.reloadMetadata();
+
+  expect(service.getData()).toMatchObject({ metadataError: null, likedIds: ['person:a'] });
+  expect(service.getData().identity).toBeUndefined();
 });
-test('cooperative set with multiple person_ids is valid; contradictory person definition is rejected', async () => {
-  fs.writeFileSync(path.join(dir, '套图顺序.json'), JSON.stringify({ ...order, sets: [{ id: 's', person_ids: ['person:a', 'person:b'], positions: [] }] })); const service = new CosPersonPreferencesService({ configPath, metadataDir }); await service.initialize(); expect(service.getData().error).toBeNull();
-  fs.writeFileSync(path.join(dir, '人物身份.json'), JSON.stringify({ ...identity, people: [...identity.people, { person_id: 'person:a', canonical_name: 'Different' }] })); await service.reloadMetadata(); expect(service.getData().error).toBeTruthy(); expect(service.getData().identity.people).toHaveLength(1);
+
+test('invalid obsolete order and receipt files are never read', async () => {
+  fs.writeFileSync(path.join(dir, '套图顺序.json'), '{broken');
+  fs.writeFileSync(path.join(dir, '发布回执.json'), '{broken');
+  const readFile = jest.fn((...args) => fs.promises.readFile(...args));
+  const service = new CosPersonPreferencesService({
+    configPath, metadataDir, requireReceipt: true, fs: { ...fs.promises, readFile }
+  });
+
+  await service.initialize();
+
+  expect(service.getData()).toMatchObject({ metadataError: null, likedIds: ['person:a'] });
+  expect(readFile.mock.calls.map(([file]) => file)).toEqual(expect.arrayContaining([
+    configPath, path.join(dir, '人物身份.json')
+  ]));
+  expect(readFile.mock.calls.map(([file]) => file)).not.toEqual(expect.arrayContaining([
+    path.join(dir, '套图顺序.json')
+  ]));
+  expect(readFile.mock.calls.map(([file]) => file)).not.toEqual(expect.arrayContaining([
+    path.join(dir, '发布回执.json')
+  ]));
 });
-test('publication hash mismatch is not activated or imported as personal preferences', async () => {
-  fs.writeFileSync(path.join(dir, '发布回执.json'), JSON.stringify({ schema: 'cos-library-data-publication/1', release_id: 'v2', files: [{ name: '人物身份.json', published_sha256: 'wrong' }, { name: '套图顺序.json', published_sha256: 'wrong' }] }));
-  const service = new CosPersonPreferencesService({ configPath, metadataDir, requireReceipt: true }); await service.initialize(); expect(service.getData().error).toMatch(/哈希/); expect(service.getData().likedIds).toEqual([]); expect(fs.existsSync(configPath)).toBe(false);
+
+test.each([
+  ['null person', { people: [null] }],
+  ['array person', { people: [[]] }],
+  ['blank person id', { people: [{ person_id: 'person: ', canonical_name: 'A' }] }],
+  ['non-string name', { people: [{ person_id: 'person:a', canonical_name: {} }] }],
+  ['contradictory person id', { people: [...identity.people, { person_id: 'person:a', canonical_name: 'Different' }] }],
+  ['null match', { automatic_matches: [null] }],
+  ['empty match', { automatic_matches: [{}] }],
+  ['invalid match target', { automatic_matches: [
+    { set_id: 'set-one', original_alias: 'Alias', person_id: 'person:a', canonical_name: 42, status: 'confirmed' }
+  ] }]
+])('rejects %s before publishing person data', async (_kind, invalid) => {
+  fs.writeFileSync(path.join(dir, '人物身份.json'), JSON.stringify({ ...identity, ...invalid }));
+  const service = new CosPersonPreferencesService({ configPath, metadataDir });
+
+  await expect(service.initialize()).resolves.toBeUndefined();
+
+  expect(service.getData().metadataError).toBeTruthy();
+  expect(service.getData().identity).toBeUndefined();
+  expect(fs.existsSync(configPath)).toBe(false);
+});
+
+test('accepts a complete confirmed match for a person without a pinned-person ID', async () => {
+  const automaticMatch = {
+    set_id: 'set-one', original_alias: 'Alias', person_id: null, canonical_name: 'B', status: 'confirmed'
+  };
+  fs.writeFileSync(path.join(dir, '人物身份.json'), JSON.stringify({
+    ...identity, automatic_matches: [automaticMatch]
+  }));
+  const service = new CosPersonPreferencesService({ configPath, metadataDir });
+
+  await service.initialize();
+
+  expect(service.getData()).toMatchObject({
+    identity: { automatic_matches: [automaticMatch] }, metadataError: null
+  });
+});
+
+test('retries a corrupt personal file and restores pins in the running service after repair', async () => {
+  fs.writeFileSync(configPath, '{broken');
+  const service = new CosPersonPreferencesService({ configPath, metadataDir });
+  await service.initialize();
+  expect(service.getData()).toMatchObject({ personalError: expect.any(String), metadataError: null });
+  await expect(service.setLiked('person:a', true)).rejects.toThrow();
+  expect(fs.readFileSync(configPath, 'utf8')).toBe('{broken');
+
+  fs.writeFileSync(configPath, JSON.stringify({
+    version: 1, imported: true, people: { 'person:restored': { liked: true } }
+  }));
+  await service.reloadMetadata();
+
+  expect(service.getData()).toMatchObject({
+    personalError: null, metadataError: null, likedIds: ['person:restored']
+  });
+  await expect(service.setLiked('person:restored', false)).resolves.toMatchObject({ likedIds: [] });
 });
