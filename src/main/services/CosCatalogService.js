@@ -71,6 +71,54 @@ function belongsToLocation(relativePath, locationPath) {
     && !relativePath.split(path.sep).includes('..') && relativePath.startsWith(`${locationPath}${path.sep}`);
 }
 
+function isAlbumRelativePath(value) {
+  return typeof value === 'string' && Boolean(value) && value === path.basename(value)
+    && value !== '..' && value !== '.' && !value.includes('\0');
+}
+
+function validateCachedSet(record, rootId) {
+  if (typeof record?.id !== 'string' || !record.id.trim() || !Array.isArray(record.locations)
+    || !record.locations.length) {
+    throw new TypeError('Invalid Cos cached set');
+  }
+  const textFields = [record.displayName, record.originalName, record.type];
+  const tagFields = [record.kinds, record.cosers, record.characters, record.looks, record.works, record.themes];
+  if (textFields.some(value => value !== undefined && typeof value !== 'string')
+    || tagFields.some(value => value !== undefined && (!Array.isArray(value)
+      || value.some(tag => typeof tag !== 'string')))
+    || (record.lastModified !== undefined && !Number.isFinite(record.lastModified))) {
+    throw new TypeError('Invalid Cos cached set');
+  }
+  const folders = new Set();
+  for (const location of record.locations) {
+    if (location?.rootId !== rootId || !isAlbumRelativePath(location.relativePath)
+      || (location.locationId !== undefined && (typeof location.locationId !== 'string' || !location.locationId))
+      || (location.mediaPaths !== undefined && (!Array.isArray(location.mediaPaths)
+        || location.mediaPaths.some(file => !belongsToLocation(file, location.relativePath))))) {
+      throw new TypeError('Invalid Cos cached location');
+    }
+    folders.add(location.relativePath);
+  }
+  const validFile = file => {
+    const directory = typeof file === 'string' ? file.split(path.sep, 1)[0] : null;
+    return folders.has(directory) && belongsToLocation(file, directory);
+  };
+  const { media } = record;
+  if (media == null) return;
+  let valid;
+  if (Array.isArray(media)) {
+    valid = media.every(item => item?.rootId === rootId && validFile(item.relativePath)
+      && (item.id === undefined || typeof item.id === 'string'));
+  } else if (media.rootId === rootId && Array.isArray(media.paths)) {
+    valid = media.paths.every(validFile);
+  } else {
+    valid = media.rootId === rootId && folders.has(media.directory) && Array.isArray(media.names)
+      && media.names.every(name => typeof name === 'string' && !path.isAbsolute(name)
+        && !name.split(path.sep).includes('..') && validFile(path.join(media.directory, name)));
+  }
+  if (!valid) throw new TypeError('Invalid Cos cached media');
+}
+
 function paginate(items, options = {}) {
   const requestedOffset = Number(options.offset);
   const requestedLimit = Number(options.limit);
@@ -367,11 +415,16 @@ class CosCatalogService {
     return { version: 3, sets: [...this.sets.values()].map(record => this.exportSet(record)), errors: this.getErrors() };
   }
 
-  importSnapshot(snapshot, roots = []) {
+  importSnapshot(snapshot, roots = [], { rootId: strictRootId } = {}) {
     if (!snapshot || ![1, 2, 3].includes(snapshot.version) || !Array.isArray(snapshot.sets)) {
       throw new TypeError('Unsupported Cos catalog snapshot');
     }
 
+    if (strictRootId && snapshot.errors !== undefined && (!Array.isArray(snapshot.errors)
+      || snapshot.errors.some(error => error?.rootId !== strictRootId
+        || typeof error.relativePath !== 'string' || typeof error.message !== 'string'))) {
+      throw new TypeError('Invalid Cos cached errors');
+    }
     this.reset();
     const rootMap = new Map(roots.map((root) => [root.id, root]));
     this.errors = Array.isArray(snapshot.errors)
@@ -379,6 +432,7 @@ class CosCatalogService {
       : [];
 
     snapshot.sets.forEach((cached) => {
+      if (strictRootId) validateCachedSet(cached, strictRootId);
       const cachedMedia = Array.isArray(cached.media) ? cached.media
         : cached.media?.paths?.map(relativePath => ({ rootId: cached.media.rootId, relativePath }))
           || cached.media?.names?.map(name => ({ rootId: cached.media.rootId,
@@ -386,8 +440,7 @@ class CosCatalogService {
       const locations = (Array.isArray(cached.locations) ? cached.locations : []).flatMap(location => {
         const { rootId, relativePath } = location;
         const root = rootMap.get(rootId);
-        if (!root || typeof relativePath !== 'string' || relativePath !== path.basename(relativePath)
-          || relativePath === '..' || relativePath === '.' || relativePath.includes('\0') || !relativePath) return [];
+        if (!root || !isAlbumRelativePath(relativePath)) return [];
         const status = root.status === 'online' ? 'online' : 'offline';
         const albumPath = path.join(root.path, relativePath);
         const paths = Array.isArray(location.mediaPaths)
@@ -403,7 +456,7 @@ class CosCatalogService {
       });
       const record = {
         id: cached.id,
-        displayName: cached.displayName,
+        displayName: cached.displayName || locations[0]?.relativePath || cached.id,
         originalName: typeof cached.originalName === 'string' ? cached.originalName : '',
         kinds: uniqueStrings(cached.kinds).length ? uniqueStrings(cached.kinds) : locations.map(l => {
           const root = rootMap.get(l.rootId);
@@ -432,27 +485,19 @@ class CosCatalogService {
   }
 
   setPersonData(data) {
-    this.clearSetListCache();
-    this.personData = data;
-    this.personGroupsCache = null;
-    this.personByName = new Map((data?.identity?.people || []).map(p => [p.canonical_name, p]));
-    this.personAliases = new Map();
+    const names = new Map((data?.identity?.people || []).map(p => [p.canonical_name, p]));
+    const aliases = new Map();
     for (const match of data?.identity?.automatic_matches || []) {
-      if (match.status !== 'confirmed' || !match.set_id || !match.original_alias || !match.canonical_name) continue;
-      this.personAliases.set(`${match.set_id}\0${match.original_alias}`, {
+      if (match.status !== 'confirmed') continue;
+      aliases.set(`${match.set_id}\0${match.original_alias}`, {
         person_id: match.person_id || makeEntityId('coser', match.canonical_name), canonical_name: match.canonical_name
       });
     }
-    this.sourcePositions = new Map();
-    for (const row of data?.order?.sets || []) {
-      const positions = new Map();
-      for (const p of row.positions || []) {
-        if (p.status !== 'verified' || !Number.isFinite(p.position_number) || p.position_number < 0) continue;
-        const previous = positions.get(p.sequence_id);
-        if (!previous || p.position_number < previous.position_number) positions.set(p.sequence_id, p);
-      }
-      this.sourcePositions.set(row.id, positions);
-    }
+    this.clearSetListCache();
+    this.personData = data;
+    this.personGroupsCache = null;
+    this.personByName = names;
+    this.personAliases = aliases;
   }
 
   personGroups() {
@@ -491,22 +536,6 @@ class CosCatalogService {
     const rank = item => item.liked ? 0 : item.id === SINGLETON_COSERS_ID ? 1 : item.id === UNKNOWN_COSER_ID ? 2 : 3;
     items.sort((a, b) => rank(a) - rank(b) || naturalCompare(a.name, b.name) || naturalCompare(a.id, b.id));
     return { ...paginate(items, options), likedCount: [...this.personGroups().keys()].filter(id => this.isPersonLiked(id)).length };
-  }
-
-  orderInfo(options = {}, filtered = this.matchingSets(options)) {
-    const full = this.matchingSets({ ...options, query: '' });
-    const sources = (this.personData?.order?.sources || []).map(source => ({
-      id: source.sequence_id,
-      label: source.publisher || source.label_prefix || source.source_path?.split('/').filter(Boolean).slice(-2).join(' / ') || '历史来源',
-      kind: source.kind,
-      count: full.filter(r => this.sourcePositions?.get(r.id)?.has(source.sequence_id)).length
-    })).filter(s => s.count > 0).sort((a, b) =>
-      Number(b.kind === 'uploader_directory') - Number(a.kind === 'uploader_directory') || b.count - a.count || naturalCompare(a.id, b.id));
-    const sequenceId = options.sequenceId || sources[0]?.id || null;
-    const knownCount = filtered.filter(r => this.sourcePositions?.get(r.id)?.has(sequenceId)).length;
-    return { sequenceId, sources, knownCount, unknownCount: filtered.length - knownCount,
-      globalUnknownCount: filtered.filter(r => !this.sourcePositions?.get(r.id)?.size).length,
-      revision: this.personData?.revision || null, error: this.personData?.metadataError ?? null };
   }
 
   listCharacters(options = {}) {
@@ -625,7 +654,7 @@ class CosCatalogService {
     return candidates.filter((record) => !query || record.searchText.includes(query));
   }
 
-  orderedSets(options = {}, candidates = this.matchingSets(options), orderInfo) {
+  orderedSets(options = {}, candidates = this.matchingSets(options)) {
     const direction = options.sortDirection === 'desc' ? -1 : 1;
     if (options.sortBy === 'firstIntakeAt') {
       const dates = this.firstIntakeDates;
@@ -643,15 +672,6 @@ class CosCatalogService {
         return byDate || naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
       });
     }
-    if (options.sortBy === 'sourceOrder') {
-      const info = orderInfo || this.orderInfo(options, candidates);
-      return candidates.sort((a, b) => {
-        const left = this.sourcePositions?.get(a.id)?.get(info.sequenceId)?.position_number;
-        const right = this.sourcePositions?.get(b.id)?.get(info.sequenceId)?.position_number;
-        if ((left === undefined) !== (right === undefined)) return left === undefined ? 1 : -1;
-        return (left !== undefined ? direction * (left - right) : 0) || naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
-      });
-    }
     return candidates.sort((left, right) => {
       const primary = options.sortBy === 'imageCount' ? left.imageCount - right.imageCount
         : options.sortBy === 'lastModified' ? (left.lastModified || 0) - (right.lastModified || 0)
@@ -664,39 +684,25 @@ class CosCatalogService {
     // The cache is scoped to the current index and person data; pagination isn't part of the key.
     const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
     const filters = [options.kind, options.type, options.theme, options.characterId, options.lookId, options.coserId];
-    const sequenceId = options.sortBy === 'sourceOrder' ? options.sequenceId : null;
-    const keyParts = [query, ...filters, options.sortBy, options.sortDirection, sequenceId];
+    const keyParts = [query, ...filters, options.sortBy, options.sortDirection];
     const key = keyParts.every(value => value == null || typeof value === 'string')
       ? JSON.stringify(keyParts)
       : null;
-    let entry = this.setListCache.get(key);
-    if (entry) {
+    let records = this.setListCache.get(key);
+    if (records) {
       this.setListCache.delete(key);
     } else {
-      const candidates = this.matchingSets(options);
-      const info = options.sortBy === 'sourceOrder' ? this.orderInfo(options, candidates) : null;
-      entry = { records: this.orderedSets(options, candidates, info), info };
+      records = this.orderedSets(options);
     }
     if (key !== null) {
-      this.setListCache.set(key, entry);
+      this.setListCache.set(key, records);
       if (this.setListCache.size > SET_LIST_CACHE_LIMIT) {
         this.setListCache.delete(this.setListCache.keys().next().value);
       }
     }
 
-    const { records, info } = entry;
     const page = paginate(records, options);
-    page.items = page.items.map(record => {
-      const item = this.toSetDto(record);
-      if (!info) return item;
-      const positions = this.sourcePositions?.get(record.id);
-      return {
-        ...item,
-        sourceOrder: positions?.get(info.sequenceId)?.position_number ?? null,
-        hasOtherSourceOrder: Boolean(positions?.size)
-      };
-    });
-    if (info) page.orderInfo = { ...info, sources: info.sources.map(source => ({ ...source })) };
+    page.items = page.items.map(record => this.toSetDto(record));
     return page;
   }
 

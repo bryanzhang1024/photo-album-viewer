@@ -231,6 +231,19 @@ describe('SourceRootService', () => {
     expect(fakeFs.calls.filter(([operation]) => operation === 'rename')).toEqual([]);
   });
 
+  test('rereads a corrupt registry after it is repaired in the same process', async () => {
+    const fakeFs = createFakeFs({ initialRegistry: '{not json' });
+    const service = loadService(fakeFs);
+    await expect(service.listSourceRoots()).rejects.toMatchObject({ code: 'SOURCE_ROOT_REGISTRY_CORRUPT' });
+
+    const document = createSourceRootRegistryV1({ sources: [createSourceRootV1()] });
+    fakeFs.files.set(REGISTRY_PATH, JSON.stringify(document));
+
+    await expect(service.listSourceRoots()).resolves.toEqual(document.sources);
+    await expect(service.getSourceRoot(SOURCE_ID)).resolves.toEqual(document.sources[0]);
+    expect(writeTargets(fakeFs)).toEqual([]);
+  });
+
   test('ensures an existing equivalent root idempotently', async () => {
     const existing = createSourceRootV1({ rootPath: 'C:/Photos' });
     const fakeFs = createFakeFs({

@@ -2,7 +2,9 @@ import { invoke, CHANNELS, subscribe } from './ipc';
 import { getThumbnailCacheGeneration, requestThumbnail, subscribeThumbnailCacheInvalidation } from './thumbnails';
 import { mediaContentVersion } from './album';
 
-export const getPersonState = () => invoke(CHANNELS.COS_GET_PERSON_STATE);
+export const getPersonState = (options) => (
+  options ? invoke(CHANNELS.COS_GET_PERSON_STATE, options) : invoke(CHANNELS.COS_GET_PERSON_STATE)
+);
 export const setPersonLiked = (id, liked) => invoke(CHANNELS.COS_SET_PERSON_LIKED, id, liked);
 
 export const getStatus = (options) => options ? invoke(CHANNELS.COS_GET_STATUS, options) : invoke(CHANNELS.COS_GET_STATUS);

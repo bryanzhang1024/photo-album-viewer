@@ -14,11 +14,11 @@ test('an older load-more response cannot append into a new search', async () => 
   await act(async () => { finishOld({ items: [{ id: 'stale' }], total: 61 }); });
   expect(screen.getByTestId('items').textContent).toBe('new');
 });
-test('a changed source release during paging reloads the collection instead of mixing versions', async () => {
+test('a rebuilt index during paging reloads the collection instead of mixing versions', async () => {
   let second = false;
   const fetcher = jest.fn(options => {
-    if (options.offset) { second = true; return Promise.resolve({ items: [{ id: 'new-tail' }], total: 61, orderInfo: { revision: 'r2' } }); }
-    return Promise.resolve(second ? { items: [{ id: 'r2-head' }], total: 1, orderInfo: { revision: 'r2' } } : { items: Array.from({ length: 60 }, (_, i) => ({ id: `r1-${i}` })), total: 61, orderInfo: { revision: 'r1' } });
+    if (options.offset) { second = true; return Promise.resolve({ items: [{ id: 'new-tail' }], total: 61, revision: 2 }); }
+    return Promise.resolve(second ? { items: [{ id: 'r2-head' }], total: 1, revision: 2 } : { items: Array.from({ length: 60 }, (_, i) => ({ id: `r1-${i}` })), total: 61, revision: 1 });
   });
   render(<Harness fetcher={fetcher} query="same" />);
   await waitFor(() => expect(screen.getByTestId('items').textContent).toContain('r1-59'));

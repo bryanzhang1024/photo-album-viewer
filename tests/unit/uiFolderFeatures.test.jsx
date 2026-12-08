@@ -390,7 +390,9 @@ describe('文件夹网格 · 多选文件操作', () => {
       fireEvent.keyDown(grid, { key: 'Backspace', metaKey: true });
     }
     await waitFor(() => expect(screen.queryByText('1.jpg')).not.toBeInTheDocument());
-    expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([['trash-image', '/A/1.jpg']]);
+    expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([
+      ['trash-image', { path: '/A/1.jpg', size: 1024, mtimeMs: 200 }]
+    ]);
   });
 
   test('⌘⌫ 只把所选图片移到废纸篓，部分失败后仍可重试', async () => {
@@ -399,7 +401,9 @@ describe('文件夹网格 · 多选文件操作', () => {
     window.electronAPI.invoke = (channel, payload) => {
       if (channel === 'trash-image') {
         calls.push([channel, payload]);
-        return Promise.resolve({ success: payload !== '/A/2.jpg' });
+        return Promise.resolve((payload.path || payload) === '/A/2.jpg'
+          ? { success: false, skipped: true, conflict: 'file-changed' }
+          : { success: true });
       }
       return original(channel, payload);
     };
@@ -414,11 +418,12 @@ describe('文件夹网格 · 多选文件操作', () => {
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0][0].message).toContain('2 张');
     expect(calls.filter(([channel]) => channel === 'trash-image')).toEqual([
-      ['trash-image', '/A/1.jpg'], ['trash-image', '/A/2.jpg']
+      ['trash-image', { path: '/A/1.jpg', size: 1024, mtimeMs: 200 }],
+      ['trash-image', { path: '/A/2.jpg', size: 2048, mtimeMs: 201 }]
     ]);
     expect(screen.getByText('2.jpg').closest('article')).toHaveClass('selected');
     expect(screen.getByText('3.jpg').closest('article')).not.toHaveClass('selected');
-    expect(screen.getByRole('status')).toHaveTextContent('失败 1 张');
+    expect(screen.getByRole('status')).toHaveTextContent('1 张图片已变化，已跳过（请刷新后重试）');
   });
 
   test('从已选缩略图拖出整批，未选缩略图只拖出自己', async () => {

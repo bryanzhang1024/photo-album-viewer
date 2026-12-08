@@ -158,10 +158,26 @@ describe('查看器 · 慢图过渡期', () => {
     load();
     await act(async () => accept(true));
     expect(invoke.mock.calls.filter(([channel]) => channel === 'trash-image')).toEqual([
-      ['trash-image', IMAGES[0].path]
+      ['trash-image', { path: IMAGES[0].path, size: 1024, mtimeMs: 0 }]
     ]);
     expect(onDeleted).toHaveBeenCalledWith(IMAGES[0]);
     expect(screen.getByText(/2 \/ 3/)).toBeInTheDocument();
+  });
+
+  test('同名图片已变化时保留当前照片并提示没有删除', async () => {
+    const onDeleted = jest.fn();
+    const { invoke } = await renderSlowViewer({ onDeleted });
+    const original = invoke.getMockImplementation();
+    invoke.mockImplementation(async (channel, ...args) => channel === 'trash-image'
+      ? { success: false, skipped: true, conflict: 'file-changed', error: '图片已变化，未移到废纸篓；请刷新后重试' }
+      : original(channel, ...args));
+    mockConfirmDialog().mockResolvedValue(true);
+
+    fireEvent.keyDown(window, { key: 'Delete' });
+
+    expect(await screen.findByText(/图片已变化.*未移到废纸篓/)).toBeInTheDocument();
+    expect(screen.getByAltText('1.jpg')).toBeInTheDocument();
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 });
 

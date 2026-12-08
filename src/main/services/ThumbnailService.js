@@ -159,6 +159,8 @@ class ThumbnailService {
   constructor() {
     this.cacheDir = THUMBNAIL_CACHE_DIR;
     this.cacheDirReady = false;
+    this.cacheDirError = null;
+    this.cacheDirSetup = null;
     this.cacheGeneration = 0;
     this.cacheClear = null;
     this.cacheMutations = new Map();
@@ -216,21 +218,24 @@ class ThumbnailService {
   }
 
   /**
-   * 初始化缓存目录 - 只执行一次
+   * 合并并发初始化；失败后允许下一次请求重试。
    */
   async ensureCacheDir() {
-    if (this.cacheDirReady) return;
-
-    try {
-      await mkdir(this.cacheDir, { recursive: true });
-      this.cacheDirReady = true;
-    } catch (err) {
-      if (err.code !== 'EEXIST') {
-        console.error('创建缩略图缓存目录失败:', err);
-        throw err;
-      }
-      this.cacheDirReady = true;
+    if (this.cacheDirReady) return true;
+    if (!this.cacheDirSetup) {
+      this.cacheDirSetup = mkdir(this.cacheDir, { recursive: true }).then(() => {
+        this.cacheDirReady = true;
+        this.cacheDirError = null;
+        return true;
+      }, (error) => {
+        if (!this.cacheDirError) console.warn('缩略图缓存不可用，原图访问不受影响:', error.message);
+        this.cacheDirError = error;
+        return false;
+      }).finally(() => {
+        this.cacheDirSetup = null;
+      });
     }
+    return this.cacheDirSetup;
   }
 
   /**
@@ -319,7 +324,10 @@ class ThumbnailService {
     const { imagePath, width, height, mtimeMs, size, retryUrl, generation } = task;
     if (this.cacheClear) await this.cacheClear.catch(() => {});
     if (task.state !== 'checking') return;
-    if (!this.cacheDirReady) await this.ensureCacheDir();
+    if (!this.cacheDirReady && !await this.ensureCacheDir()) {
+      this.settleTask(task, null);
+      return;
+    }
     if (task.state !== 'checking') return;
 
     let sourceVersion;
@@ -827,8 +835,8 @@ class ThumbnailService {
       };
 
       try {
-        await this.ensureCacheDir();
-        await clearFiles(this.cacheDir);
+        if (await this.ensureCacheDir()) await clearFiles(this.cacheDir);
+        else recordFailure(this.cacheDir, this.cacheDirError);
       } catch (error) {
         recordFailure(this.cacheDir, error);
       }
@@ -912,7 +920,7 @@ class ThumbnailService {
       }
     }
     if (generation !== this.cacheGeneration) return;
-    await this.ensureCacheDir();
+    if (!await this.ensureCacheDir()) return;
     await this.mutateCache(generation, marker, () => writeFile(marker, String(now)));
   }
 
@@ -949,6 +957,7 @@ class ThumbnailService {
 
     return {
       ...counters,
+      cacheDirectoryDegraded: Boolean(this.cacheDirError),
       hitRate,
       pendingTasks: this.pendingTasks.size,
       activeWorkers: this.activeWorkers,

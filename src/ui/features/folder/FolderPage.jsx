@@ -25,9 +25,9 @@ import {
   useFavoritesSnapshot,
   setFolderFavorite, setImageFavorite
 } from '../../data/favorites';
-import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
+import { startImageDrag, CHANNELS } from '../../data/ipc';
 import { watchDirectory } from '../../data/directory';
-import { openExternal, revealInFinder } from '../../data/files';
+import { imageTrashTarget, openExternal, revealInFinder, trashBatchMessage, trashImage } from '../../data/files';
 import { compareFolders, compareWith } from '../../data/folderSort';
 import {
   DENSITY_LEVELS as DENSITIES,
@@ -173,7 +173,10 @@ export default function FolderPage({
 
   const selectableImages = useMemo(() => filtered
     .filter(item => item.kind === 'image')
-    .map(item => ({ key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath) })),
+    .map(item => ({
+      key: item.key, path: albumImageAbsolutePath(source.rootPath, item.relativePath),
+      size: item.size, mtimeMs: item.mtimeMs
+    })),
   [filtered, source.rootPath]);
   const gridScope = JSON.stringify([selectionScope, source.sourceId, relativePath, searchQuery, sortState.field, sortState.direction]);
   const selectedFolder = selectedKey && filtered.find(item => item.kind === 'folder' && item.key === selectedKey);
@@ -292,18 +295,20 @@ export default function FolderPage({
   const trashSelection = async (selected = multi.actionItems) => {
     if (batchInProgress.current || !selected.length) return;
 
+    const targets = selected.map(item => ({ key: item.key, target: imageTrashTarget(item) }));
     batchInProgress.current = true;
     try {
-      if (!await confirmAction(`将 ${selected.length} 张图片移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
+      if (!await confirmAction(`将 ${targets.length} 张图片移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
       setBatchMessage('正在移到废纸篓…');
       const deleted = [];
-      for (const item of selected) {
-        const result = await invoke(CHANNELS.TRASH_IMAGE, item.path).catch(() => null);
-        if (result?.success) deleted.push(item.key);
+      let skipped = 0;
+      for (const { key, target } of targets) {
+        const result = await trashImage(target).catch(() => null);
+        if (result?.success) deleted.push(key);
+        else if (result?.skipped) skipped += 1;
       }
       setDeletedKeys(previous => new Set([...previous, ...deleted]));
-      const failed = selected.length - deleted.length;
-      setBatchMessage(`已移到废纸篓 ${deleted.length} 张${failed ? ` · 失败 ${failed} 张` : ''}`);
+      setBatchMessage(trashBatchMessage(targets.length, deleted.length, skipped));
       if (deleted.length) reload();
     } catch (error) {
       setBatchMessage(error?.message || '移到废纸篓失败');
@@ -618,7 +623,7 @@ export default function FolderPage({
         label: paths.length > 1 ? `复制 ${paths.length} 张原图` : '复制原图',
         onSelect: () => multi.copyFilesToClipboard(paths)
       });
-      const selected = multi.selectedKeys.has(item.key) ? multi.actionItems : [{ key: item.key, path: absolutePath }];
+      const selected = multi.selectedKeys.has(item.key) ? multi.actionItems : [{ ...item, path: absolutePath }];
       items.push({ key: 'trash-selection', label: '移到废纸篓', onSelect: () => trashSelection(selected) });
     }
     return items;

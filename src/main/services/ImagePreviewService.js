@@ -11,6 +11,7 @@ let temporarySequence = 0;
 // Only derived browser previews are written; callers authorize the original path first.
 async function resolveBrowserImage(source, cacheDirectory, cache, { retry = false } = {}) {
   if (!CONVERTED_FORMATS.has(path.extname(source).toLowerCase())) return source;
+  if (cache?.cacheDirError && !await cache.ensureCacheDir()) return source;
   const generation = cache?.cacheGeneration;
   const assertCurrent = () => {
     if (cache && generation !== cache.cacheGeneration) throw new Error('Preview cache was cleared');

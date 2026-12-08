@@ -1,14 +1,16 @@
 const { app, ipcMain, BrowserWindow, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 const { isDeepStrictEqual, promisify } = require('util');
 const { inspectFavorite, captureFavoriteIdentity, matchesTrashedFile } = require('./FavoriteIdentity');
 const { createFavoriteRepair } = require('./FavoriteRepair');
+const { getPortableRelativePath } = require('../../common/path-codec');
 const CHANNELS = require(path.join(__dirname, '..', '..', 'common', 'ipc-channels.js'));
 const {
   attachFavoritesLocators,
   favoriteFolderDisplayKey,
+  getFavoriteCosSetId,
   materializeAlbumPreviewPaths,
   materializeFavoritesData
 } = require(path.join(__dirname, '..', '..', 'common', 'favorite-locator.js'));
@@ -33,7 +35,7 @@ let lastIdentitySweep = 0;
 let saveChain = Promise.resolve();
 let writeSequence = 0;
 let broadcastSeq = 0;
-let lastBroadcastData;
+let lastBroadcastRevision;
 
 function enqueueSave(task) {
   const next = saveChain.then(task, task);
@@ -41,21 +43,38 @@ function enqueueSave(task) {
   return next;
 }
 
-async function writeFavoritesAtomic(data) {
+function hashContents(contents) {
+  return createHash('sha256').update(contents).digest('hex');
+}
+
+async function writeFavoritesAtomic(data, expectedRevision) {
   const serialized = JSON.stringify(data, null, 2);
   const tempPath = `${FAVORITES_FILE_PATH}.${process.pid}.${++writeSequence}.tmp`;
   try {
     await writeFile(tempPath, serialized, 'utf8');
+    // Recheck after asynchronous projection and temp-file I/O: another process
+    // may have restored the file since the transaction began.
+    if (expectedRevision !== undefined) {
+      const diskRevision = await readFile(FAVORITES_FILE_PATH).then(hashContents, (error) => {
+        if (error?.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (diskRevision !== expectedRevision) {
+        await unlink(tempPath).catch(() => {});
+        return null;
+      }
+    }
     await rename(tempPath, FAVORITES_FILE_PATH);
+    return hashContents(serialized);
   } catch (error) {
     await unlink(tempPath).catch(() => {});
     throw error;
   }
 }
 
-function broadcastFavorites(projected, stored) {
-  const payload = { ...projected, broadcastSeq: ++broadcastSeq };
-  lastBroadcastData = stored;
+function broadcastFavorites(projected, contentRevision) {
+  const payload = { ...projected, contentRevision, broadcastSeq: ++broadcastSeq };
+  lastBroadcastRevision = contentRevision;
   BrowserWindow.getAllWindows().forEach((window) => {
     if (window.webContents && !window.webContents.isDestroyed()) {
       window.webContents.send(CHANNELS.FAVORITES_UPDATED, payload);
@@ -82,7 +101,8 @@ function scheduleWatcherRestart(delayMs = 1000) {
 }
 
 async function readFavoritesFile() {
-  return JSON.parse(await readFile(FAVORITES_FILE_PATH, 'utf8'));
+  const raw = await readFile(FAVORITES_FILE_PATH);
+  return { data: JSON.parse(raw.toString('utf8')), contentRevision: hashContents(raw) };
 }
 
 // Called only inside the save queue. Re-read in case a queued save already created the file.
@@ -99,12 +119,12 @@ async function loadOrInitializeFavorites() {
       version: 1,
       lastModified: Date.now()
     };
-    await writeFavoritesAtomic(defaultData);
-    return defaultData;
+    const contentRevision = await writeFavoritesAtomic(defaultData);
+    return { data: defaultData, contentRevision };
   }
 }
 
-async function loadFavoritesInternal() {
+async function loadFavoritesRecord() {
   try {
     return await readFavoritesFile();
   } catch (error) {
@@ -113,15 +133,42 @@ async function loadFavoritesInternal() {
   }
 }
 
-async function listSourceRoots() {
-  const sources = sourceRootService ? await sourceRootService.listSourceRoots() : [];
-  return [...sources, ...listAdditionalRoots()];
+async function loadFavoritesInternal() {
+  return (await loadFavoritesRecord()).data;
+}
+
+async function loadFavoriteRoots() {
+  let sources = [];
+  let sourceRegistryUnavailable = false;
+  try {
+    if (sourceRootService) sources = await sourceRootService.listSourceRoots();
+  } catch (error) {
+    if (!['SOURCE_ROOT_REGISTRY_CORRUPT', 'SOURCE_ROOT_REGISTRY_READ_FAILED'].includes(error?.code)) throw error;
+    sourceRegistryUnavailable = true;
+  }
+  return { roots: [...sources, ...listAdditionalRoots()], sourceRegistryUnavailable };
+}
+
+function requiresUnavailableSource(collection, item, { roots, sourceRegistryUnavailable }) {
+  if (!sourceRegistryUnavailable || getFavoriteCosSetId(item) || getFavoriteCosSetId(item?.identity)) return false;
+  if (collection === 'images') return Boolean(item?.sourceId || item?.identity?.location?.sourceId);
+  // Even path-only ordinary directories need the registry to open as a folder
+  // view. Legacy Cos entries can still be resolved under a known Cos root.
+  return !roots.some(({ rootPath }) => getPortableRelativePath(rootPath, item.path) !== null);
+}
+
+function inspectFavoriteWithSources(collection, item, sources) {
+  if (requiresUnavailableSource(collection, item, sources)) {
+    return { status: 'offline', reason: 'source-registry-unavailable', path: item.path };
+  }
+  return inspectFavorite(collection, item, sources.roots);
 }
 
 async function loadFavoritesForRenderer() {
   const sequenceAtRead = broadcastSeq;
-  const data = await loadFavoritesInternal();
-  return { ...await projectForRenderer(data, await listSourceRoots()), broadcastSeq: sequenceAtRead };
+  const { data, contentRevision } = await loadFavoritesRecord();
+  const { roots } = await loadFavoriteRoots();
+  return { ...await projectForRenderer(data, roots), contentRevision, broadcastSeq: sequenceAtRead };
 }
 
 function favoriteEntries(data) {
@@ -170,9 +217,11 @@ function scheduleIdentityBackfill(data, immediate = false) {
 }
 
 async function backfillIdentities() {
-  const roots = await listSourceRoots();
+  const sources = await loadFavoriteRoots();
+  const { roots } = sources;
   const data = await loadFavoritesInternal();
-  const pending = favoriteEntries(data).filter(({ item }) => !item.identity);
+  const pending = favoriteEntries(data).filter(({ collection, item }) =>
+    !item.identity && !requiresUnavailableSource(collection, item, sources));
   for (let start = 0; start < pending.length; start += IDENTITY_BATCH_SIZE) {
     const patches = new Map();
     for (const { collection, item } of pending.slice(start, start + IDENTITY_BATCH_SIZE)) {
@@ -198,26 +247,36 @@ async function backfillIdentities() {
   }
 }
 
-function transactFavorites(expectedVersion, mutate) {
+async function favoritesConflict(current, expectedVersion) {
+  const { roots } = await loadFavoriteRoots();
+  const { data, contentRevision } = current;
+  return {
+    success: false,
+    conflict: true,
+    error: '版本冲突，请刷新后重试',
+    currentVersion: data.version,
+    expectedVersion,
+    currentData: { ...await projectForRenderer(data, roots), contentRevision, broadcastSeq }
+  };
+}
+
+function transactFavorites(expectedVersion, mutate, expectedContentRevision) {
   return enqueueSave(async () => {
     try {
-      const current = await loadOrInitializeFavorites();
-      if (expectedVersion !== undefined && (current.version ?? null) !== expectedVersion) {
-        return {
-          success: false,
-          conflict: true,
-          error: '版本冲突，请刷新后重试',
-          currentVersion: current.version,
-          expectedVersion
-        };
+      const record = await loadOrInitializeFavorites();
+      const current = record.data;
+      if ((expectedVersion !== undefined && (current.version ?? null) !== expectedVersion)
+        || (expectedContentRevision !== undefined && record.contentRevision !== expectedContentRevision)) {
+        return await favoritesConflict(record, expectedVersion);
       }
-      const roots = await listSourceRoots();
+      const { roots } = await loadFavoriteRoots();
       const { data, ...result } = await mutate(current, roots);
       if (!data) return { success: true, version: current.version, ...result };
       const next = { ...data, version: (current.version || 1) + 1, lastModified: Date.now() };
       const materialized = await projectForRenderer(next, roots);
-      await writeFavoritesAtomic(next);
-      const published = broadcastFavorites(materialized, next);
+      const contentRevision = await writeFavoritesAtomic(next, record.contentRevision);
+      if (!contentRevision) return await favoritesConflict(await loadOrInitializeFavorites(), expectedVersion);
+      const published = broadcastFavorites(materialized, contentRevision);
       return { success: true, ...result, version: next.version, data: published };
     } catch (error) {
       return { success: false, error: error.message };
@@ -228,7 +287,7 @@ function transactFavorites(expectedVersion, mutate) {
 // Renderer snapshots contain projected paths, and may merge folder/album
 // duplicates for display. Only an explicit repair may replace stored evidence.
 async function mergeRendererSave(current, incoming, roots) {
-  const { broadcastSeq: _sequence, ...payload } = incoming;
+  const { broadcastSeq: _sequence, contentRevision: _revision, ...payload } = incoming;
   const located = attachFavoritesLocators(payload, roots.filter((root) => root.sourceId));
   const next = { ...current, ...located };
   const existing = favoriteEntries(current);
@@ -271,9 +330,11 @@ async function mergeRendererSave(current, incoming, roots) {
 async function captureTrashedImageFavorites(filePath, stats) {
   const current = await loadFavoritesInternal();
   if (!Array.isArray(current.images) || !current.images.length) return [];
-  const projected = await projectForRenderer(current, await listSourceRoots());
+  const sources = await loadFavoriteRoots();
+  const projected = await projectForRenderer(current, sources.roots);
   const matched = [];
   for (const [index, image] of projected.images.entries()) {
+    if (requiresUnavailableSource('images', image, sources)) continue;
     if (typeof image?.path !== 'string' || !path.isAbsolute(image.path)
       || path.resolve(image.path) !== filePath) continue;
     if (await matchesTrashedFile(image, filePath, stats)) matched.push(current.images[index]);
@@ -308,10 +369,10 @@ async function startFavoritesWatcher() {
       watchDebounceTimer = setTimeout(() => {
         watchDebounceTimer = null;
         enqueueSave(async () => {
-          const current = await loadOrInitializeFavorites();
-          if (isDeepStrictEqual(current, lastBroadcastData)) return;
-          const projected = await projectForRenderer(current, await listSourceRoots());
-          broadcastFavorites(projected, current);
+          const { data, contentRevision } = await loadOrInitializeFavorites();
+          if (contentRevision === lastBroadcastRevision) return;
+          const { roots } = await loadFavoriteRoots();
+          broadcastFavorites(await projectForRenderer(data, roots), contentRevision);
         }).catch((error) => console.error('文件监听处理失败:', error));
       }, 120);
       watchDebounceTimer.unref?.();
@@ -353,7 +414,7 @@ function registerIpcHandlers(options = {}) {
   listAdditionalRoots = options.listAdditionalRoots || (() => []);
   const repair = createFavoriteRepair({
     loadFavorites: loadFavoritesInternal,
-    listSourceRoots,
+    listSourceRoots: async () => (await loadFavoriteRoots()).roots,
     transact: transactFavorites,
     listCosAlbums: options.listCosAlbums
   });
@@ -366,24 +427,24 @@ function registerIpcHandlers(options = {}) {
   });
 
   ipcMain.handle(CHANNELS.SAVE_FAVORITES, async (_event, favoritesData, expectedVersion) => {
-    const result = await transactFavorites(expectedVersion, async (current, roots) => ({
+    const result = await transactFavorites(expectedVersion ?? null, async (current, roots) => ({
       data: await mergeRendererSave(current, favoritesData, roots)
-    }));
+    }), favoritesData?.contentRevision ?? null);
     if (result.data) scheduleIdentityBackfill(result.data, true);
     return result;
   });
 
   ipcMain.handle(CHANNELS.INSPECT_FAVORITES, async (_event, { collection, id } = {}) => {
-    const data = await loadFavoritesInternal();
-    const roots = await listSourceRoots();
+    const { data, contentRevision } = await loadFavoritesRecord();
+    const sources = await loadFavoriteRoots();
     const items = [];
     for (const entry of favoriteEntries(data)) {
       if ((collection && entry.collection !== collection) || (id && entry.item.id !== id)) continue;
-      const { status, reason, path: effectivePath } = await inspectFavorite(entry.collection, entry.item, roots);
+      const { status, reason, path: effectivePath } = await inspectFavoriteWithSources(entry.collection, entry.item, sources);
       items.push({ collection: entry.collection, id: entry.item.id, status, reason, path: effectivePath });
     }
     scheduleIdentityBackfill(data);
-    return { version: data.version, items };
+    return { version: data.version, contentRevision, items };
   });
 
   ipcMain.handle(CHANNELS.CHOOSE_FAVORITE_REPAIR_LOCATION, async (event, type) => {
@@ -425,7 +486,7 @@ function registerIpcHandlers(options = {}) {
     if (matches.length !== 1) return null;
     const [item] = matches;
     return options.openFavoriteFolder?.(item, async () =>
-      inspectFavorite(collection, item, await listSourceRoots())
+      inspectFavoriteWithSources(collection, item, await loadFavoriteRoots())
     ) ?? null;
   });
 }

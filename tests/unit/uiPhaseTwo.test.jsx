@@ -105,7 +105,7 @@ test('网格里 Del 和 ⌘⌫ 删除，裸退格和按住重复都不触发', a
   key('Delete', { repeat: true });
   await waitFor(() => expect(screen.queryByText(photo(0).name)).not.toBeInTheDocument());
   expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.TRASH_IMAGE)).toEqual([
-    [CHANNELS.TRASH_IMAGE, '/photos/photo-00.jpg']
+    [CHANNELS.TRASH_IMAGE, { path: '/photos/photo-00.jpg', size: 1024 }]
   ]);
   expect(confirm).toHaveBeenCalledTimes(1);
 
@@ -113,8 +113,8 @@ test('网格里 Del 和 ⌘⌫ 删除，裸退格和按住重复都不触发', a
   key('Backspace', { metaKey: true });
   await waitFor(() => expect(screen.queryByText(photo(1).name)).not.toBeInTheDocument());
   expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.TRASH_IMAGE)).toEqual([
-    [CHANNELS.TRASH_IMAGE, '/photos/photo-00.jpg'],
-    [CHANNELS.TRASH_IMAGE, '/photos/photo-01.jpg']
+    [CHANNELS.TRASH_IMAGE, { path: '/photos/photo-00.jpg', size: 1024 }],
+    [CHANNELS.TRASH_IMAGE, { path: '/photos/photo-01.jpg', size: 1024 }]
   ]);
   expect(confirm).toHaveBeenCalledTimes(2);
 });
@@ -131,7 +131,7 @@ test('大图 Del 和 ⌘⌫ 删除当前图片但不误关查看器；右键直�
 
   key('Delete');
   await waitFor(() => expect(within(viewer).getByRole('img', { name: photo(1).name })).toBeVisible());
-  expect(invoke).toHaveBeenCalledWith(CHANNELS.TRASH_IMAGE, '/photos/photo-00.jpg');
+  expect(invoke).toHaveBeenCalledWith(CHANNELS.TRASH_IMAGE, { path: '/photos/photo-00.jpg', size: 1024 });
   expect(confirm).toHaveBeenCalledTimes(1);
 
   fireEvent.contextMenu(within(viewer).getByRole('img', { name: photo(1).name }));

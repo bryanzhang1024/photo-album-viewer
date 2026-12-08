@@ -4,30 +4,24 @@ import PageHeader from '../../src/ui/shell/PageHeader';
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 import FavoritesPage from '../../src/ui/features/favorites/FavoritesPage';
 
-const reason = '资料哈希与发布回执不符';
-const readAt = '2026-11-22T01:25:01.999Z';
+const reason = '人物资料含无效的套图署名匹配';
+const personalReason = '人物置顶未能读取，原文件已保留';
 const entity = { id: 'person:baiye', name: '白烨' };
 
-function installCos(readError, knownCount = 0) {
-  const failure = { error: readError, readAt };
-  const listeners = new Set();
+function installCos(metadataError, personalError = null) {
+  const failure = { metadataError, personalError };
   window.electronAPI = {
-    on(channel, listener) {
-      if (channel !== 'cos-library-updated') return undefined;
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    invoke: jest.fn(async (channel) => {
-      if (channel === 'cos-get-person-state') return failure;
-      if (channel === 'cos-list-sets') return {
-        items: [{ id: 'set:1', displayName: '未知套图' }], total: 1,
-        orderInfo: { knownCount, unknownCount: 1, sources: [], ...failure }
-      };
-      if (channel === 'cos-refresh') {
-        failure.error = null;
-        listeners.forEach(listener => listener({ type: 'index-ready', refreshing: false }));
-        return {};
+    invoke: jest.fn(async (channel, options) => {
+      if (channel === 'cos-get-person-state') {
+        if (options?.reload) {
+          failure.metadataError = null;
+          failure.personalError = null;
+        }
+        return { ...failure };
       }
+      if (channel === 'cos-list-sets') return {
+        items: [{ id: 'set:1', displayName: '未知套图' }], total: 1
+      };
       return {};
     })
   };
@@ -43,20 +37,35 @@ test('没有面包屑时标题不是第二段', () => {
 test('署名页只显示一个资料入口，技术详情默认折叠，重试重新读取资料', async () => {
   installCos(reason);
   render(<CosSetListPage viewKind="cosers" entity={entity} />);
-  const status = await screen.findByRole('button', { name: '顺序资料未更新' });
-  expect(screen.getAllByRole('button', { name: '顺序资料未更新' })).toHaveLength(1);
+  const status = await screen.findByRole('button', { name: '人物资料异常' });
+  expect(screen.getAllByRole('button', { name: '人物资料异常' })).toHaveLength(1);
   expect(screen.queryByText(reason)).not.toBeInTheDocument();
   fireEvent.click(status);
-  expect(screen.getByText(/缓存/)).toBeVisible();
   expect(screen.getByText('查看技术详情').parentElement).not.toHaveAttribute('open');
   fireEvent.click(screen.getByText('查看技术详情'));
   expect(screen.getByText(reason)).toBeVisible();
-  expect(screen.getByText(readAt)).toBeVisible();
   window.electronAPI.invoke.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '立即重试' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: '顺序资料未更新' })).not.toBeInTheDocument());
-  expect(window.electronAPI.invoke).toHaveBeenCalledWith('cos-refresh');
+  await waitFor(() => expect(screen.queryByRole('button', { name: '人物资料异常' })).not.toBeInTheDocument());
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith('cos-get-person-state', { reload: true });
+  expect(window.electronAPI.invoke).not.toHaveBeenCalledWith('cos-refresh');
   expect(window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'cos-get-person-state')).toHaveLength(1);
+});
+
+test('分别提示人物置顶文件故障和外部人物资料故障，重试后不显示黄牌', async () => {
+  installCos(reason, personalReason);
+  render(<CosSetListPage viewKind="cosers" entity={entity} />);
+  const personal = await screen.findByRole('button', { name: '人物置顶文件损坏' });
+  expect(screen.getByRole('button', { name: '人物资料异常' })).toBeVisible();
+  fireEvent.click(personal);
+  fireEvent.click(screen.getByText('查看技术详情'));
+  expect(screen.getByText(personalReason)).toBeVisible();
+  expect(screen.queryByText(reason)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '立即重试' }));
+
+  await waitFor(() => expect(screen.queryByRole('button', { name: '人物置顶文件损坏' })).not.toBeInTheDocument());
+  expect(screen.queryByRole('button', { name: '人物资料异常' })).not.toBeInTheDocument();
 });
 
 test.each(['all', 'characters'])('%s 列表不显示署名同步错误', async (viewKind) => {
@@ -64,7 +73,7 @@ test.each(['all', 'characters'])('%s 列表不显示署名同步错误', async (
   render(<CosSetListPage viewKind={viewKind} />);
   await screen.findByText('未知套图');
   expect(screen.queryByText(reason)).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '顺序资料未更新' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '人物资料异常' })).not.toBeInTheDocument();
   expect(window.electronAPI.invoke).not.toHaveBeenCalledWith('cos-get-person-state');
 });
 
@@ -88,7 +97,7 @@ test('收藏读取失败不同时显示空态或加载中', async () => {
 });
 
 test('旧来源编号数据不显示卡片编号或分组标签', async () => {
-  installCos(null, 1);
+  installCos(null);
   const invoke = window.electronAPI.invoke.getMockImplementation();
   window.electronAPI.invoke.mockImplementation(async (channel, ...args) => {
     const result = await invoke(channel, ...args);
@@ -112,9 +121,9 @@ test('置顶保存失败与同步异常分开反馈', async () => {
   window.electronAPI.invoke.mockImplementation((channel, ...args) =>
     channel === 'cos-set-person-liked' ? Promise.reject(new Error('fixture write failure')) : invoke(channel, ...args));
   render(<CosSetListPage viewKind="cosers" entity={entity} />);
-  await screen.findByRole('button', { name: '顺序资料未更新' });
+  await screen.findByRole('button', { name: '人物资料异常' });
   fireEvent.click(screen.getByRole('button', { name: '置顶人物' }));
   expect(await screen.findByText('未能置顶人物，请重试。')).toBeVisible();
-  expect(screen.getAllByRole('button', { name: '顺序资料未更新' })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: '人物资料异常' })).toHaveLength(1);
   expect(screen.queryByText('fixture write failure')).not.toBeInTheDocument();
 });

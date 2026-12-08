@@ -96,29 +96,23 @@ test('Cos pages preserve ties and offline DTOs, converting only the requested re
   expect(sort).toHaveBeenCalledTimes(1);
 });
 
-test('Cos source order refreshes after person data changes and reports counts for the whole result', () => {
+test('Cos ignores legacy order data and returns no source-order DTO fields', () => {
   const catalog = new CosCatalogService();
   catalog.importSnapshot({ version: 3, sets: ['set-1', 'set-2', 'set-3'].map(id => snapshotSet(id)) });
-  const options = { sortBy: 'sourceOrder', limit: 1 };
-  const personData = (ids) => ({
+  catalog.setPersonData({
     order: {
       sources: [{ sequence_id: 'seq' }],
-      sets: ids.map((id, index) => ({
-        id, positions: [{ sequence_id: 'seq', position_number: index + 1, status: 'verified' }]
-      }))
+      sets: [{ id: 'set-2', positions: [{ sequence_id: 'seq', position_number: 1, status: 'verified' }] }]
     }
   });
-  catalog.setPersonData(personData(['set-2', 'set-1']));
-  expect(catalog.listSets(options)).toMatchObject({
-    items: [{ id: 'set-2', sourceOrder: 1, hasOtherSourceOrder: true }],
-    orderInfo: { sequenceId: 'seq', knownCount: 2, unknownCount: 1, globalUnknownCount: 1 }
-  });
-  expect(catalog.listSets({ ...options, offset: 2 }).items).toMatchObject([
-    { id: 'set-3', sourceOrder: null, hasOtherSourceOrder: false }
-  ]);
 
-  catalog.setPersonData(personData(['set-1', 'set-3']));
-  expect(catalog.listSets(options).items[0].id).toBe('set-1');
+  const result = catalog.listSets({ sortBy: 'sourceOrder', limit: 1 });
+
+  expect(result.items[0].id).toBe('set-1');
+  expect(result.items[0]).not.toHaveProperty('sourceOrder');
+  expect(result.items[0]).not.toHaveProperty('hasOtherSourceOrder');
+  expect(result).not.toHaveProperty('orderInfo');
+  expect(catalog).not.toHaveProperty('sourcePositions');
 });
 
 test('Cos re-sorts by image count after an in-place media removal', () => {

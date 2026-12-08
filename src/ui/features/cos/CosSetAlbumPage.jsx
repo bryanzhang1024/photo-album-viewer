@@ -12,8 +12,8 @@ import {
   ChevronLeftIcon, ChevronRightIcon, ShuffleIcon, HeartIcon, FitIcon
 } from '../../icons';
 import { confirmAction } from '../../data/dialog';
-import { revealInFinder } from '../../data/files';
-import { invoke, startImageDrag, subscribe, CHANNELS } from '../../data/ipc';
+import { imageTrashTarget, revealInFinder, trashBatchMessage, trashImage } from '../../data/files';
+import { startImageDrag, subscribe, CHANNELS } from '../../data/ipc';
 import {
   getSet, getSetImages, listSetIds, listRandomSetIds
 } from '../../data/cos';
@@ -301,7 +301,9 @@ export default function CosSetAlbumPage({
     ? '读取中…'
     : `${Number(total).toLocaleString('zh-CN')} 张照片`;
   const cards = useMemo(() => photoCardItems(images), [images]);
-  const selectableImages = useMemo(() => cards.map(card => ({ key: card.key, path: card.payload.image.path })), [cards]);
+  const selectableImages = useMemo(() => cards.map(({ key, payload: { image } }) => ({
+    key, path: image.path, size: image.size, mtimeMs: image.mtimeMs
+  })), [cards]);
   const viewerOpen = viewerIndex !== null && images.length > 0;
   useEffect(() => {
     if (!viewerOpen && viewerIndex !== null) setViewerIndex(null);
@@ -381,12 +383,16 @@ export default function CosSetAlbumPage({
   const selectedPhotos = multi.actionItems;
   const trashPhotos = async (photos) => {
     if (batchInProgress.current || !photos.length) return;
-    const paths = [...new Set(photos.map((photo) => photo.path))];
+    const targets = new Map();
+    for (const photo of photos) {
+      if (!targets.has(photo.path)) targets.set(photo.path, imageTrashTarget(photo));
+    }
     batchInProgress.current = true;
     let generation;
     const deleted = [];
+    let skipped = 0;
     try {
-      if (!await confirmAction(`将 ${paths.length} 张图片移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
+      if (!await confirmAction(`将 ${targets.size} 张图片移到废纸篓？`, { confirmLabel: '移到废纸篓' })) return;
       // Cancel an in-flight append before the server's offsets begin changing.
       if (loadingMoreRef.current) {
         generationRef.current += 1;
@@ -395,9 +401,10 @@ export default function CosSetAlbumPage({
       generation = generationRef.current;
       setLoading(true);
       setBatchMessage('正在移到废纸篓…');
-      for (const path of paths) {
-        const result = await invoke(CHANNELS.TRASH_IMAGE, path).catch(() => null);
+      for (const [path, target] of targets) {
+        const result = await trashImage(target).catch(() => null);
         if (result?.success) deleted.push(path);
+        else if (result?.skipped) skipped += 1;
       }
     } catch (error) {
       setBatchMessage(error?.message || '移到废纸篓失败');
@@ -409,8 +416,7 @@ export default function CosSetAlbumPage({
     const latest = latestRead.current;
     if (latest?.setId !== setId) return;
     if (latest.reloadImages === reloadImages && latest.selectionScope === selectionScope) {
-      const failed = paths.length - deleted.length;
-      setBatchMessage(`已移到废纸篓 ${deleted.length} 张${failed ? ` · 失败 ${failed} 张` : ''}`);
+      setBatchMessage(trashBatchMessage(targets.size, deleted.length, skipped));
     }
     if (generation === generationRef.current) {
       if (deleted.length) removeDeletedImages(deleted);

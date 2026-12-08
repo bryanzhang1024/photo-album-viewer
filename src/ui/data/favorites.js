@@ -53,6 +53,10 @@ export async function persistFavorites(data, expectedVersion = data?.version ?? 
     if (result.data) store.apply(mergeFolderCollections(result.data), before);
     else await store.reload().catch(() => {});
   }
+  if (result?.conflict && result.currentData) {
+    store.apply(mergeFolderCollections(result.currentData), before);
+    return { ...result, currentData: store.getSnapshot().data };
+  }
   return result;
 }
 
@@ -184,7 +188,7 @@ async function saveWithRetry(buildNext, maxRetries = 3) {
       return;
     }
     if (result?.conflict || result?.currentVersion !== undefined) {
-      favorites = null;
+      favorites = result.currentData ?? null;
       continue;
     }
     throw new Error(result?.error || '收藏保存失败');

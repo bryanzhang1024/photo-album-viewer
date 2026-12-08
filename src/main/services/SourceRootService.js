@@ -126,7 +126,6 @@ function createSourceRootService({
   let sources = [];
   let initialized = false;
   let initializationPromise = null;
-  let corruptionError = null;
   let mutationTail = Promise.resolve();
 
   async function loadRegistry() {
@@ -172,27 +171,16 @@ function createSourceRootService({
 
   function initialize() {
     if (initialized) return Promise.resolve();
-    if (corruptionError) return Promise.reject(corruptionError);
     if (initializationPromise) return initializationPromise;
 
     initializationPromise = loadRegistry()
       .then(() => {
         initialized = true;
       })
-      .catch((error) => {
+      .finally(() => {
         initializationPromise = null;
-        if (error?.code === 'SOURCE_ROOT_REGISTRY_CORRUPT') {
-          corruptionError = error;
-        }
-        throw error;
       });
     return initializationPromise;
-  }
-
-  async function requireReady() {
-    if (corruptionError) throw corruptionError;
-    await initialize();
-    if (corruptionError) throw corruptionError;
   }
 
   function enqueueMutation(operation) {
@@ -279,7 +267,7 @@ function createSourceRootService({
 
   async function saveSourceRoot(input) {
     return enqueueMutation(async () => {
-      await requireReady();
+      await initialize();
       const request = { contractVersion: NAVIGATION_CONTRACT_VERSION, ...input };
       if (!validateSaveSourceRootRequestV1(request).valid) {
         throw createServiceError(
@@ -365,7 +353,7 @@ function createSourceRootService({
 
   async function removeSourceRoot(sourceId) {
     return enqueueMutation(async () => {
-      await requireReady();
+      await initialize();
       if (typeof sourceId !== 'string' || sourceId.trim().length === 0) {
         throw createServiceError(
           'INVALID_SOURCE_ROOT_REQUEST',
@@ -389,7 +377,7 @@ function createSourceRootService({
 
   async function reorderSourceRoots(orderedSourceIds) {
     return enqueueMutation(async () => {
-      await requireReady();
+      await initialize();
       if (!Array.isArray(orderedSourceIds)) {
         throw createServiceError(
           'INVALID_SOURCE_ROOT_REQUEST',
@@ -418,12 +406,12 @@ function createSourceRootService({
   }
 
   async function listSourceRoots() {
-    await requireReady();
+    await initialize();
     return cloneSources(sources);
   }
 
   async function getSourceRoot(sourceId) {
-    await requireReady();
+    await initialize();
     if (typeof sourceId !== 'string') return null;
     const source = sources.find((candidate) => (
       candidate.sourceId.toLowerCase() === sourceId.toLowerCase()
@@ -432,7 +420,7 @@ function createSourceRootService({
   }
 
   async function resolveNavigationTarget(target) {
-    await requireReady();
+    await initialize();
     if (!validateNavigationTargetV1(target).valid) {
       throw createServiceError('INVALID_NAVIGATION_TARGET', 'Invalid navigation target');
     }

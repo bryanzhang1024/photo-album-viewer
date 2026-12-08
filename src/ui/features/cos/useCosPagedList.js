@@ -31,7 +31,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
       .then((result) => {
         if (sessionRef.current !== session) return;
         const firstPage = result.items || [];
-        session.revision = result.orderInfo?.revision ?? null;
+        session.revision = result.revision ?? null;
         session.offset = firstPage.length;
         session.total = result.total || 0;
         setMetadata(result);
@@ -65,7 +65,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
       .then(() => fetcher({ ...session.options, offset: session.offset, limit: PAGE_SIZE }))
       .then((result) => {
         if (sessionRef.current !== session) return;
-        if ((result.orderInfo?.revision ?? null) !== session.revision) {
+        if ((result.revision ?? null) !== session.revision) {
           reload();
           return;
         }

@@ -53,8 +53,13 @@ let atomicWriteSeq = 0;
 async function writeJsonAtomic(fsApi, filePath, value, { pretty = true } = {}) {
   await fsApi.mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${process.pid}.${++atomicWriteSeq}.tmp`;
-  await fsApi.writeFile(temporaryPath, JSON.stringify(value, null, pretty ? 2 : 0), 'utf8');
-  await fsApi.rename(temporaryPath, filePath);
+  try {
+    await fsApi.writeFile(temporaryPath, JSON.stringify(value, null, pretty ? 2 : 0), 'utf8');
+    await fsApi.rename(temporaryPath, filePath);
+  } catch (error) {
+    await fsApi.unlink?.(temporaryPath).catch(() => {});
+    throw error;
+  }
 }
 
 function rootIdForPath(rootPath) {
@@ -70,6 +75,7 @@ class CosLibraryService {
     this.configPath = options.configPath;
     this.cachePath = options.cachePath;
     this.intakePath = options.intakePath;
+    this.autoIntakePath = options.autoIntakePath;
     this.intakeDates = new Map();
     this.fs = options.fs || fs.promises;
     this.now = options.now || Date.now;
@@ -124,8 +130,88 @@ class CosLibraryService {
         : '首次入库清单不可用';
       console.warn('[Cos]', this.intakeError, error.message);
     }
-    this.catalog.firstIntakeDates = this.intakeDates;
+    this.applyIntakeDates();
+  }
+
+  async loadAutoIntake() {
+    if (!this.autoIntakePath || this.autoIntake) return;
+    try {
+      const ledger = JSON.parse(await this.fs.readFile(this.autoIntakePath, 'utf8'));
+      if (ledger?.version !== 1 || typeof ledger.baselineInitialized !== 'boolean'
+        || !Array.isArray(ledger.knownIds) || ledger.knownIds.some(id => typeof id !== 'string' || !id.trim())
+        || !ledger.discoveredAt || typeof ledger.discoveredAt !== 'object' || Array.isArray(ledger.discoveredAt)
+        || Object.entries(ledger.discoveredAt).some(([id, time]) => !id.trim() || !Number.isFinite(time) || time <= 0)) {
+        throw new Error('自动入库时间记录格式无效');
+      }
+      this.autoIntake = ledger;
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        this.autoIntake = { version: 1, baselineInitialized: false, knownIds: [], discoveredAt: {} };
+      } else {
+        console.warn('[Cos] 自动入库时间记录未能读取，原文件已保留：', error.message);
+      }
+    }
+  }
+
+  applyIntakeDates() {
+    this.catalog.firstIntakeDates = new Map([
+      ...Object.entries(this.autoIntake?.discoveredAt || {}), ...this.intakeDates
+    ]);
     this.catalog.clearSetListCache();
+  }
+
+  async recordAutoIntake(previousIds, hasInventory) {
+    if (!this.autoIntake || !hasInventory) return;
+    const { baselineInitialized, knownIds, discoveredAt } = this.autoIntake;
+    const known = new Set(knownIds);
+    const discovered = new Map(Object.entries(discoveredAt));
+    const seenAt = this.now();
+    for (const id of [...previousIds, ...this.catalog.sets.keys()]) {
+      if (baselineInitialized && !known.has(id) && !this.intakeDates.has(id) && !discovered.has(id)) {
+        discovered.set(id, seenAt);
+      }
+      known.add(id);
+    }
+    if (!baselineInitialized || known.size !== knownIds.length || discovered.size !== Object.keys(discoveredAt).length) {
+      this.autoIntake = {
+        version: 1, baselineInitialized: true, knownIds: [...known], discoveredAt: Object.fromEntries(discovered)
+      };
+      this.autoIntakeDirty = true;
+      this.applyIntakeDates();
+    }
+    if (this.autoIntakeDirty) {
+      try {
+        await writeJsonAtomic(this.fs, this.autoIntakePath, this.autoIntake, { pretty: false });
+        this.autoIntakeDirty = false;
+      } catch (error) {
+        console.warn('[Cos] 自动入库时间记录未能保存：', error.message);
+      }
+    }
+  }
+
+  async loadPersonData({ initial = false } = {}) {
+    if (!this.people) return;
+    let data;
+    try {
+      if (initial) await this.people.initialize();
+      else await this.people.reloadMetadata();
+      data = this.people.getData();
+    } catch (error) {
+      data = { likedIds: this.personData?.likedIds || [], metadataError: error.message };
+    }
+    this.applyPersonData(this.catalog, data);
+    this.revision += 1;
+  }
+
+  applyPersonData(catalog, data = this.personData) {
+    try {
+      catalog.setPersonData(data);
+      this.personData = data;
+    } catch (error) {
+      // Alias data is optional; even an application failure must preserve the index and personal pins.
+      this.personData = { likedIds: data?.likedIds || [], personalError: data?.personalError, metadataError: error.message };
+      catalog.setPersonData(this.personData);
+    }
   }
 
   readRootConfig() {
@@ -170,8 +256,6 @@ class CosLibraryService {
   }
 
   async initializeOnce() {
-    await this.people?.initialize();
-    if (this.people) this.catalog.setPersonData(this.people.getData());
     try {
       this.roots = await this.readRootConfig();
     } catch {
@@ -184,41 +268,57 @@ class CosLibraryService {
     await this.updateRootStatuses();
 
     const cache = await readJson(this.fs, this.cachePath).catch(() => null);
-    this.people?.importFallback(cache?.personMetadata);
+    await this.loadAutoIntake();
     await this.reloadIntake(cache?.firstIntake);
     if (cache && [1, 2].includes(cache.version)) {
-      try {
-        if (cache.rootCatalogs) {
-          this.rootCatalogs = new Map(Object.entries(cache.rootCatalogs));
-        } else if (cache.catalog) {
-          // Migrate old shared snapshots without assuming another location has the same files.
-          for (const root of this.roots) {
-            const sets = cache.catalog.sets.filter(r => r.locations.some(l => l.rootId === root.id)).map(r => ({
-              ...r, locations: r.locations.filter(l => l.rootId === root.id),
-              media: Array.isArray(r.media) ? r.media.filter(m => m.rootId === root.id)
-                : r.media?.rootId === root.id ? r.media : null
-            }));
-            this.rootCatalogs.set(root.id, { ...cache.catalog, sets });
-          }
-          if (!await fileExists(this.fs, `${this.cachePath}.pre-3.4.json`)) {
-            await writeJsonAtomic(this.fs, `${this.cachePath}.pre-3.4.json`, cache, { pretty: false });
-          }
+      if (cache.rootCatalogs && typeof cache.rootCatalogs === 'object' && !Array.isArray(cache.rootCatalogs)) {
+        for (const root of this.roots) {
+          if (Object.hasOwn(cache.rootCatalogs, root.id)) this.rootCatalogs.set(root.id, cache.rootCatalogs[root.id]);
         }
-        this.rebuildCatalog();
-        this.lastIndexedAt = cache.createdAt || null;
-        this.cached = this.rootCatalogs.size > 0;
-      } catch (error) {
-        this.rootCatalogs.clear();
-        this.catalog.reset();
+      } else if (Array.isArray(cache.catalog?.sets)) {
+        await this.migrateSharedCache(cache);
       }
+      this.rebuildCatalog();
+      this.lastIndexedAt = cache.createdAt || null;
+      this.cached = this.rootCatalogs.size > 0;
     }
+    await this.loadPersonData({ initial: true });
+    const hasOnlineRoot = this.roots.some(root => root.status === 'online');
+    // An offline cache can seed an initial baseline, but a later cache-only open is not a scan.
+    if (!hasOnlineRoot && !this.autoIntake?.baselineInitialized) await this.recordAutoIntake([], this.cached);
     this.initialized = true;
-    if (this.roots.some(root => root.status === 'online')) {
+    if (hasOnlineRoot) {
       this.backgroundRefresh = this.refresh().catch(() => {}).finally(() => {
         this.backgroundRefresh = null;
       });
     }
     return this.getStatus();
+  }
+
+  async migrateSharedCache(cache) {
+    // Old snapshots combined physical roots. Split by location before validating them.
+    const { catalog } = cache;
+    for (const root of this.roots) {
+      const sets = catalog.sets.flatMap(record => {
+        const locations = Array.isArray(record?.locations)
+          ? record.locations.filter(location => location?.rootId === root.id) : [];
+        if (!locations.length) return [];
+        return [{
+          ...record,
+          locations,
+          media: Array.isArray(record.media) ? record.media.filter(media => media?.rootId === root.id)
+            : record.media?.rootId === root.id ? record.media : null
+        }];
+      });
+      const errors = Array.isArray(catalog.errors) ? catalog.errors.filter(error => error?.rootId === root.id) : [];
+      this.rootCatalogs.set(root.id, { version: catalog.version || 1, sets, errors });
+    }
+    const backupPath = `${this.cachePath}.pre-3.4.json`;
+    if (!await fileExists(this.fs, backupPath)) {
+      await writeJsonAtomic(this.fs, backupPath, cache, { pretty: false }).catch(error => {
+        console.warn('[Cos] 无法备份旧版索引：', error.message);
+      });
+    }
   }
 
   subscribe(listener) {
@@ -328,8 +428,11 @@ class CosLibraryService {
   }
 
   async refreshOnce(options = {}) {
-    await this.people?.reloadMetadata();
+    await this.loadPersonData();
+    await this.loadAutoIntake();
     await this.reloadIntake();
+    const needsBaseline = this.autoIntake && !this.autoIntake.baselineInitialized;
+    const baselineIds = needsBaseline ? [...this.catalog.sets.keys()] : [];
     await this.updateRootStatuses();
     let refreshed = 0;
     const failures = [];
@@ -353,6 +456,7 @@ class CosLibraryService {
         failures.push(rootLevelFailure);
         continue;
       }
+      root.cacheError = null;
       if (errors.length && this.rootCatalogs.has(root.id)) {
         failures.push(...errors);
         // 仅个别子目录损坏：保留受损子目录的旧记录，其余健康套图正常更新。
@@ -361,7 +465,7 @@ class CosLibraryService {
         const mergedSnapshot = next.exportSnapshot();
         // Retain failed *locations*, not all locations of a logical set with one failed copy.
         const previous = new CosCatalogService({ fs: this.fs });
-        previous.importSnapshot(previousSnapshot, [root]);
+        previous.importSnapshot(previousSnapshot, [root], { rootId: root.id });
         for (const record of previous.sets.values()) {
           const failed = record.locations.filter(location => failedRelPaths.has(location.relativePath));
           if (failed.length) mergedSnapshot.sets.push(previous.exportSet(record, failed));
@@ -377,6 +481,7 @@ class CosLibraryService {
     this.rebuildCatalog();
     if (refreshed) this.lastIndexedAt = this.now();
     this.cached = this.rootCatalogs.size > 0;
+    await this.recordAutoIntake(baselineIds, refreshed > 0 || (needsBaseline && this.cached));
     let revision;
     do {
       revision = this.revision;
@@ -396,16 +501,24 @@ class CosLibraryService {
     // Prefer online locations; keep each root's independent media snapshot on disk.
     const ordered = [...this.roots].sort((a,b) => Number(b.status === 'online') - Number(a.status === 'online'));
     for (const root of ordered) {
+      if (!this.rootCatalogs.has(root.id)) continue;
       const snapshot = this.rootCatalogs.get(root.id);
-      if (!snapshot) continue;
       const part = new CosCatalogService({ fs: this.fs });
-      part.importSnapshot(snapshot, this.roots);
+      try {
+        part.importSnapshot(snapshot, [root], { rootId: root.id });
+      } catch {
+        this.rootCatalogs.delete(root.id);
+        root.cacheError = this.catalog.makeError(root.id, '', {
+          code: 'INVALID_ROOT_CACHE', message: '该 Cos 位置的缓存已损坏，将在磁盘可用时重建'
+        });
+        continue;
+      }
       for (const record of part.sets.values()) next.ingestRecord(record);
       next.errors.push(...part.getErrors());
     }
-    if (this.people) next.setPersonData(this.people.getData());
-    next.firstIntakeDates = this.intakeDates;
+    if (this.people) this.applyPersonData(next);
     this.catalog = next;
+    this.applyIntakeDates();
     this.summary = { ...EMPTY_SUMMARY, ...next.getSummary() };
     this.revision += 1;
   }
@@ -421,7 +534,6 @@ class CosLibraryService {
     await writeJsonAtomic(this.fs, this.cachePath, {
       version: 2,
       ...(this.intakeLedger ? { firstIntake: this.intakeLedger } : {}),
-      ...(this.people ? { personMetadata: this.people.metadata } : {}),
       rootCatalogs: Object.fromEntries(this.rootCatalogs),
       createdAt: this.lastIndexedAt,
       summary: this.summary
@@ -429,7 +541,7 @@ class CosLibraryService {
   }
 
   getStatus({ refreshing = Boolean(this.refreshing), includeRootPaths = false } = {}) {
-    const rootReadErrors = this.roots.flatMap(root => root.readError ? [root.readError] : []);
+    const rootReadErrors = this.roots.map(root => root.readError || root.cacheError).filter(Boolean);
     let state = 'ready';
     if (this.roots.length === 0) state = 'empty';
     else if (rootReadErrors.length || this.roots.some((root) => root.status !== 'online')) state = 'partial';
@@ -474,7 +586,7 @@ class CosLibraryService {
   }
 
   getPersonState() {
-    const data = this.people?.getData();
+    const data = this.personData;
     const personIds = {};
     const groups = this.catalog.personGroups();
     const aliases = new Map();
@@ -486,15 +598,22 @@ class CosLibraryService {
       }
     }
     for (const [legacy, ids] of aliases) if (!groups.has(legacy) && ids.size === 1) personIds[legacy] = [...ids][0];
-    return { personIds, likedIds: data?.likedIds || [], error: data?.error || null, revision: data?.revision || null,
-      metadataError: data?.metadataError || null, releaseId: data?.releaseId || null, fileHashes: data?.fileHashes || [], readAt: data?.readAt || null };
+    return { personIds, likedIds: data?.likedIds || [], error: data?.personalError || data?.metadataError || null,
+      revision: data?.revision || null, metadataError: data?.metadataError || null,
+      personalError: data?.personalError || null, readAt: data?.readAt || null };
+  }
+
+  async reloadPersonState() {
+    await this.loadPersonData();
+    const state = this.getPersonState();
+    this.publish('people', state);
+    return state;
   }
 
   async setPersonLiked(id, liked) {
     id = this.getPersonState().personIds[id] || id;
     if (!this.people || !this.catalog.personGroups().has(id)) throw new Error('找不到可标记的人物');
-    await this.people.setLiked(id, liked);
-    this.catalog.setPersonData(this.people.getData());
+    this.applyPersonData(this.catalog, await this.people.setLiked(id, liked));
     this.revision += 1;
     const state = this.getPersonState();
     this.publish('people', state);
@@ -515,7 +634,7 @@ class CosLibraryService {
 
   listSets(options) {
     const result = this.catalog.listSets(options);
-    return { ...result, items: result.items.map(item => this.withFavoriteTargets(item)) };
+    return { ...result, revision: this.revision, items: result.items.map(item => this.withFavoriteTargets(item)) };
   }
 
   listSetIds(options) {

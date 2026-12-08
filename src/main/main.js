@@ -115,10 +115,10 @@ function scheduleCosPrewarm() {
 const cosMetadataDir = process.env.PAV_COS_METADATA_DIR || '/Volumes/1TB/99-管理/任务/cos-library-data';
 const cosLibraryService = new CosLibraryService({
   intakePath: path.join(cosMetadataDir, '首次入库.json'),
+  autoIntakePath: path.join(app.getPath('userData'), 'cos-auto-intake-v1.json'),
   personPreferences: new CosPersonPreferencesService({
     configPath: path.join(app.getPath('userData'), 'cos-person-preferences-v1.json'),
-    metadataDir: cosMetadataDir,
-    requireReceipt: true
+    metadataDir: cosMetadataDir
   }),
   configPath: path.join(app.getPath('userData'), 'cos-library-roots-v1.json'),
   cachePath: path.join(app.getPath('userData'), 'cos-library-catalog-v1.json'),
@@ -464,8 +464,9 @@ app.whenReady().then(async () => {
       console.warn('[Security] 补登记 Cos 图库目录失败:', error?.message || error);
     }
   }
-  await ThumbnailService.ensureCacheDir(); // 使用ThumbnailService
-  ThumbnailService.thumbnailService?.scheduleIdleCleanup?.();
+  if (await ThumbnailService.ensureCacheDir()) {
+    ThumbnailService.thumbnailService.scheduleIdleCleanup();
+  }
 
   // 注册一个安全的自定义文件协议来提供缩略图
   session.defaultSession.protocol.registerFileProtocol('thumbnail-protocol', (request, callback) => {
@@ -1142,11 +1143,27 @@ ipcMain.handle(CHANNELS.GET_IMAGE_METADATA, async (event, filePath, options) => 
 });
 
 // 将图片移到系统废纸篓
-ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
+function trashImageConflict() {
+  return {
+    success: false,
+    skipped: true,
+    conflict: 'file-changed',
+    error: '图片已变化，未移到废纸篓；请刷新后重试'
+  };
+}
+
+ipcMain.handle(CHANNELS.TRASH_IMAGE, async (_event, target) => {
   try {
-    const normalizedPath = normalizeAbsolutePath(filePath);
+    const expected = target && typeof target === 'object' ? target : null;
+    const normalizedPath = normalizeAbsolutePath(expected ? expected.path : target);
     if (!normalizedPath) {
       return { success: false, error: '无效的图片路径' };
+    }
+    const { size, mtimeMs } = expected || {};
+    if (expected && ((size === undefined && mtimeMs === undefined)
+      || (size !== undefined && (!Number.isFinite(size) || size < 0))
+      || (mtimeMs !== undefined && !Number.isFinite(mtimeMs)))) {
+      return { success: false, error: '无效的图片版本，请刷新后重试' };
     }
 
     const isAllowed = await assertApprovedPath(normalizedPath);
@@ -1159,7 +1176,10 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
     });
 
     if (!stats.isFile()) {
-      return { success: false, error: '目标不是图片文件' };
+      return expected ? trashImageConflict() : { success: false, error: '目标不是图片文件' };
+    }
+    if ((size !== undefined && size !== stats.size) || (mtimeMs !== undefined && mtimeMs !== stats.mtimeMs)) {
+      return trashImageConflict();
     }
 
     const extension = path.extname(normalizedPath).toLowerCase();
@@ -1173,7 +1193,7 @@ ipcMain.handle(CHANNELS.TRASH_IMAGE, async (event, filePath) => {
     });
     const latestStats = await fs.promises.stat(normalizedPath).catch(() => null);
     if (!latestStats?.isFile() || !sameFileSnapshot(stats, latestStats)) {
-      return { success: false, error: '图片已变化，请重新打开后再删除' };
+      return trashImageConflict();
     }
     await shell.trashItem(normalizedPath);
     await FavoritesService.removeTrashedImages(capturedFavorites).catch((error) => {

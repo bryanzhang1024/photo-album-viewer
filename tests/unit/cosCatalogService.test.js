@@ -334,7 +334,7 @@ describe('CosCatalogService', () => {
   });
 });
 
-describe('人物喜欢与独立来源顺序', () => {
+describe('人物置顶与署名映射', () => {
   function catalog() {
     const service = new CosCatalogService();
     for (const [id, name, cosers] of [['s2', '第二套', ['樱落酱w', '合作人']], ['s10', '第十套', ['樱落酱']], ['u', '未知', ['樱落酱']], ['other', '待探索', ['陌生人']]]) {
@@ -343,8 +343,7 @@ describe('人物喜欢与独立来源顺序', () => {
     return service;
   }
   const identity = { schema: 'cos-identity-mapping/1', people: [{ person_id: 'person:sakura', canonical_name: '樱落酱', liked: true }], automatic_matches: [{ set_id: 's2', original_alias: '樱落酱w', person_id: 'person:sakura', canonical_name: '樱落酱', status: 'confirmed' }] };
-  const order = { schema: 'cos-person-source-order/1', sources: [{ sequence_id: 'web', kind: 'uploader_directory', publisher: '来源A' }, { sequence_id: 'old', kind: 'documented_local_collection' }], sets: [{ id: 's2', person_ids: ['person:sakura', 'person:co'], positions: [{ sequence_id: 'web', position_number: 2, status: 'verified' }, { sequence_id: 'old', position_number: 200, status: 'verified' }] }, { id: 's10', positions: [{ sequence_id: 'web', position_number: 10, status: 'verified' }] }] };
-  function activate(service, liked = ['person:sakura']) { service.setPersonData({ identity, order, likedIds: liked, revision: 'r1' }); }
+  function activate(service, liked = ['person:sakura']) { service.setPersonData({ identity, likedIds: liked, revision: 'r1' }); }
   test('confirmed per-set alias unifies the entry and preserves co-credit', () => {
     const service = catalog(); activate(service);
     const result = service.listCosers({ groupSingletons: false });
@@ -358,25 +357,16 @@ describe('人物喜欢与独立来源顺序', () => {
     expect(service.listCosers({ groupSingletons: true, likedOnly: true }).items).toHaveLength(1);
     expect(service.listSets({ coserId: SINGLETON_COSERS_ID }).items.map(x => x.id)).not.toContain('other');
   });
-  test('same-source numeric order is shared by pagination and adjacent navigation; unknown stays last both ways', () => {
-    const service = catalog(); activate(service);
-    const options = { coserId: 'person:sakura', sortBy: 'sourceOrder', sortDirection: 'desc', sequenceId: 'web' };
-    expect(service.listSets({ ...options, limit: 1 }).items.map(x => x.id)).toEqual(['s10']);
-    expect(service.listSetIds(options)).toEqual(['s10', 's2', 'u']);
-    expect(service.listSetIds({ ...options, sortDirection: 'asc' })).toEqual(['s2', 's10', 'u']);
-    expect(service.listSetIds({ ...options, query: '第二' })).toEqual(['s2']);
-    expect(service.listSets(options).orderInfo).toMatchObject({ sequenceId: 'web', knownCount: 2, unknownCount: 1, globalUnknownCount: 1 });
-  });
-  test('unconfirmed alias and isolated observed numbers do not activate; invalid explicit source cannot silently switch', () => {
-    const service = catalog(); service.setPersonData({ identity: { ...identity, automatic_matches: identity.automatic_matches.map(x => ({ ...x, status: 'unresolved' })) }, order, likedIds: [] });
+  test('an unconfirmed alias does not merge a set into a canonical person', () => {
+    const service = catalog();
+    service.setPersonData({
+      identity: {
+        ...identity,
+        automatic_matches: identity.automatic_matches.map(x => ({ ...x, status: 'unresolved' }))
+      },
+      likedIds: []
+    });
     expect(service.listCosers().items.some(x => x.name === '樱落酱w')).toBe(true);
-    expect(service.listSets({ coserId: 'person:sakura', sortBy: 'sourceOrder', sequenceId: 'missing' }).orderInfo.knownCount).toBe(0);
-  });
-  test('same numbered different IDs remain tied and stable; other sources are never compared', () => {
-    const service = catalog(); activate(service);
-    const options = { coserId: 'person:sakura', sortBy: 'sourceOrder', sequenceId: 'old', sortDirection: 'desc' };
-    expect(service.listSetIds(options)[0]).toBe('s2');
-    expect(service.listSets(options).items.slice(1).every(x => x.sourceOrder === null)).toBe(true);
-    expect(new Set(service.listSetIds(options)).size).toBe(3);
+    expect(service.listSetIds({ coserId: 'person:sakura' })).not.toContain('s2');
   });
 });

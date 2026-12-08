@@ -10,15 +10,16 @@ export default function usePersonLikes(enabled) {
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (retry = false) => {
     const current = ++request.current;
     try {
-      const value = await getPersonState();
+      const value = await getPersonState(retry ? { reload: true } : undefined);
       if (current !== request.current) return;
       setState(value);
       setReadError('');
     } catch (error) {
       if (current === request.current) setReadError(error.message);
+      if (retry) throw error;
     }
   }, []);
 
@@ -56,12 +57,12 @@ export default function usePersonLikes(enabled) {
       setBusy(false);
     }
   };
-  // The person-state endpoint owns synchronization diagnostics, even when the
-  // current sort does not request source-order metadata.
-  const reason = readError || (state?.metadataError === undefined ? state?.error : state.metadataError);
   return {
-    isLiked, toggle, busy, actionFailure,
-    syncProblem: reason ? { reason, readAt: state?.readAt } : null,
+    isLiked, toggle, busy, actionFailure, retry: () => reload(true),
+    syncProblem: {
+      metadata: readError || state?.metadataError,
+      personal: state?.personalError
+    },
     count: Array.isArray(state?.likedIds) ? state.likedIds.length : null
   };
 }
