@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { RECENT_COS_SORT, RECENT_SET_LIMIT } = require('../../common/cosFirstIntake');
+const { intakeTimestamp, RECENT_COS_SORT, RECENT_SET_LIMIT } = require('../../common/cosFirstIntake');
 const { SUPPORTED_FORMATS } = require('./FileSystemService');
 
 const MIXED_LOOK_ID = 'look:__mixed__';
@@ -11,6 +11,8 @@ const SINGLETON_COSERS_ID = 'coser:__singletons__';
 const DEFAULT_PAGE_SIZE = 100;
 const SET_LIST_CACHE_LIMIT = 32;
 const INDEX_CONCURRENCY = 16;
+const EARLIEST_MEDIA_DATE = Date.UTC(2010, 0, 1);
+const DAY_MS = 86400000;
 
 const SPECIAL_LOOKS = new Map([
   [MIXED_LOOK_ID, '混合造型'],
@@ -22,6 +24,10 @@ function naturalCompare(left, right) {
     numeric: true,
     sensitivity: 'base'
   });
+}
+
+function compareSetTitles(a, b) {
+  return naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
 }
 
 function uniqueStrings(value) {
@@ -255,6 +261,8 @@ class CosCatalogService {
 
       const relativePath = folderName;
       const media = await this.readSetMedia(setPath, root.id, relativePath, entries);
+      const mediaDate = media.length ? await this.readMediaDate(media[0].absolutePath) : 0;
+      const metadataAddedAt = intakeTimestamp(metadata.added_at);
 
       return {
         id: metadata.id.trim(),
@@ -273,6 +281,8 @@ class CosCatalogService {
           albumPath: setPath, status: 'online', media }],
         imageCount: media.length,
         lastModified: folderStat?.mtimeMs || 0,
+        mediaDate,
+        metadataAddedAt: metadataAddedAt > 0 ? metadataAddedAt : null,
         coverMediaId: media[0]?.id || null,
         status: 'online',
         media
@@ -280,6 +290,17 @@ class CosCatalogService {
     } catch (error) {
       this.errors.push(this.makeError(root.id, folderName, error));
       return null;
+    }
+  }
+
+  async readMediaDate(absolutePath) {
+    try {
+      const stat = await this.fs.stat?.(absolutePath);
+      const mtimeMs = stat?.mtimeMs;
+      return Number.isFinite(mtimeMs) && mtimeMs >= EARLIEST_MEDIA_DATE && mtimeMs <= Date.now() + DAY_MS
+        ? mtimeMs : 0;
+    } catch {
+      return 0;
     }
   }
 
@@ -344,6 +365,12 @@ class CosCatalogService {
     const existing = this.sets.get(record.id);
     if (existing) {
       existing.lastModified = Math.max(existing.lastModified || 0, record.lastModified || 0);
+      // Keep the first known work date in index order, even if another copy has a different mtime.
+      existing.mediaDate ||= record.mediaDate || 0;
+      if (record.metadataAddedAt > 0
+        && (!existing.metadataAddedAt || record.metadataAddedAt < existing.metadataAddedAt)) {
+        existing.metadataAddedAt = record.metadataAddedAt;
+      }
       existing.locations.push(...record.locations);
       existing.kinds = uniqueStrings([...existing.kinds, ...record.kinds]);
       this.selectLocation(existing);
@@ -403,6 +430,8 @@ class CosCatalogService {
     const selected = preferredLocation(locations);
     return {
       ...this.toSetDto(record, selected),
+      mediaDate: record.mediaDate || 0,
+      metadataAddedAt: record.metadataAddedAt ?? null,
       locations: locations.map(location => ({ ...toLocationDto(location),
         // Retain v3's top-level media for the selected copy. Store other copies alongside their location.
         ...(location !== selected && location.media.length ? { mediaPaths: location.media.map(item => item.relativePath) } : {})
@@ -472,6 +501,9 @@ class CosCatalogService {
         locations,
         imageCount: 0,
         lastModified: Number.isFinite(cached.lastModified) ? cached.lastModified : 0,
+        mediaDate: Number.isFinite(cached.mediaDate) && cached.mediaDate > 0 ? cached.mediaDate : 0,
+        metadataAddedAt: Number.isFinite(cached.metadataAddedAt) && cached.metadataAddedAt > 0
+          ? cached.metadataAddedAt : null,
         coverMediaId: null,
         status: 'offline',
         media: []
@@ -660,24 +692,27 @@ class CosCatalogService {
     if (options.sortBy === 'firstIntakeAt') {
       const dates = this.firstIntakeDates;
       return candidates.filter(record => dates?.has(record.id)).sort((a, b) =>
-        direction * (dates.get(a.id) - dates.get(b.id)) || naturalCompare(a.id, b.id)
+        direction * (dates.get(a.id) - dates.get(b.id)) || compareSetTitles(a, b)
       );
     }
-    if (options.sortBy === 'intakeAt') {
-      const dates = this.firstIntakeDates;
+    if (options.sortBy === 'intakeAt' || options.sortBy === 'mediaDate') {
+      const dateFor = options.sortBy === 'mediaDate'
+        ? record => record.mediaDate || 0
+        : record => this.firstIntakeDates?.get(record.id) || 0;
       return candidates.sort((a, b) => {
-        const aHasDate = Boolean(dates?.has(a.id));
-        const bHasDate = Boolean(dates?.has(b.id));
+        const aDate = dateFor(a);
+        const bDate = dateFor(b);
+        const aHasDate = aDate > 0;
+        const bHasDate = bDate > 0;
         if (aHasDate !== bHasDate) return aHasDate ? -1 : 1;
-        const byDate = aHasDate ? direction * (dates.get(a.id) - dates.get(b.id)) : 0;
-        return byDate || naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
+        return direction * (aDate - bDate) || compareSetTitles(a, b);
       });
     }
     return candidates.sort((left, right) => {
       const primary = options.sortBy === 'imageCount' ? left.imageCount - right.imageCount
         : options.sortBy === 'lastModified' ? (left.lastModified || 0) - (right.lastModified || 0)
         : naturalCompare(left.displayName, right.displayName);
-      return direction * (primary || naturalCompare(left.displayName, right.displayName) || naturalCompare(left.id, right.id));
+      return direction * (primary || compareSetTitles(left, right));
     });
   }
 
@@ -796,6 +831,7 @@ class CosCatalogService {
       locationId: location?.locationId || null,
       imageCount: location?.media.length ?? record.imageCount,
       lastModified: record.lastModified || 0,
+      mediaDate: record.mediaDate || null,
       firstIntakeAt: this.firstIntakeDates?.get(record.id) ?? null,
       coverMediaId: location ? location.media[0]?.id || null : record.coverMediaId,
       status: location?.status || record.status

@@ -50,6 +50,21 @@ test('the Cos home clears background progress and reloads totals and recent sets
   expect(screen.queryByText(/正在查找套图/)).not.toBeInTheDocument();
 });
 
+test('首页从旧缓存启动时提示正在同步，不把暂时空的最近添加当成最终结果', async () => {
+  let refreshing = true;
+  const emit = installApi(channel => channel === CHANNELS.COS_GET_STATUS
+    ? homeStatus(1, { refreshing }) : { items: [] });
+  render(<CosHomePage />);
+  expect(await screen.findByRole('heading', { name: '最近添加' })).toBeVisible();
+  expect(screen.getByText('正在同步新套图…')).toBeVisible();
+  expect(screen.queryByText('暂无添加记录')).not.toBeInTheDocument();
+
+  refreshing = false;
+  act(() => emit(CHANNELS.COS_LIBRARY_UPDATED, { type: 'index-ready', refreshing }));
+  expect(await screen.findByText('暂无添加记录')).toBeVisible();
+  expect(screen.queryByText('正在同步新套图…')).not.toBeInTheDocument();
+});
+
 test('the Cos home shows a configured root read failure and can retry it', async () => {
   let failed = true;
   const emit = installApi(channel => {
@@ -99,7 +114,7 @@ test.each([
   expect(window.electronAPI.invoke).toHaveBeenCalledWith(CHANNELS.COS_REFRESH);
 });
 
-test.each(['intakeAt', 'imageCount', 'displayName', 'lastModified', null])('%s 排序的套内换套队列跟随整库与单套更新', async (sortBy) => {
+test.each(['intakeAt', 'mediaDate', 'imageCount', 'displayName', 'lastModified', null])('%s 排序的套内换套队列跟随整库与单套更新', async (sortBy) => {
   const options = sortBy && { coserId: 'person:a', sortBy, sortDirection: 'desc' };
   let ids = ['current', 'older'];
   const emit = installApi((channel, ...args) => {
@@ -199,23 +214,25 @@ test('a damaged roots config reports the problem rather than inviting the user t
   expect(screen.queryByRole('button', { name: '添加图库文件夹' })).not.toBeInTheDocument();
 });
 
-test('最近添加使用真正的收藏心形，不再重复显示「新」角标', async () => {
+test('最近添加保留收藏操作，并仅给刚入库的套图显示「新」角标', async () => {
   const recentSet = {
     id: 'recent', displayName: '新近套图', firstIntakeAt: Date.now(),
     favoriteTargets: [{ path: '/fixture/cos/recent' }]
   };
+  const oldSet = { id: 'old', displayName: '旧套图', firstIntakeAt: Date.now() - 30 * 24 * 60 * 60 * 1000 };
   let favorites = { folders: [], albums: [], images: [] };
   installApi((channel, payload) => {
-    if (channel === CHANNELS.COS_GET_STATUS) return homeStatus(1);
-    if (channel === CHANNELS.COS_LIST_SETS) return { items: [recentSet] };
+    if (channel === CHANNELS.COS_GET_STATUS) return homeStatus(2);
+    if (channel === CHANNELS.COS_LIST_SETS) return { items: [recentSet, oldSet] };
     if (channel === CHANNELS.LOAD_FAVORITES) return favorites;
     if (channel === CHANNELS.SAVE_FAVORITES) { favorites = payload; return { success: true }; }
     return { items: [] };
   });
   const navigate = jest.fn();
-  render(<CosHomePage onNavigate={navigate} />);
+  const { container } = render(<CosHomePage onNavigate={navigate} />);
   await screen.findByText('新近套图');
-  expect(screen.queryByText('新', { exact: true })).not.toBeInTheDocument();
+  expect(container.querySelector('[data-key="recent"] .card-badge')).toHaveTextContent('新');
+  expect(container.querySelector('[data-key="old"] .card-badge')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '收藏' }));
   expect(await screen.findByRole('button', { name: '取消收藏' })).toBeVisible();
   expect(favorites.albums).toEqual([expect.objectContaining({ path: '/fixture/cos/recent', cosSetId: 'recent' })]);

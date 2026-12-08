@@ -3,8 +3,8 @@ const RECENT_COS_SORT = Object.freeze({ sortBy: 'firstIntakeAt', sortDirection: 
 const RECENT_SET_LIMIT = 200;
 
 function intakeTimestamp(date) {
-  if (typeof date !== 'string') return NaN;
-  const calendar = /^(\d{4}-\d{2}-\d{2})(?:$|T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$)/.exec(date);
+  if (typeof date !== 'string' || date !== date.trim()) return NaN;
+  const calendar = /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(date);
   if (!calendar) return NaN;
   const day = new Date(calendar[1]);
   if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== calendar[1]) return NaN;
@@ -28,4 +28,4 @@ function readFirstIntake(ledger) {
   return dates;
 }
 
-module.exports = { SCHEMA, readFirstIntake, RECENT_COS_SORT, RECENT_SET_LIMIT };
+module.exports = { SCHEMA, intakeTimestamp, readFirstIntake, RECENT_COS_SORT, RECENT_SET_LIMIT };

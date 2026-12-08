@@ -283,8 +283,11 @@ export default function CosHomePage({ onNavigate }) {
               <BigCard title="全部作品" coverMediaId={recent[0]?.coverMediaId}
                 onClick={() => onNavigate?.({ kind: 'cos-sets', viewKind: 'all' })} />
             </div>
-            <h2 className="cos-section-head">最近添加</h2>
-            {!recent.length && !status?.intakeError ? <p className="cos-dim">暂无添加记录</p> : null}
+            <div className="cos-section-head">
+              <h2>最近添加</h2>
+              {indexing ? <span className="cos-dim">正在同步新套图…</span> : null}
+            </div>
+            {!indexing && !recent.length && !status?.intakeError ? <p className="cos-dim">暂无添加记录</p> : null}
             <div className="card-grid">
               {setCardItems(recent).map((card) => {
                 const entry = setFavoriteEntry(card.payload);
@@ -294,6 +297,7 @@ export default function CosHomePage({ onNavigate }) {
                     dataKey={card.key}
                     name={card.name}
                     meta={card.meta}
+                    badge={card.badge}
                     cover={<CosThumb mediaId={card.coverMediaId} deferRequest />}
                     favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
                     onToggleFavorite={entry ? () => toggleAlbum(entry) : undefined}

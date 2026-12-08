@@ -55,10 +55,19 @@
 }
 
 .cos-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   margin: 22px 0 10px;
   font-size: var(--font-caption);
-  font-weight: 600;
+  font-weight: 400;
   color: var(--text-dimmer);
+}
+
+.cos-section-head h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
 }
 
 .cos-search {

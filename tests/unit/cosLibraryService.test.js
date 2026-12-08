@@ -466,6 +466,68 @@ describe('CosLibraryService', () => {
     expect(JSON.parse(fs.readFileSync(autoIntakePath, 'utf8')).discoveredAt).toEqual({ 'set-new': firstSeen });
   });
 
+  test('prefers set metadata over the historical ledger and discovery, including offline startup', async () => {
+    const intakePath = path.join(fixturePath, 'intake.json');
+    const autoIntakePath = path.join(fixturePath, 'auto-intake.json');
+    const now = Date.parse('2026-11-10T12:20:00Z');
+    const oldMediaDate = Date.parse('2012-06-03T12:00:00Z');
+    fs.writeFileSync(intakePath, JSON.stringify({ schema: 'cos-first-intake/1', entries: [
+      { id: 'set-one', date: '2026-11-05', source: 'receipt' },
+      { id: 'ledger-only', date: '2026-11-05', source: 'receipt' }
+    ] }));
+    fs.writeFileSync(autoIntakePath, JSON.stringify({
+      version: 1, baselineInitialized: true, knownIds: ['set-one', 'ledger-only', 'legacy'],
+      discoveredAt: { 'set-one': now, 'ledger-only': now }
+    }));
+    const onePath = path.join(rootPath, 'set-one', 'cosset.json');
+    const one = JSON.parse(fs.readFileSync(onePath, 'utf8'));
+    fs.writeFileSync(onePath, JSON.stringify({ ...one, added_at: '2024-10-03' }));
+    for (const [id, added_at] of [
+      ['metadata-only', '2025-01-02T12:00:00Z'],
+      ['ledger-only', 'invalid'],
+      ['discovered-only', undefined],
+      ['legacy', undefined]
+    ]) {
+      const directory = path.join(rootPath, id);
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, 'cosset.json'), JSON.stringify({ schema: 'cosset/1', id, added_at }));
+      if (id === 'legacy') {
+        const image = path.join(directory, '01.jpg');
+        fs.writeFileSync(image, 'image');
+        const date = new Date(oldMediaDate);
+        fs.utimesSync(image, date, date);
+      }
+    }
+
+    const options = { configPath, cachePath, intakePath, autoIntakePath, now: () => now };
+    const service = new CosLibraryService(options);
+    await service.addRoot(rootPath);
+    const expectedTimes = {
+      'set-one': Date.parse('2024-10-03T00:00:00+08:00'),
+      'metadata-only': Date.parse('2025-01-02T12:00:00Z'),
+      'ledger-only': Date.parse('2026-11-05T00:00:00+08:00'),
+      'discovered-only': now,
+      legacy: null
+    };
+    const recent = { sortBy: 'firstIntakeAt', sortDirection: 'desc' };
+    expect(service.listSets(recent).items.map(({ id }) => id))
+      .toEqual(['discovered-only', 'ledger-only', 'metadata-only', 'set-one']);
+    const autoIntake = JSON.parse(fs.readFileSync(autoIntakePath, 'utf8'));
+    expect(autoIntake.knownIds).toContain('metadata-only');
+    expect(autoIntake.discoveredAt).toEqual({
+      'set-one': now, 'ledger-only': now, 'discovered-only': now
+    });
+
+    fs.renameSync(rootPath, rootPath + '-unmounted');
+    const reopened = new CosLibraryService(options);
+    await reopened.initialize();
+    for (const [id, firstIntakeAt] of Object.entries(expectedTimes)) {
+      expect(service.getSet(id).firstIntakeAt).toBe(firstIntakeAt);
+      expect(reopened.getSet(id).firstIntakeAt).toBe(firstIntakeAt);
+    }
+    expect(reopened.getSet('legacy').mediaDate).toBe(oldMediaDate);
+  });
+
   test.each([
     ['a missing record', snapshot => snapshot.sets.push(null)],
     ['a malformed set field', snapshot => { snapshot.sets[0].cosers = 'Alice'; }],
@@ -514,20 +576,47 @@ describe('CosLibraryService', () => {
     expect(saved.personMetadata?.order).toBeUndefined();
   });
 
-  test('serves a usable cached index before the online refresh finishes', async () => {
+  test('serves an older cached index immediately and fills its dates on the online refresh', async () => {
     const seeded = new CosLibraryService({ configPath, cachePath });
     await seeded.initialize();
-    await seeded.addRoot(rootPath);
-    const service = new CosLibraryService({ configPath, cachePath });
-    let finish;
-    jest.spyOn(service, 'refresh').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    let ready = false;
-    const initialization = service.initialize().then(status => { ready = true; return status; });
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect(ready).toBe(true);
-    expect(service.listSets({}).total).toBe(1);
-    finish?.({ ok: true });
-    await initialization;
+    const [root] = (await seeded.addRoot(rootPath)).roots;
+    const cache = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    const [cachedSet] = cache.rootCatalogs[root.id].sets;
+    delete cachedSet.metadataAddedAt;
+    delete cachedSet.mediaDate;
+    fs.writeFileSync(cachePath, JSON.stringify(cache));
+
+    const metadataPath = path.join(rootPath, 'set-one', 'cosset.json');
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+    fs.writeFileSync(metadataPath, JSON.stringify({ ...metadata, added_at: '2024-03-01T00:00:00Z' }));
+    const mediaDate = new Date('2013-02-01T00:00:00Z');
+    fs.utimesSync(path.join(rootPath, 'set-one', '01.jpg'), mediaDate, mediaDate);
+
+    let releaseScan;
+    const scanGate = new Promise(resolve => { releaseScan = resolve; });
+    const service = new CosLibraryService({
+      configPath, cachePath,
+      fs: {
+        ...fs.promises,
+        async readdir(file, options) {
+          if (file === rootPath) await scanGate;
+          return fs.promises.readdir(file, options);
+        }
+      }
+    });
+    try {
+      expect(await service.initialize()).toMatchObject({ refreshing: true });
+      expect(service.listSets({}).items).toEqual([
+        expect.objectContaining({ id: 'set-one', firstIntakeAt: null, mediaDate: null })
+      ]);
+    } finally {
+      releaseScan();
+      await service.backgroundRefresh;
+    }
+    expect(service.getSet('set-one')).toMatchObject({
+      firstIntakeAt: Date.parse('2024-03-01T00:00:00Z'),
+      mediaDate: +mediaDate
+    });
   });
 
   test('supplies runtime favorite paths and cover previews without persisting absolute paths in the catalog cache', async () => {
@@ -833,6 +922,31 @@ describe('Cos physical copies', () => {
     expect(service.invalidateMediaPath(added)).toBe(true);
     expect(listener).toHaveBeenCalledTimes(2);
     await expect(service.getSetImagesPage('stable', { locationId })).resolves.toMatchObject({ totalCount: 2 });
+  });
+
+  test('refreshing one copy cannot save the other root’s dates into its snapshot', async () => {
+    const firstDate = '2021-01-01T00:00:00Z';
+    const secondDate = '2023-01-01T00:00:00Z';
+    for (const [index, date] of [firstDate, secondDate].entries()) {
+      const album = path.join(roots[index], 'original');
+      fs.writeFileSync(path.join(album, 'cosset.json'), JSON.stringify({
+        schema: 'cosset/1', id: 'stable', added_at: date
+      }));
+      const image = path.join(album, '01.jpg');
+      fs.writeFileSync(image, 'image');
+      fs.utimesSync(image, new Date(date), new Date(date));
+    }
+    await service.refresh();
+    expect(service.getSet('stable').firstIntakeAt).toBe(Date.parse(firstDate));
+    const second = service.getSet('stable').locations.find(location => location.rootId === 'root-1');
+    await expect(service.getSetImagesPage('stable', { locationId: second.locationId, forceRefresh: true }))
+      .resolves.toMatchObject({ success: true, locationId: second.locationId });
+
+    fs.renameSync(roots[1], roots[1] + '-offline');
+    await service.removeRoot('root-0');
+    expect(service.getSet('stable')).toMatchObject({
+      status: 'offline', firstIntakeAt: Date.parse(secondDate), mediaDate: Date.parse(secondDate)
+    });
   });
 });
 

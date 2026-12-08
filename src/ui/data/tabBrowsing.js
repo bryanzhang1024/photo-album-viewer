@@ -32,7 +32,7 @@ function cleanPreferences(value, identity) {
     const field = identity?.kind === 'cos-sets' && isCosPersonPage(identity.viewKind, identity.entityId)
       ? 'intakeAt' : 'name';
     clean.cosSort = { field, direction: defaultSortDirection(field) };
-  } else if (['intakeAt', 'name', 'imageCount', 'lastModified', 'size'].includes(sort?.field)
+  } else if (['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified', 'size'].includes(sort?.field)
     && ['asc', 'desc'].includes(sort.direction)) {
     clean.cosSort = { field: sort.field, direction: sort.direction };
   }

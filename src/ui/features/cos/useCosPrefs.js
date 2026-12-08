@@ -6,7 +6,7 @@ import { PagePreferencesContext } from '../../hooks/useScrollMemory';
 const DENSITY_KEY = 'pav.cos.density.v1';
 const SORT_KEY = (pageKey) => `pav.cos.sort.v1:${pageKey}`;
 const FIT_KEY = (setId) => `pav.cos.fit.v1:${setId}`;
-const SET_LIST_SORT_KEYS = ['intakeAt', 'name', 'imageCount', 'lastModified'];
+const SET_LIST_SORT_KEYS = ['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified'];
 export const COS_ALBUM_SORT_FIELDS = [
   { key: 'name', label: '名称' },
   { key: 'size', label: '大小' },

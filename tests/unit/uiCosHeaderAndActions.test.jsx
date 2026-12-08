@@ -67,6 +67,29 @@ describe('Cos 页头与操作（S2/S3）', () => {
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'cos-home' });
   });
 
+  test('作品时间默认降序，切换升序后重开列表仍保留选择', async () => {
+    installMock((channel) => {
+      if (channel === 'cos-list-sets') return { items: [SET], total: 1 };
+      return base(channel);
+    });
+    const first = render(<CosSetListPage viewKind="all" />);
+    await screen.findByText('流萤');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: '排序' }), '作品时间');
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining({
+      sortBy: 'mediaDate', sortDirection: 'desc'
+    }));
+
+    await userEvent.click(screen.getByRole('button', { name: '降序，点击改为升序' }));
+    first.unmount();
+    window.electronAPI.invoke.mockClear();
+    render(<CosSetListPage viewKind="all" />);
+    await screen.findByText('流萤');
+    expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('mediaDate');
+    expect(window.electronAPI.invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining({
+      sortBy: 'mediaDate', sortDirection: 'asc'
+    }));
+  });
+
   test('套图卡给最近 7 天动过的套图加「新」角标（4.8.0）', async () => {
     const DAY = 24 * 60 * 60 * 1000;
     const fresh = {
@@ -262,7 +285,7 @@ test('人物页默认入库时间降序，且保留置顶', async () => {
   await screen.findByText('流萤');
   const sort = screen.getByRole('combobox', { name: '排序' });
   expect(sort).toHaveValue('intakeAt');
-  expect(Array.from(sort.options, option => option.text)).toEqual(['入库时间', '名称', '图片', '修改日期']);
+  expect(Array.from(sort.options, option => option.text)).toEqual(['入库时间', '作品时间', '名称', '图片', '修改日期']);
   expect(screen.queryByLabelText('编号来源')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '降序，点击改为升序' })).toBeVisible();
   expect(screen.getByRole('button', { name: '已置顶' })).toHaveAttribute('aria-pressed', 'true');
