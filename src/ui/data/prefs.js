@@ -2,6 +2,7 @@ const DEFAULT_VIEW = 'grid';
 const DEFAULT_SORT_FIELD = 'name';
 
 const SORT_DEFAULT_DIRECTION = {
+  intakeAt: 'desc',
   name: 'asc',
   imageCount: 'desc',
   childCount: 'desc',
@@ -15,6 +16,11 @@ const sortKey = (sourceId, relativePath) => `pav.sort.v1:${sourceId}:${relativeP
 
 export function defaultSortDirection(field) {
   return SORT_DEFAULT_DIRECTION[field] || 'asc';
+}
+
+export function isCosPersonPage(viewKind, entityId) {
+  return viewKind === 'cosers' && Boolean(entityId)
+    && !['coser:__singletons__', 'coser:__unknown__'].includes(entityId);
 }
 
 export function getFolderView(sourceId, relativePath, fallback = DEFAULT_VIEW) {

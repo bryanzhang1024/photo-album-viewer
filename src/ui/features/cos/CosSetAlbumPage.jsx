@@ -13,7 +13,7 @@ import {
 } from '../../icons';
 import { confirmAction } from '../../data/dialog';
 import { revealInFinder } from '../../data/files';
-import { invoke, startImageDrag, CHANNELS } from '../../data/ipc';
+import { invoke, startImageDrag, subscribe, CHANNELS } from '../../data/ipc';
 import {
   getSet, getSetImages, listSetIds, listRandomSetIds
 } from '../../data/cos';
@@ -24,7 +24,7 @@ import { useIgnoreSelectionKey } from '../../hooks/selectionKeys';
 import { isTrashKey } from '../../hooks/interactionKeys';
 import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
-import useCosAutoRefresh from './useCosAutoRefresh';
+import useCosAutoRefresh, { isCosIndexReady } from './useCosAutoRefresh';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
 import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosSort } from './useCosPrefs';
@@ -191,16 +191,24 @@ export default function CosSetAlbumPage({
   useCosAutoRefresh(onAutoRefresh, onManualRefresh, { setId });
 
   useEffect(() => {
-    let alive = true;
     if (!queueKey || origin?.setIds || origin?.viewKind === 'favorites') return undefined;
-    listSetIds(options)
-      .then((ids) => {
-        if (!alive) return;
-        setResolvedQueue({ key: queueKey, ids: Array.isArray(ids) ? ids : [] });
-      })
-      .catch(() => {});
+    let request = 0;
+    const reloadQueue = async () => {
+      const current = ++request;
+      try {
+        const ids = await listSetIds(options);
+        if (current === request) setResolvedQueue({ key: queueKey, ids: Array.isArray(ids) ? ids : [] });
+      } catch {
+        // Retain the last usable queue if the index is temporarily unavailable.
+      }
+    };
+    reloadQueue();
+    const offIndex = options.sortBy === 'intakeAt' ? subscribe(CHANNELS.COS_LIBRARY_UPDATED, payload => {
+      if (isCosIndexReady(payload)) reloadQueue();
+    }) : null;
     return () => {
-      alive = false;
+      request++;
+      offIndex?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queueKey, origin]);

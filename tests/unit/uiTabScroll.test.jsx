@@ -186,7 +186,9 @@ test('人物套图返回恢复同一页面身份，并定位最后看的套图�
   await screen.findByRole('button', { name: '下一套' }); await ready();fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });await act(async () => {});
   fireEvent.keyDown(window, { key: 'Escape' });await ready();
   await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
-  expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-set-ids' && o?.includeUnavailable === true)).toBe(true);
+  const order = { sortBy: 'intakeAt', sortDirection: 'desc', coserId: entity.id };
+  expect(invoke.mock.calls).toContainEqual(['cos-list-set-ids', order]);
+  expect(invoke.mock.calls).toContainEqual(['cos-list-set-ids', { ...order, includeUnavailable: true }]);
 });
 
 function personSortSelect() {
@@ -196,9 +198,9 @@ function personSortSelect() {
 test('同人物两标签的排序选择与滚动上下文互不串用', async () => {
   const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
   installMock([location, location]);render(<App />);await ready();
-  expect(personSortSelect()).toHaveValue('name');
+  expect(personSortSelect()).toHaveValue('intakeAt');
   await switchTab(1);fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });
-  await switchTab(0);expect(personSortSelect()).toHaveValue('name');
+  await switchTab(0);expect(personSortSelect()).toHaveValue('intakeAt');
   await switchTab(1);expect(personSortSelect()).toHaveValue('imageCount');
 });
 
@@ -245,7 +247,7 @@ test('重启后同人物不同排序的标签保持各自的排序和位置', as
   expect(personSortSelect()).toHaveValue('imageCount');
   await waitFor(() => expect(viewport().scrollTop).toBe(1800));
   await switchTab(0);
-  expect(personSortSelect()).toHaveValue('name');
+  expect(personSortSelect()).toHaveValue('intakeAt');
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });
 
@@ -395,7 +397,7 @@ test('来源暂不可用退出不覆盖保存锚点，下次可用时仍能恢�
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });
 
-test.each(['preferences', 'memories'])('旧标签会话 %s 中的来源编号恢复为名称升序', async slot => {
+test.each(['preferences', 'memories'])('旧标签会话 %s 中的来源编号恢复为入库时间降序', async slot => {
   const person = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
   const identity = { kind: 'cos-sets', viewKind: 'cosers', entityId: 'person:a' };
   const invoke = installMock([person]);
@@ -408,15 +410,15 @@ test.each(['preferences', 'memories'])('旧标签会话 %s 中的来源编号恢
 
   const view = render(<App />);
   await ready();
-  expect(personSortSelect()).toHaveValue('name');
+  expect(personSortSelect()).toHaveValue('intakeAt');
   expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-list-sets')).toEqual([
-    ['cos-list-sets', { sortBy: 'name', sortDirection: 'asc', coserId: 'person:a', offset: 0, limit: 60 }]
+    ['cos-list-sets', { sortBy: 'intakeAt', sortDirection: 'desc', coserId: 'person:a', offset: 0, limit: 60 }]
   ]);
   quit(view);
   expect(localStorage.getItem('pav.tabs.v1')).not.toMatch(/sourceOrder|cosSource/);
 });
 
-test('旧标签直接恢复套图时换套队列也使用名称升序', async () => {
+test('旧标签直接恢复套图时换套队列也使用入库时间降序', async () => {
   const invoke = installMock([{
     kind: 'cos-set', setId: 'set-0', name: '照片套图',
     options: { sortBy: 'sourceOrder', sortDirection: 'desc', coserId: 'person:a', sequenceId: 's2', orderRevision: 'old' }
@@ -424,7 +426,7 @@ test('旧标签直接恢复套图时换套队列也使用名称升序', async ()
   render(<App />);
   await ready();
   expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-list-set-ids')).toEqual([
-    ['cos-list-set-ids', { sortBy: 'name', sortDirection: 'asc', coserId: 'person:a' }]
+    ['cos-list-set-ids', { sortBy: 'intakeAt', sortDirection: 'desc', coserId: 'person:a' }]
   ]);
 });
 
@@ -505,7 +507,7 @@ test('同标签搜索词变化不重置已经选定的 Cos 排序', async () => 
   installMock([location]);
   render(<App />);
   await ready();
-  expect(personSortSelect()).toHaveValue('name');
+  expect(personSortSelect()).toHaveValue('intakeAt');
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '套图' } });
   await ready();
   fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });

@@ -633,6 +633,16 @@ class CosCatalogService {
         direction * (dates.get(a.id) - dates.get(b.id)) || naturalCompare(a.id, b.id)
       );
     }
+    if (options.sortBy === 'intakeAt') {
+      const dates = this.firstIntakeDates;
+      return candidates.sort((a, b) => {
+        const aHasDate = Boolean(dates?.has(a.id));
+        const bHasDate = Boolean(dates?.has(b.id));
+        if (aHasDate !== bHasDate) return aHasDate ? -1 : 1;
+        const byDate = aHasDate ? direction * (dates.get(a.id) - dates.get(b.id)) : 0;
+        return byDate || naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
+      });
+    }
     if (options.sortBy === 'sourceOrder') {
       const info = orderInfo || this.orderInfo(options, candidates);
       return candidates.sort((a, b) => {

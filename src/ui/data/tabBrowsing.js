@@ -1,3 +1,5 @@
+import { defaultSortDirection, isCosPersonPage } from './prefs';
+
 export function pageIdentity(location) {
   const { kind } = location;
   if (kind === 'folder') {
@@ -23,12 +25,14 @@ function snapshot(value) {
 const MAX_SCROLL_MEMORIES = 96;
 const MAX_SCROLL_VARIANTS = 16;
 
-function cleanPreferences(value) {
+function cleanPreferences(value, identity) {
   const clean = {};
   const sort = value?.cosSort;
   if (sort?.field === 'sourceOrder') {
-    clean.cosSort = { field: 'name', direction: 'asc' };
-  } else if (['name', 'imageCount', 'lastModified', 'size'].includes(sort?.field)
+    const field = identity?.kind === 'cos-sets' && isCosPersonPage(identity.viewKind, identity.entityId)
+      ? 'intakeAt' : 'name';
+    clean.cosSort = { field, direction: defaultSortDirection(field) };
+  } else if (['intakeAt', 'name', 'imageCount', 'lastModified', 'size'].includes(sort?.field)
     && ['asc', 'desc'].includes(sort.direction)) {
     clean.cosSort = { field: sort.field, direction: sort.direction };
   }
@@ -36,18 +40,18 @@ function cleanPreferences(value) {
   return clean;
 }
 
-function cleanMemory(value, includeVariants = true) {
+function cleanMemory(value, identity, includeVariants = true) {
   const clean = {};
   if (!value || typeof value !== 'object') return clean;
   for (const slot of ['grid', 'list']) {
     const saved = snapshot(value[slot]);
     if (saved) clean[slot] = saved;
   }
-  Object.assign(clean, cleanPreferences(value));
+  Object.assign(clean, cleanPreferences(value, identity));
   if (typeof value.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   if (includeVariants && value.variants && typeof value.variants === 'object') {
     const variants = Object.entries(value.variants)
-      .map(([key, memory]) => [key, cleanMemory(memory, false)])
+      .map(([key, memory]) => [key, cleanMemory(memory, identity, false)])
       .filter(([, memory]) => Object.keys(memory).length)
       .slice(-MAX_SCROLL_VARIANTS);
     if (variants.length) clean.variants = Object.fromEntries(variants);
@@ -84,7 +88,7 @@ export function createSessionSerializer() {
           const [pageKey, query] = JSON.parse(key);
           const [id, identity] = JSON.parse(pageKey);
           if (changed.has(id) && identity && typeof identity.kind === 'string' && typeof query === 'string') {
-            const clean = cleanMemory(memory);
+            const clean = cleanMemory(memory, identity);
             if (Object.keys(clean).length) changed.get(id).memories.push([identity, query, clean]);
           }
         } catch (_) { /* One malformed key must not prevent saving other pages. */ }
@@ -92,7 +96,7 @@ export function createSessionSerializer() {
       for (const [key, value] of preferences) {
         const [id, identity] = JSON.parse(key);
         const browsing = changed.get(id);
-        const clean = cleanPreferences(value);
+        const clean = cleanPreferences(value, identity);
         if (browsing && Object.keys(clean).length) {
           (browsing.preferences ??= []).push([identity, clean]);
         }
@@ -137,11 +141,12 @@ export function loadBrowsing(saved, tabId, queries, memories, activeLocation, pr
   const legacyPreferences = new Map();
   for (const [identity, query, value] of activeRecordLast(saved.memories, activeIdentity)) {
     if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
-    const pageKey = JSON.stringify([tabId, pageIdentity(identity)]);
+    const page = pageIdentity(identity);
+    const pageKey = JSON.stringify([tabId, page]);
     const key = JSON.stringify([pageKey, query]);
     // Legacy keys can hold complementary grid/list positions for the same query.
     const previous = memories.get(key);
-    const clean = cleanMemory(value);
+    const clean = cleanMemory(value, page);
     if (preferences) {
       const { cosSort } = clean;
       delete clean.cosSort;
@@ -155,8 +160,9 @@ export function loadBrowsing(saved, tabId, queries, memories, activeLocation, pr
     for (const [key, value] of legacyPreferences) preferences.set(key, value);
     for (const [identity, value] of activeRecordLast(saved.preferences, activeIdentity)) {
       if (typeof identity?.kind !== 'string') continue;
-      const key = JSON.stringify([tabId, pageIdentity(identity)]);
-      preferences.set(key, { ...preferences.get(key), ...cleanPreferences(value) });
+      const page = pageIdentity(identity);
+      const key = JSON.stringify([tabId, page]);
+      preferences.set(key, { ...preferences.get(key), ...cleanPreferences(value, page) });
     }
     limitScrollMemories(memories, tabId);
   }
@@ -195,7 +201,8 @@ export function decodeTabSnapshot(raw, createId) {
       }
       if (location.kind === 'cos-set' && location.options?.sortBy === 'sourceOrder') {
         const { sequenceId, orderRevision, ...options } = location.options;
-        return { ...location, options: { ...options, sortBy: 'name', sortDirection: 'asc' } };
+        const sortBy = isCosPersonPage('cosers', options.coserId) ? 'intakeAt' : 'name';
+        return { ...location, options: { ...options, sortBy, sortDirection: defaultSortDirection(sortBy) } };
       }
       return location;
     });
