@@ -125,6 +125,97 @@ describe('CosCatalogService', () => {
     expect(restored.listSetIds(options)).toEqual(['set-multi-coser', 'set-single']);
   });
 
+  test('keeps the earliest valid metadata intake across copies and accepts old snapshots', async () => {
+    const root = { id: 'root-a', path: rootA, status: 'offline' };
+    writeSet(rootA, 'intake-copy-a', metadata({ id: 'intake-copy', added_at: '2024-05-09' }));
+    writeSet(rootA, 'intake-copy-b', metadata({ id: 'intake-copy', added_at: '2024-05-03T15:42:00Z' }));
+    writeSet(rootA, 'intake-copy-c', metadata({ id: 'intake-copy', added_at: '2024-05-01T15:42:00' }));
+    writeSet(rootA, 'invalid-intake', metadata({ id: 'invalid-intake', added_at: '2024-02-30' }));
+    writeSet(rootA, 'nonpositive-intake', metadata({ id: 'nonpositive-intake', added_at: '1970-01-01T00:00:00Z' }));
+    await service.buildIndex([root]);
+
+    const snapshot = service.exportSnapshot();
+    const timestamp = Date.parse('2024-05-03T15:42:00Z');
+    expect(service.sets.get('intake-copy').metadataAddedAt).toBe(timestamp);
+    expect(service.sets.get('invalid-intake').metadataAddedAt).toBeNull();
+    expect(service.sets.get('nonpositive-intake').metadataAddedAt).toBeNull();
+    expect(service.getErrors()).toHaveLength(1); // Only the pre-existing malformed JSON.
+    expect(snapshot.sets.find(set => set.id === 'intake-copy').metadataAddedAt).toBe(timestamp);
+
+    const restored = new CosCatalogService();
+    restored.importSnapshot(snapshot, [root], { rootId: root.id });
+    expect(restored.sets.get('intake-copy').metadataAddedAt).toBe(timestamp);
+    const oldSets = snapshot.sets.map(({ metadataAddedAt, mediaDate, ...set }) => set);
+    restored.importSnapshot({ ...snapshot, sets: oldSets }, [root], { rootId: root.id });
+    expect(restored.sets.get('intake-copy')).toMatchObject({ metadataAddedAt: null, mediaDate: 0 });
+    expect(restored.getSet('intake-copy').mediaDate).toBeNull();
+  });
+
+  test('uses the first naturally ordered image time and sorts unknown dates last in either direction', async () => {
+    const rootPath = path.join(fixturePath, 'media-dates');
+    const root = { id: 'dates', path: rootPath, status: 'online' };
+    const older = new Date('2010-01-01T00:00:00Z');
+    const newer = new Date('2015-06-10T00:00:00Z');
+    const future = new Date(Date.now() + 2 * 86400000);
+    const create = (id, title, times) => {
+      const setPath = writeSet(root.path, id, metadata({ id, display_name: title }), Object.keys(times));
+      for (const [filename, date] of Object.entries(times)) {
+        fs.utimesSync(path.join(setPath, filename), date, date);
+      }
+    };
+
+    create('older', 'Z', { '10.jpg': newer, '2.jpg': older });
+    create('a-id', 'Title 10', { '01.jpg': newer });
+    create('b-id', 'Title 2', { '01.jpg': newer });
+    create('next-early', 'Title 2', { '01.jpg': newer });
+    create('too-early', 'A', { '01.jpg': new Date('2009-12-31T23:59:59Z') });
+    create('future', 'B', { '01.jpg': future });
+    create('empty', 'C', {});
+    await service.buildIndex([root]);
+
+    expect(service.getSet('older')).toMatchObject({ mediaDate: +older, firstIntakeAt: null });
+    expect(service.getSet('future').mediaDate).toBeNull();
+    expect(service.getSet('too-early').mediaDate).toBeNull();
+    expect(service.getSet('empty').mediaDate).toBeNull();
+    const list = (catalog, sortDirection) => catalog.listSets({ sortBy: 'mediaDate', sortDirection }).items.map(set => set.id);
+    const newerIds = ['b-id', 'next-early', 'a-id'];
+    const unknownIds = ['too-early', 'future', 'empty'];
+    expect(list(service, 'asc')).toEqual(['older', ...newerIds, ...unknownIds]);
+    expect(list(service, 'desc')).toEqual([...newerIds, 'older', ...unknownIds]);
+
+    const restored = new CosCatalogService();
+    restored.importSnapshot(service.exportSnapshot(), [{ ...root, status: 'offline' }], { rootId: root.id });
+    expect(restored.getSet('older').mediaDate).toBe(+older);
+    expect(list(restored, 'desc')).toEqual(list(service, 'desc'));
+    expect(restored.listSets({ sortBy: 'firstIntakeAt' }).items).toEqual([]);
+  });
+
+  test.each([false, true])('keeps a set when representative stat is unavailable (throws: %s)', async throws => {
+    const rootPath = path.join(fixturePath, 'stat-unavailable');
+    writeSet(rootPath, 'sample', metadata({ id: 'sample' }), ['01.jpg', '02.jpg']);
+    const stat = throws ? async candidate => {
+      if (candidate.endsWith('.jpg')) throw new Error('file disappeared during scan');
+      return fs.promises.stat(candidate);
+    } : undefined;
+    const catalog = new CosCatalogService({ fs: { ...fs.promises, stat } });
+    await catalog.buildIndex([{ id: 'stat-unavailable', path: rootPath }]);
+    expect(catalog.getSet('sample')).toMatchObject({ mediaDate: null, imageCount: 2 });
+    expect(catalog.getErrors()).toEqual([]);
+  });
+
+  test('keeps recent sets in the same natural title order as intake sorting when dates tie', () => {
+    service.sets.get('set-single').displayName = 'Title 2';
+    service.sets.get('set-multi-coser').displayName = 'Title 10';
+    service.firstIntakeDates = new Map([
+      ['set-single', Date.UTC(2024, 0, 1)],
+      ['set-multi-coser', Date.UTC(2024, 0, 1)]
+    ]);
+    const options = { sortDirection: 'desc' };
+    const ids = sortBy => service.listSets({ ...options, sortBy }).items.map(set => set.id);
+    expect(ids('firstIntakeAt')).toEqual(['set-single', 'set-multi-coser']);
+    expect(ids('firstIntakeAt')).toEqual(ids('intakeAt').slice(0, 2));
+  });
+
   test('return anchors include unavailable cards in their displayed positions', () => {
     service.sets.get('set-single').status = 'offline';
     const options = { sortBy: 'imageCount', sortDirection: 'desc' };

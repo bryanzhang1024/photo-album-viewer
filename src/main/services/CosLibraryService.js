@@ -154,14 +154,15 @@ class CosLibraryService {
     }
   }
 
-  recordAutoIntake(inventoryIds, confirmedDates) {
+  recordAutoIntake(catalog, confirmedDates, baselineIds = []) {
     if (!this.autoIntake) return;
     const { baselineInitialized, knownIds, discoveredAt } = this.autoIntake;
     const known = new Set(knownIds);
     const discovered = new Map(Object.entries(discoveredAt));
     const seenAt = this.now();
-    for (const id of inventoryIds) {
-      if (baselineInitialized && !known.has(id) && !confirmedDates.has(id) && !discovered.has(id)) {
+    for (const id of [...baselineIds, ...catalog.sets.keys()]) {
+      if (baselineInitialized && !known.has(id) && !confirmedDates.has(id)
+        && !(catalog.sets.get(id)?.metadataAddedAt > 0) && !discovered.has(id)) {
         discovered.set(id, seenAt);
       }
       known.add(id);
@@ -286,7 +287,7 @@ class CosLibraryService {
     await this.loadPersonData({ initial: true });
     // An offline cache can seed an initial baseline, but a later cache-only open is not a scan.
     if (!hasOnlineRoot && !this.autoIntake?.baselineInitialized && this.cached) {
-      this.recordAutoIntake(this.catalog.sets.keys(), this.intake.dates);
+      this.recordAutoIntake(this.catalog, this.intake.dates);
       await this.saveAutoIntake();
     }
     this.initialized = true;
@@ -485,7 +486,7 @@ class CosLibraryService {
     this.pruneDeletedMedia(this.refreshDeletes || [], roots, rootCatalogs);
     const catalog = this.buildCatalog(roots, rootCatalogs);
     if (refreshed > 0 || (needsBaseline && rootCatalogs.size)) {
-      this.recordAutoIntake([...baselineIds, ...catalog.sets.keys()], intake.dates);
+      this.recordAutoIntake(catalog, intake.dates, baselineIds);
     }
     // Readers must see the old catalog and dates until the replacement is complete.
     this.roots = roots;
@@ -537,6 +538,9 @@ class CosLibraryService {
     catalog.firstIntakeDates = new Map([
       ...Object.entries(this.autoIntake?.discoveredAt || {}), ...this.intake.dates
     ]);
+    for (const { id, metadataAddedAt } of catalog.sets.values()) {
+      if (metadataAddedAt > 0) catalog.firstIntakeDates.set(id, metadataAddedAt);
+    }
     this.catalog = catalog;
     this.summary = { ...EMPTY_SUMMARY, ...catalog.getSummary() };
     this.revision += 1;
@@ -773,8 +777,21 @@ class CosLibraryService {
       const snapshot = this.rootCatalogs.get(location.rootId);
       if (snapshot) {
         const copies = record.locations.filter(copy => copy.rootId === location.rootId);
-        snapshot.sets = snapshot.sets.filter(item => item.id !== setId);
-        snapshot.sets.push(this.catalog.exportSet(record, copies));
+        const updated = this.catalog.exportSet(record, copies);
+        // A photo refresh changes media, not the dates this root supplied at indexing.
+        // Keep the root's own dates rather than copying the merged values from another root.
+        updated.mediaDate = 0;
+        updated.metadataAddedAt = null;
+        snapshot.sets = snapshot.sets.filter(item => {
+          if (item.id !== setId) return true;
+          if (item.mediaDate > 0 && !updated.mediaDate) updated.mediaDate = item.mediaDate;
+          if (item.metadataAddedAt > 0
+            && (!updated.metadataAddedAt || item.metadataAddedAt < updated.metadataAddedAt)) {
+            updated.metadataAddedAt = item.metadataAddedAt;
+          }
+          return false;
+        });
+        snapshot.sets.push(updated);
       }
       this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
       this.revision += 1;

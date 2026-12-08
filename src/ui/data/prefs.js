@@ -3,6 +3,7 @@ const DEFAULT_SORT_FIELD = 'name';
 
 const SORT_DEFAULT_DIRECTION = {
   intakeAt: 'desc',
+  mediaDate: 'desc',
   name: 'asc',
   imageCount: 'desc',
   childCount: 'desc',

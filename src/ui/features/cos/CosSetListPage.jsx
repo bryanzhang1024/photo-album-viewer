@@ -25,6 +25,7 @@ import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
 const SORT_FIELDS = [
   { key: 'intakeAt', label: '入库时间' },
+  { key: 'mediaDate', label: '作品时间' },
   { key: 'name', label: '名称' },
   { key: 'imageCount', label: '图片' },
   { key: 'lastModified', label: '修改日期' }
