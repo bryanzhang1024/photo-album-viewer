@@ -22,7 +22,6 @@ export default function GridCard({
   favoriteLabel = null,
   personLike = false,
   actionFeedback = null,
-  detail = null,
   favoriteDisabled = false,
   badge = null,
   name,
@@ -74,7 +73,6 @@ export default function GridCard({
       </div>
       {showName ? <div className="grid-card-name">{name}</div> : null}
       {meta ? <div className="grid-card-meta">{meta}</div> : null}
-      {detail ? <div className="grid-card-detail">{detail}</div> : null}
     </article>
   );
 }

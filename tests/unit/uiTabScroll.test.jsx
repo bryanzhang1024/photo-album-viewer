@@ -189,18 +189,16 @@ test('人物套图返回恢复同一页面身份，并定位最后看的套图�
   expect(invoke.mock.calls.some(([c, o]) => c === 'cos-list-set-ids' && o?.includeUnavailable === true)).toBe(true);
 });
 
-function personSortSelect(name = '排序方式') {
-  const toggle = screen.getByRole('button', { name: /排序：/ });
-  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
-  return screen.getByRole('combobox', { name });
+function personSortSelect() {
+  return screen.getByRole('combobox', { name: '排序' });
 }
 
 test('同人物两标签的排序选择与滚动上下文互不串用', async () => {
   const location = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
   installMock([location, location]);render(<App />);await ready();
-  expect(personSortSelect()).toHaveValue('sourceOrder');
+  expect(personSortSelect()).toHaveValue('name');
   await switchTab(1);fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });
-  await switchTab(0);expect(personSortSelect()).toHaveValue('sourceOrder');
+  await switchTab(0);expect(personSortSelect()).toHaveValue('name');
   await switchTab(1);expect(personSortSelect()).toHaveValue('imageCount');
 });
 
@@ -247,7 +245,7 @@ test('重启后同人物不同排序的标签保持各自的排序和位置', as
   expect(personSortSelect()).toHaveValue('imageCount');
   await waitFor(() => expect(viewport().scrollTop).toBe(1800));
   await switchTab(0);
-  expect(personSortSelect()).toHaveValue('sourceOrder');
+  expect(personSortSelect()).toHaveValue('name');
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });
 
@@ -397,19 +395,37 @@ test('来源暂不可用退出不覆盖保存锚点，下次可用时仍能恢�
   await waitFor(() => expect(viewport().scrollTop).toBe(1600));
 });
 
-test('同人物双标签的不同编号来源重启后与位置对应', async () => {
-  const loc = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
-  const invoke = installMock([loc, loc]); const original = invoke.getMockImplementation();
-  invoke.mockImplementation(async (channel, ...args) => {
-    const result = await original(channel, ...args);
-    return channel === 'cos-list-sets' ? { ...result, orderInfo: { sequenceId: args[0].sequenceId || 's1', knownCount: 180, sources: [{ id: 's1', label: '来源一', count: 180 }, { id: 's2', label: '来源二', count: 180 }] } } : result;
-  });
-  const view = render(<App />); await ready(); scroll(1600);
-  await switchTab(1); fireEvent.change(personSortSelect('编号来源'), { target: { value: 's2' } }); await ready(); scroll(1800); quit(view);
-  render(<App />); await ready(); expect(personSortSelect('编号来源')).toHaveValue('s2');
-  await waitFor(() => expect(viewport().scrollTop).toBe(1800));
-  await switchTab(0); expect(personSortSelect('编号来源')).toHaveValue('s1');
-  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+test.each(['preferences', 'memories'])('旧标签会话 %s 中的来源编号恢复为名称升序', async slot => {
+  const person = { kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' } };
+  const identity = { kind: 'cos-sets', viewKind: 'cosers', entityId: 'person:a' };
+  const invoke = installMock([person]);
+  // 标签页的旧选择应退回默认值，而不是继承另一个标签写入的排序。
+  localStorage.setItem('pav.cos.sort.v1:sets:cosers:person:a', JSON.stringify({ field: 'imageCount', direction: 'desc' }));
+  const legacy = { cosSort: { field: 'sourceOrder', direction: 'desc' }, cosSource: 's2' };
+  const session = JSON.parse(localStorage.getItem('pav.tabs.v1'));
+  session.tabs[0].browsing = { version: 1, [slot]: [slot === 'preferences' ? [identity, legacy] : [identity, '', legacy]] };
+  localStorage.setItem('pav.tabs.v1', JSON.stringify(session));
+
+  const view = render(<App />);
+  await ready();
+  expect(personSortSelect()).toHaveValue('name');
+  expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-list-sets')).toEqual([
+    ['cos-list-sets', { sortBy: 'name', sortDirection: 'asc', coserId: 'person:a', offset: 0, limit: 60 }]
+  ]);
+  quit(view);
+  expect(localStorage.getItem('pav.tabs.v1')).not.toMatch(/sourceOrder|cosSource/);
+});
+
+test('旧标签直接恢复套图时换套队列也使用名称升序', async () => {
+  const invoke = installMock([{
+    kind: 'cos-set', setId: 'set-0', name: '照片套图',
+    options: { sortBy: 'sourceOrder', sortDirection: 'desc', coserId: 'person:a', sequenceId: 's2', orderRevision: 'old' }
+  }]);
+  render(<App />);
+  await ready();
+  expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-list-set-ids')).toEqual([
+    ['cos-list-set-ids', { sortBy: 'name', sortDirection: 'asc', coserId: 'person:a' }]
+  ]);
 });
 
 test('正在加载下一页时退出仍捕获已有内容的最后实际位置', async () => {
@@ -489,7 +505,7 @@ test('同标签搜索词变化不重置已经选定的 Cos 排序', async () => 
   installMock([location]);
   render(<App />);
   await ready();
-  expect(personSortSelect()).toHaveValue('sourceOrder');
+  expect(personSortSelect()).toHaveValue('name');
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '套图' } });
   await ready();
   fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });

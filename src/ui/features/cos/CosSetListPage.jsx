@@ -8,7 +8,6 @@ import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import { StarIcon } from '../../icons';
 import PersonSyncStatus from './PersonSyncStatus';
-import PersonSetSort from './PersonSetSort';
 import { listSets, listSetIds, showSetInFolder } from '../../data/cos';
 import { setCardItems, setFavoriteEntry } from './cardItems';
 import useCosPagedList from './useCosPagedList';
@@ -16,7 +15,7 @@ import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
 import { useCosIndexAutoRefresh } from './useCosAutoRefresh';
 import useWindowWidth from '../../hooks/useWindowWidth';
-import { minWidthForDensity, useCosDensity, useCosSort, useCosSource } from './useCosPrefs';
+import { minWidthForDensity, useCosDensity, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
@@ -44,22 +43,22 @@ export default function CosSetListPage({
 
   const pageMemory = useContext(ScrollMemoryContext);
   const personPage = viewKind === 'cosers' && entity?.id && !['coser:__singletons__', 'coser:__unknown__'].includes(entity.id);
-  const [sort, setSort] = useCosSort(`sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'sourceOrder' : 'name', personPage ? `sets:cosers:coser:${entity.name}` : null);
-  const [sequenceId, setSequenceId] = useCosSource(entity?.id || 'all');
+  const legacyPageKey = personPage ? `sets:cosers:coser:${entity.name}` : null;
+  const [sort, setSort] = useCosSort(`sets:${viewKind}:${entity?.id || 'all'}`, legacyPageKey);
   const people = usePersonLikes(personPage);
   const [jumpIndex, setJumpIndex] = useState(null);
-  const scopeKey = JSON.stringify([sort, sequenceId]);
+  // Preserve the existing scroll variant for ordinary sorts with no source choice.
+  const scopeKey = JSON.stringify([sort, '']);
   const listMemory = useCosListMemory(scopeKey);
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
-  const options = { sortBy: sort.field, sortDirection: sort.direction, ...(sort.field === 'sourceOrder' && sequenceId ? { sequenceId } : {}) };
+  const options = { sortBy: sort.field, sortDirection: sort.direction };
   if (viewKind === 'characters' && entity?.id) options.characterId = entity.id;
   if (viewKind === 'cosers' && entity?.id) options.coserId = entity.id;
   if (searchQuery) options.query = searchQuery;
 
-  const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
-  const orderInfo = metadata?.orderInfo;
+  const { items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
   useEffect(() => {
     if (!returnSetId || (pageMemory && pageMemory.lastReturnToken === returnToken)) return undefined;
     let alive = true;
@@ -74,14 +73,8 @@ export default function CosSetListPage({
 
   const { refreshIndex, refreshError } = useCosIndexAutoRefresh(reload);
   const [revealError, setRevealError] = useState('');
-  const bySource = Boolean(personPage && sort.field === 'sourceOrder');
-  const hasNumbers = bySource && orderInfo?.knownCount > 0;
-  const sectionBoundary = hasNumbers && orderInfo.unknownCount > 0
-    ? { index: orderInfo.knownCount, title: `未编号 ${orderInfo.unknownCount} 套` }
-    : null;
   const liked = personPage && people.isLiked(entity.id, entity.liked);
   const changeSort = next => { setJumpIndex(null); setSort(next); };
-  const changeSource = next => { setJumpIndex(null); setSequenceId(next); };
   const coserName = viewKind === 'cosers' ? entity?.name : '';
   const cards = useMemo(() => setCardItems(items, { coserName }), [items, coserName]);
   const { isAlbumFavorited, toggleAlbum, favoriteNotice } = useCosFavorites();
@@ -90,18 +83,16 @@ export default function CosSetListPage({
     const optionsForSet = {
       sortBy: sort.field,
       sortDirection: sort.direction,
-      ...(sort.field === 'sourceOrder' ? { sequenceId: sequenceId || orderInfo?.sequenceId || null, orderRevision: orderInfo?.revision || null } : {}),
       ...(viewKind === 'characters' && entity?.id ? { characterId: entity.id } : {}),
       ...(viewKind === 'cosers' && entity?.id ? { coserId: entity.id } : {}),
       ...(searchQuery ? { query: searchQuery } : {})
     };
     if (navigateOptions) onOpenSet?.(card.payload, optionsForSet, navigateOptions);
     else onOpenSet?.(card.payload, optionsForSet);
-  }, [onOpenSet, sort.field, sort.direction, sequenceId, orderInfo, viewKind, entity, searchQuery]);
+  }, [onOpenSet, sort.field, sort.direction, viewKind, entity, searchQuery]);
 
   const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
-    sectionIndex: sectionBoundary?.index,
     onOpen: (card) => openSet(card)
   });
 
@@ -122,7 +113,7 @@ export default function CosSetListPage({
 
   const controls = (
     <CosHeaderControls
-      sortFields={personPage ? [] : SORT_FIELDS}
+      sortFields={SORT_FIELDS}
       sort={sort}
       onSortChange={changeSort}
       density={density}
@@ -138,8 +129,6 @@ export default function CosSetListPage({
             </button>
             {people.actionFailure?.id === entity.id ? <span role="status">{people.actionFailure.message}</span> : null}
           </div>
-          <PersonSetSort fields={SORT_FIELDS} sort={sort} onSortChange={changeSort}
-            orderInfo={orderInfo} sequenceId={sequenceId} onSourceChange={changeSource} />
         </>
       ) : null}
     />
@@ -199,8 +188,7 @@ export default function CosSetListPage({
             onColumnsChange={setColumns}
             items={cards}
             scrollToIndex={scrollRequest || jumpIndex}
-            sectionBoundary={sectionBoundary}
-            textHeight={hasNumbers ? 80 : 62}
+            textHeight={62}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
             loadingMore={loading}
@@ -216,8 +204,6 @@ export default function CosSetListPage({
                   selected={selectedKey === card.key}
                   name={card.name}
                   meta={card.meta}
-                  detail={hasNumbers && Number.isFinite(card.payload.sourceOrder)
-                    ? `NO.${String(card.payload.sourceOrder).padStart(3, '0')}` : null}
                   badge={card.badge}
                   cover={<CosThumb mediaId={card.coverMediaId} />}
                   favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}

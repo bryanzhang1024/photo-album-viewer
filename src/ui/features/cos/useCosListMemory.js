@@ -1,6 +1,6 @@
 import { useContext } from 'react';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
-/** Keep each sorting/filter/source variant inside its existing tab/page memory. */
+/** Keep each sorting/filter variant inside its existing tab/page memory. */
 export default function useCosListMemory(key) {
   const parent = useContext(ScrollMemoryContext);
   if (!parent) return null;

@@ -112,7 +112,7 @@ describe('网格与卡片一致性（S1）', () => {
   });
 });
 
-test('署名列表的上下方向键按分段后的真实行移动，短行取最近列', async () => {
+test('署名列表的上下方向键按连续网格的真实列移动', async () => {
   window.localStorage.clear();
   const items = Array.from({ length: 7 }, (_, index) => ({ id: String(index), displayName: `作品${index}`, imageCount: 8 }));
   installMock(channel => channel === 'cos-list-sets'
@@ -121,17 +121,15 @@ test('署名列表的上下方向键按分段后的真实行移动，短行取�
   const width = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(530);
   try {
     const { container } = render(<CosSetListPage viewKind="cosers" entity={{ id: 'coser:visual', name: '署名' }} />);
-    await screen.findByText('未编号 3 套');
+    await screen.findByText('作品0');
     const grid = screen.getByLabelText('文件网格');
-    expect(container.querySelectorAll('.vg-row')[1]).toHaveTextContent('作品3');
+    const secondRowNames = container.querySelectorAll('.vg-row')[1].querySelectorAll('.grid-card-name');
+    expect(Array.from(secondRowNames, name => name.textContent)).toEqual(['作品3', '作品4', '作品5']);
     const press = key => fireEvent.keyDown(grid, { key });
     ['Home', 'ArrowRight', 'ArrowRight', 'ArrowDown'].forEach(press);
-    expect(screen.getByText('作品3').closest('.grid-card')).toHaveClass('selected');
-    press('ArrowDown');
-    expect(screen.getByText('作品4').closest('.grid-card')).toHaveClass('selected');
-    press('ArrowRight');
+    expect(screen.getByText('作品5').closest('.grid-card')).toHaveClass('selected');
     press('ArrowUp');
-    expect(screen.getByText('作品3').closest('.grid-card')).toHaveClass('selected');
+    expect(screen.getByText('作品2').closest('.grid-card')).toHaveClass('selected');
   } finally {
     width.mockRestore();
   }

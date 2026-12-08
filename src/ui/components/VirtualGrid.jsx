@@ -2,7 +2,6 @@ import { useHasOverlay } from '../hooks/useUILayers';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isHandledKey } from '../hooks/interactionKeys';
 import useScrollMemory from '../hooks/useScrollMemory';
-import { gridRows } from './gridRows';
 import './card.css';
 
 const PAD_X = 22;
@@ -27,7 +26,6 @@ export default function VirtualGrid({
   loadingMore = false,
   onLoadMore,
   selection = null,
-  sectionBoundary = null,
   scrollToIndex = null,
   onColumnsChange,
   preservePositionScope = null,
@@ -67,10 +65,13 @@ export default function VirtualGrid({
   const itemWidth = columns > 0 ? Math.max(0, (innerWidth - gapX * (columns - 1)) / columns) : minItemWidth;
   const coverHeight = (itemWidth * 4) / 3;
   const rowHeight = coverHeight + textHeight + gapY;
-  const { boundary, splitRows, rows, rowStart, rowEnd, rowForIndex } = gridRows(items.length, columns, sectionBoundary?.index);
-  const rowTop = row => PAD_TOP + row * rowHeight + (boundary !== null && row >= splitRows ? 30 : 0);
-  const rowAtOffset = top => Math.max(0, Math.floor((top - PAD_TOP - (boundary !== null && top >= PAD_TOP + splitRows * rowHeight ? 30 : 0)) / rowHeight));
-  const totalHeight = rows * rowHeight + PAD_TOP + (boundary !== null ? 30 : 0);
+  const rows = Math.ceil(items.length / columns);
+  const rowStart = row => row * columns;
+  const rowEnd = row => Math.min(rowStart(row) + columns, items.length);
+  const rowForIndex = index => Math.floor(index / columns);
+  const rowTop = row => PAD_TOP + row * rowHeight;
+  const rowAtOffset = top => Math.max(0, Math.floor((top - PAD_TOP) / rowHeight));
+  const totalHeight = rows * rowHeight + PAD_TOP;
   const previousPosition = useRef(null);
   useLayoutEffect(() => {
     const previous = previousPosition.current;
@@ -95,7 +96,7 @@ export default function VirtualGrid({
     const top = rowTop(rowForIndex(index)) + offset;
     el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
     setScrollTop(el.scrollTop);
-  }, [items, preservePositionScope, scrollTop, columns, rowHeight, boundary]);
+  }, [items, preservePositionScope, scrollTop, columns, rowHeight]);
   const completedJump = useRef(null);
   useLayoutEffect(() => {
     if (scrollToIndex?.focus) ref.current?.focus({ preventScroll: true });
@@ -110,7 +111,7 @@ export default function VirtualGrid({
     if (target >= items.length && scrollToIndex?.align === 'nearest') return;
     const el = ref.current;
     if (!el) return;
-    const top = Math.max(0, rowTop(rowForIndex(Math.min(target, items.length - 1))) - (boundary === target ? 30 : 0));
+    const top = Math.max(0, rowTop(rowForIndex(Math.min(target, items.length - 1))));
     let nextTop = top;
     if (scrollToIndex?.align === 'nearest') {
       const bottom = top + rowHeight - gapY;
@@ -121,7 +122,7 @@ export default function VirtualGrid({
     el.scrollTop = Math.max(0, Math.min(nextTop, el.scrollHeight - el.clientHeight));
     setScrollTop(el.scrollTop);
     completedJump.current = scrollToIndex;
-  }, [scrollToIndex, items.length, hasMore, loadingMore, size.w, size.h, columns, rowHeight, boundary, onLoadMore]);
+  }, [scrollToIndex, items.length, hasMore, loadingMore, size.w, size.h, columns, rowHeight, onLoadMore]);
 
   const rememberScroll = useScrollMemory(ref, {
     slot: 'grid', items,
@@ -273,7 +274,6 @@ export default function VirtualGrid({
           columnGap: gapX
         }}
       >
-        {boundary !== null && row === splitRows ? <div className="grid-section-label" style={{ top: -30, left: 0, right: 0 }}>{sectionBoundary.title}</div> : null}
         {slice.map((item, index) => renderItem(item, itemWidth, coverHeight, start + index))}
       </div>
     );

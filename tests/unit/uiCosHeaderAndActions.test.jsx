@@ -250,7 +250,7 @@ describe('Cos 页头与操作（S2/S3）', () => {
   });
 });
 
-test('人物页默认来源顺序，保留原排序并向换套传递来源', async () => {
+test('人物页默认名称升序，只提供通用排序，且保留置顶', async () => {
   window.localStorage.clear();
   const onOpenSet = jest.fn();
   installMock((channel) => {
@@ -260,13 +260,27 @@ test('人物页默认来源顺序，保留原排序并向换套传递来源', as
   });
   render(<CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }} onOpenSet={onOpenSet} />);
   await screen.findByText('流萤');
-  fireEvent.click(screen.getByRole('button', { name: /排序：/ }));
-  expect(screen.getByRole('combobox', { name: '排序方式' })).toHaveValue('sourceOrder');
-  expect(screen.getByRole('combobox', { name: '排列方向' })).toHaveDisplayValue('编号从大到小');
-  expect(screen.getByRole('combobox', { name: '编号来源' })).toHaveValue('web');
+  const sort = screen.getByRole('combobox', { name: '排序' });
+  expect(sort).toHaveValue('name');
+  expect(Array.from(sort.options, option => option.text)).toEqual(['名称', '图片', '修改日期']);
+  expect(screen.queryByLabelText('编号来源')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '升序，点击改为降序' })).toBeVisible();
   expect(screen.getByRole('button', { name: '已置顶' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByText('流萤'));
-  expect(onOpenSet.mock.calls[0][1]).toMatchObject({ sequenceId: 'web', sortBy: 'sourceOrder', sortDirection: 'desc' });
+  expect(onOpenSet.mock.calls[0][1]).toEqual({ coserId: 'person:a', sortBy: 'name', sortDirection: 'asc' });
+});
+
+test.each(['person:a', 'coser:A'])('人物页忽略 localStorage 中 %s 的旧来源排序', async id => {
+  window.localStorage.clear();
+  window.localStorage.setItem(`pav.cos.sort.v1:sets:cosers:${id}`, JSON.stringify({ field: 'sourceOrder', direction: 'desc' }));
+  window.localStorage.setItem('pav.cos.source.v1:person:a', 'web');
+  const { calls } = installMock(channel => channel === 'cos-list-sets' ? { items: [SET], total: 1 } : base(channel));
+  render(<CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }} />);
+  await screen.findByText('流萤');
+  const queries = calls.filter(([channel]) => channel === 'cos-list-sets');
+  expect(queries).toEqual([['cos-list-sets', {
+    sortBy: 'name', sortDirection: 'asc', coserId: 'person:a', offset: 0, limit: 60
+  }]]);
 });
 
 test('稳定人物ID接入后保留旧署名页明确保存的排序', async () => {
@@ -274,8 +288,7 @@ test('稳定人物ID接入后保留旧署名页明确保存的排序', async () 
   installMock(channel => channel === 'cos-list-sets' ? { items: [SET], total: 1 } : channel === 'cos-get-person-state' ? { likedIds: [] } : base(channel));
   render(<CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }} />);
   await screen.findByText('流萤');
-  fireEvent.click(screen.getByRole('button', { name: /排序：/ }));
-  expect(screen.getByRole('combobox', { name: '排序方式' })).toHaveValue('imageCount');
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('imageCount');
 });
 
 test('旧标签保存的coser名称ID仍使用同一稳定人物喜欢状态', async () => {
