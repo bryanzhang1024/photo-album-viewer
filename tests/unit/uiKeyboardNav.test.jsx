@@ -1,6 +1,6 @@
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 
@@ -279,12 +279,14 @@ test.each(['empty', 'offline'])('外部更新变为 %s，恢复后键盘可选�
   fireEvent.click((await screen.findByText('b.jpg')).closest('.grid-card'));
   expect(screen.getByRole('dialog')).toHaveTextContent('b.jpg');
 
+  const [, watch] = window.electronAPI.invoke.mock.calls.find(([channel, request]) => channel === 'watch-directory-v1' && request.ref);
+  const changed = { ...watch.ref, paneId: watch.paneId, generation: watch.generation };
   snapshot = change === 'empty' ? { ...single, directMedia: [] } : null;
-  directoryChanged({ sourceId: SOURCE.sourceId, relativePath: '' });
+  await act(async () => directoryChanged(changed));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
   snapshot = { ...single, directMedia: [ALBUM_SNAPSHOT.directMedia[1]] };
-  directoryChanged({ sourceId: SOURCE.sourceId, relativePath: '' });
+  await act(async () => directoryChanged(changed));
   const card = (await screen.findByText('c.jpg')).closest('.grid-card');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   const grid = screen.getByLabelText('文件网格');

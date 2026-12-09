@@ -83,7 +83,8 @@ test('重试成功后重新挂回目录监听', async () => {
   render(page('list'));
   await screen.findByText(images[0].name);
   disconnected = true;
-  const changed = { sourceId: source.sourceId, relativePath: '' };
+  const [, watch] = api.invoke.mock.calls.find(([channel, request]) => channel === 'watch-directory-v1' && request.ref);
+  const changed = { ...watch.ref, paneId: watch.paneId, generation: watch.generation };
   act(() => onChanged(changed));
   const retry = await screen.findByRole('button', { name: '重试' });
   const watchCount = () => api.invoke.mock.calls.filter(([channel, request]) => channel === 'watch-directory-v1' && request.ref).length;

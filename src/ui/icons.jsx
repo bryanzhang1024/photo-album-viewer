@@ -231,3 +231,19 @@ export const RevealIcon = () => (
     <path d="M8.6 8.4v3.2M7 10l1.6 1.6L10.2 10" />
   </svg>
 );
+
+
+export const RefreshIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M13 6a5.2 5.2 0 1 0 .1 3.8M13 2.8V6H9.8" />
+  </svg>
+);
+
+export const SplitPaneIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
+    aria-hidden="true">
+    <rect x="1.8" y="3" width="12.4" height="10" rx="1.5" />
+    <path d="M8 3v10" />
+  </svg>
+);

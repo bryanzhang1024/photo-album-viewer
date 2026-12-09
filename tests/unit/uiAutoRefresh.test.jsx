@@ -63,11 +63,13 @@ describe('文件夹自动刷新', () => {
     await waitFor(() => expect(changedHandler).not.toBeNull());
     const before = calls.filter((c) => c === 'get-directory-level-v1').length;
 
-    changedHandler({ sourceId: 'src_other', relativePath: '' });
+    const [, watch] = window.electronAPI.invoke.mock.calls.find(([channel, request]) => channel === 'watch-directory-v1' && request.ref);
+    const { paneId, generation } = watch;
+    changedHandler({ paneId, generation, sourceId: 'src_other', relativePath: '' });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(calls.filter((c) => c === 'get-directory-level-v1').length).toBe(before);
 
-    changedHandler({ sourceId: 'src_a', relativePath: '' });
+    changedHandler({ paneId, generation, sourceId: 'src_a', relativePath: '' });
     await waitFor(() => expect(
       calls.filter((c) => c === 'get-directory-level-v1').length
     ).toBeGreaterThan(before));

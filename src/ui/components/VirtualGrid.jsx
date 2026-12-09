@@ -75,14 +75,18 @@ export default function VirtualGrid({
   const previousPosition = useRef(null);
   useLayoutEffect(() => {
     const previous = previousPosition.current;
-    previousPosition.current = { items, scope: preservePositionScope };
+    previousPosition.current = { items, scope: preservePositionScope, columns, rowHeight };
     const el = ref.current;
-    const currentTop = scrollFrame.current === null ? scrollTop : el?.scrollTop;
-    if (preservePositionScope === null || previous?.scope !== preservePositionScope
-      || previous.items.length <= items.length || !el || !currentTop) return;
+    if (!previous || !el || previous.scope !== preservePositionScope) return;
+    const reflowed = previous.columns !== columns || previous.rowHeight !== rowHeight;
+    const removed = preservePositionScope !== null && previous.items.length > items.length;
+    if (!reflowed && !removed) return;
+    const currentTop = scrollFrame.current === null ? scrollTop : el.scrollTop;
+    if (!currentTop || !previous.items.length || !items.length) return;
 
     const indices = new Map(items.map((item, index) => [item.key, index]));
-    const first = rowStart(rowAtOffset(currentTop));
+    const previousRow = Math.max(0, Math.floor((currentTop - PAD_TOP) / previous.rowHeight));
+    const first = Math.min(previous.items.length - 1, previousRow * previous.columns);
     let anchor = first;
     while (anchor < previous.items.length && !indices.has(previous.items[anchor].key)) anchor++;
     if (anchor === previous.items.length) {
@@ -92,8 +96,10 @@ export default function VirtualGrid({
     if (anchor < 0) return;
 
     const index = indices.get(previous.items[anchor].key);
-    const offset = currentTop - rowTop(rowForIndex(first));
-    const top = rowTop(rowForIndex(index)) + offset;
+    const offset = currentTop - (PAD_TOP + previousRow * previous.rowHeight);
+    // Keep the old leading item visible even when a wider grid changes its row.
+
+    const top = rowTop(rowForIndex(index)) + Math.min(offset, rowHeight - 1);
     el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
     setScrollTop(el.scrollTop);
   }, [items, preservePositionScope, scrollTop, columns, rowHeight]);

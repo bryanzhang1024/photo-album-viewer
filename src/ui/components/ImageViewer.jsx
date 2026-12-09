@@ -582,12 +582,13 @@ export default function ImageViewer({
     const onCopyPathCommand = () => {
       if (isTop()) keyActionsRef.current.copyCurrent('path');
     };
-    window.addEventListener('pav:close-viewer', close);
+    const closeTop = () => { if (isTop()) close(); };
+    window.addEventListener('pav:close-viewer', closeTop);
     window.addEventListener('pav:viewer-zoom', onZoomCommand);
     window.addEventListener('pav:copy-image', onCopyCommand);
     window.addEventListener('pav:copy-image-path', onCopyPathCommand);
     return () => {
-      window.removeEventListener('pav:close-viewer', close);
+      window.removeEventListener('pav:close-viewer', closeTop);
       window.removeEventListener('pav:viewer-zoom', onZoomCommand);
       window.removeEventListener('pav:copy-image', onCopyCommand);
       window.removeEventListener('pav:copy-image-path', onCopyPathCommand);

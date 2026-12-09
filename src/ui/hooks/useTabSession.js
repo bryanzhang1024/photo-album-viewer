@@ -45,45 +45,6 @@ export default function useTabSession({ ephemeral, initialLocation }) {
     }, 250);
   };
 
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0];
-  const location = activeTab.history[activeTab.historyIndex];
-  const pageKey = JSON.stringify([activeTabId, pageIdentity(location)]);
-  const searchQuery = pageQueries[pageKey] || '';
-  const rememberQuery = (key, query) => {
-    dirtyTabs.current.add(activeTabId);
-    setPageQueries(prev => {
-      if (query) return { ...prev, [key]: query };
-      const { [key]: removed, ...remaining } = prev;
-      return removed === undefined ? prev : remaining;
-    });
-  };
-  const setSearchQuery = query => rememberQuery(pageKey, query);
-  const setLocationQuery = (target, query) => rememberQuery(JSON.stringify([activeTabId, pageIdentity(target)]), query);
-  const memoryKey = JSON.stringify([pageKey, searchQuery]);
-  // An empty result never captures an anchor; only retain memory once it changes.
-  const scrollMemory = useMemo(() => {
-    const memory = scrollMemories.current.get(memoryKey) || { tabId: activeTabId };
-    memory.onChange = () => {
-      const memories = scrollMemories.current;
-      const isNew = !memories.has(memoryKey);
-      memories.delete(memoryKey);
-      memories.set(memoryKey, memory);
-      if (isNew) limitScrollMemories(memories, activeTabId);
-      dirtyTabs.current.add(activeTabId);
-      scheduleSave.current();
-    };
-    return memory;
-  }, [memoryKey, activeTabId]);
-  const pagePreferences = useMemo(() => {
-    const preference = preferences.current.get(pageKey) || {};
-    preference.onChange = () => {
-      preferences.current.set(pageKey, preference);
-      dirtyTabs.current.add(activeTabId);
-      scheduleSave.current();
-    };
-    return preference;
-  }, [pageKey, activeTabId]);
-
   useEffect(() => {
     const retained = new Set(tabs.flatMap(tab => tab.history.map(entry => JSON.stringify([tab.id, pageIdentity(entry)]))));
     for (const [key, memory] of scrollMemories.current) {
@@ -113,34 +74,6 @@ export default function useTabSession({ ephemeral, initialLocation }) {
     return serializeSession.current(tabs, activeIndex, pageQueries, scrollMemories.current, dirtyTabs.current, preferences.current);
   };
 
-  const restoreCosList = (list, visit, options, cardId) => {
-    const pageKey = JSON.stringify([activeTabId, pageIdentity(list)]);
-    const query = visit.query || '';
-    rememberQuery(pageKey, query);
-    if (!list.recentOnly && options?.sortBy && options?.sortDirection) {
-      preferences.current.set(pageKey, {
-        ...preferences.current.get(pageKey),
-        cosSort: { field: options.sortBy, direction: options.sortDirection }
-      });
-    }
-    if (options) {
-      const key = JSON.stringify([pageKey, query]);
-      const memory = scrollMemories.current.get(key);
-      const variant = cosListVariant(options);
-      if (visit.grid || memory?.variants?.[variant]) {
-        const variants = { ...memory?.variants };
-        if (visit.grid) {
-          variants[variant] = {
-            ...variants[variant], grid: visit.grid, returnCard: cardId ? { id: cardId, index: visit.cardIndex } : null
-          };
-        }
-        else delete variants[variant];
-        scrollMemories.current.set(key, { tabId: activeTabId, ...memory, variants });
-        limitScrollMemories(scrollMemories.current, activeTabId);
-      }
-    }
-  };
-
   const saveTabGroup = () => {
     window.dispatchEvent(new Event('pav:capture-scroll'));
     window.localStorage.setItem(TAB_GROUP_KEY, encodeSnapshot());
@@ -156,7 +89,7 @@ export default function useTabSession({ ephemeral, initialLocation }) {
     setPageQueries(restored.pageQueries);
     setTabs(restored.tabs);
     setActiveTabId(restored.activeTabId);
-    return true;
+    return restored.activeTabId;
   };
 
   // Save from current refs, including hook mutations that do not cause an App render.
@@ -198,8 +131,80 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   }, []);
 
   return {
-    tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
-    searchQuery, setSearchQuery, setLocationQuery, pageKey, scrollMemory, pagePreferences,
-    saveTabGroup, restoreTabGroup, restoreCosList, sessionWriteFailed
+    tabs, setTabs, activeTabId, setActiveTabId,
+    pageQueries, setPageQueries, scrollMemories, preferences, dirtyTabs, scheduleSave,
+    saveTabGroup, restoreTabGroup, sessionWriteFailed
   };
+}
+
+/** A page visit reads and writes the shared session using its own tab identity. */
+export function useTabPage({ pageQueries, setPageQueries, scrollMemories, preferences, dirtyTabs, scheduleSave }, tab) {
+  const activeTabId = tab.id;
+  const location = tab.history[tab.historyIndex];
+  const pageKey = JSON.stringify([activeTabId, pageIdentity(location)]);
+  const searchQuery = pageQueries[pageKey] || '';
+  const rememberQuery = (key, query) => {
+    dirtyTabs.current.add(activeTabId);
+    setPageQueries(prev => {
+      if (query) return { ...prev, [key]: query };
+      const { [key]: removed, ...remaining } = prev;
+      return removed === undefined ? prev : remaining;
+    });
+  };
+  const setSearchQuery = query => rememberQuery(pageKey, query);
+  const setLocationQuery = (target, query) => rememberQuery(JSON.stringify([activeTabId, pageIdentity(target)]), query);
+  const memoryKey = JSON.stringify([pageKey, searchQuery]);
+  // An empty result never captures an anchor; only retain memory once it changes.
+  const scrollMemory = useMemo(() => {
+    const memory = scrollMemories.current.get(memoryKey) || { tabId: activeTabId };
+    memory.onChange = () => {
+      const memories = scrollMemories.current;
+      const isNew = !memories.has(memoryKey);
+      memories.delete(memoryKey);
+      memories.set(memoryKey, memory);
+      if (isNew) limitScrollMemories(memories, activeTabId);
+      dirtyTabs.current.add(activeTabId);
+      scheduleSave.current();
+    };
+    return memory;
+  }, [memoryKey, activeTabId]);
+  const pagePreferences = useMemo(() => {
+    const preference = preferences.current.get(pageKey) || {};
+    preference.onChange = () => {
+      preferences.current.set(pageKey, preference);
+      dirtyTabs.current.add(activeTabId);
+      scheduleSave.current();
+    };
+    return preference;
+  }, [pageKey, activeTabId]);
+
+  const restoreCosList = (list, visit, options, cardId) => {
+    const pageKey = JSON.stringify([activeTabId, pageIdentity(list)]);
+    const query = visit.query || '';
+    rememberQuery(pageKey, query);
+    if (!list.recentOnly && options?.sortBy && options?.sortDirection) {
+      preferences.current.set(pageKey, {
+        ...preferences.current.get(pageKey),
+        cosSort: { field: options.sortBy, direction: options.sortDirection }
+      });
+    }
+    if (options) {
+      const key = JSON.stringify([pageKey, query]);
+      const memory = scrollMemories.current.get(key);
+      const variant = cosListVariant(options);
+      if (visit.grid || memory?.variants?.[variant]) {
+        const variants = { ...memory?.variants };
+        if (visit.grid) {
+          variants[variant] = {
+            ...variants[variant], grid: visit.grid, returnCard: cardId ? { id: cardId, index: visit.cardIndex } : null
+          };
+        }
+        else delete variants[variant];
+        scrollMemories.current.set(key, { tabId: activeTabId, ...memory, variants });
+        limitScrollMemories(scrollMemories.current, activeTabId);
+      }
+    }
+  };
+
+  return { location, searchQuery, setSearchQuery, setLocationQuery, pageKey, scrollMemory, pagePreferences, restoreCosList };
 }

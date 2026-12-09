@@ -843,3 +843,50 @@ test('⌘[ 返回打开前的搜索结果时按卡片定位，⌘] 仍回原套�
   await screen.findByText('0.jpg');
   expect(screen.getByRole('tab')).toHaveTextContent(sets[0].displayName);
 });
+
+test('changing split direction keeps each grid near its previous top photo', async () => {
+  installMock([folder('north'), folder('south')]);
+  const callbacks = new Map();
+  const OriginalResizeObserver = window.ResizeObserver;
+  window.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(element) { callbacks.set(element, this.callback); }
+    disconnect() {}
+  };
+  const width = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(420);
+  try {
+    const { container } = render(<App />);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '开启分屏' }));
+    await waitFor(() => expect(screen.getAllByLabelText('文件网格')).toHaveLength(2));
+    const area = container.querySelector('.browse-panes');
+    const grids = screen.getAllByLabelText('文件网格');
+    const resize = (element, dimensions) => callbacks.get(element)([{ target: element, contentRect: dimensions }]);
+    act(() => resize(area, { width: 900, height: 500 }));
+    fireEvent.scroll(grids[0], { target: { scrollTop: 1600 } });
+    fireEvent.scroll(grids[1], { target: { scrollTop: 4200 } });
+    function topPhoto(grid) {
+      const renderedRows = [...grid.querySelectorAll('.vg-row')];
+      const top = renderedRows.find(row => Number.parseFloat(row.style.top) <= grid.scrollTop
+        && row.nextElementSibling && Number.parseFloat(row.nextElementSibling.style.top) > grid.scrollTop);
+      return top?.firstChild.dataset.key;
+    }
+    await waitFor(() => expect(grids.map(topPhoto).every(Boolean)).toBe(true));
+    const anchors = grids.map(topPhoto);
+    width.mockReturnValue(810);
+    await act(async () => {
+      resize(area, { width: 900, height: 1600 });
+      grids.forEach(element => resize(element, { width: 810, height: 500 }));
+    });
+    grids.forEach((grid, index) => {
+      const anchorRow = [...grid.querySelectorAll('.vg-row')].find(row => [...row.children].some(card => card.dataset.key === anchors[index]));
+      expect(anchorRow).toBeDefined();
+      const offset = grid.scrollTop - Number.parseFloat(anchorRow.style.top);
+      const rowHeight = Number.parseFloat(anchorRow.nextElementSibling.style.top) - Number.parseFloat(anchorRow.style.top);
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(rowHeight);
+    });
+  } finally {
+    window.ResizeObserver = OriginalResizeObserver;
+  }
+});

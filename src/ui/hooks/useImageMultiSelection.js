@@ -2,6 +2,7 @@ import { useHasOverlay } from './useUILayers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke, CHANNELS } from '../data/ipc';
 
+import { usePaneCommandOwner } from './usePaneLayout';
 import { isEditable } from './interactionKeys';
 
 /** 只管理照片多选；键盘导航和查看器仍由原入口负责。items 是当前有序的 {key,path}。 */
@@ -9,6 +10,7 @@ export default function useImageMultiSelection({
   items, scopeKey, fallbackKey, setFallbackKey, fallbackPath, enabled = true, copyFilesEnabled = true, selectAll = false
 }) {
   const hasOverlay = useHasOverlay();
+  const focused = usePaneCommandOwner();
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [message, setMessage] = useState('');
   const anchor = useRef(null);
@@ -107,7 +109,7 @@ export default function useImageMultiSelection({
   const copyPathsToClipboard = useCallback(paths => copyToClipboard(paths, true), [copyToClipboard]);
 
   useEffect(() => {
-    if (!enabled || !selectAll) return undefined;
+    if (!focused || !enabled || !selectAll) return undefined;
     const onSelectAll = event => {
       if (event.defaultPrevented || !items.length || isEditable(event.target) || isEditable(document.activeElement)
         || hasOverlay()) return;
@@ -124,13 +126,13 @@ export default function useImageMultiSelection({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pav:select-all-images', onSelectAll);
     };
-  }, [enabled, items, selectAll, setBoxSelection, hasOverlay]);
+  }, [focused, enabled, items, selectAll, setBoxSelection, hasOverlay]);
 
   const copyFilesToClipboard = useCallback(paths => copyToClipboard(paths, false), [copyToClipboard]);
 
   useEffect(() => {
-    if (!enabled) return undefined;
-    const canCopy = event => !isEditable(document.activeElement) && !isEditable(event.target)
+    if (!focused || !enabled) return undefined;
+    const canCopy = event => !event.defaultPrevented && !isEditable(document.activeElement) && !isEditable(event.target)
       && !hasOverlay();
     const onCopy = event => {
       if (!copyFilesEnabled || !imagePaths.length || !canCopy(event)) return;
@@ -153,7 +155,7 @@ export default function useImageMultiSelection({
       window.removeEventListener('pav:copy-selection-path', onCopyPath);
       copyGeneration.current++;
     };
-  }, [enabled, copyFilesEnabled, imagePaths, fallbackPath, copyToClipboard, copyPathsToClipboard, hasOverlay]);
+  }, [focused, enabled, copyFilesEnabled, imagePaths, fallbackPath, copyToClipboard, copyPathsToClipboard, hasOverlay]);
 
   return {
     scopeKey, selectedKeys, selectableKeys, selectedPaths, actionItems, message,

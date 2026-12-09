@@ -78,7 +78,8 @@ function install({ images = [photo(0), photo(1)], nativeInvoke } = {}) {
     emit,
     replaceImages(next) {
       currentImages = next;
-      emit(CHANNELS.DIRECTORY_CHANGED_V1, { sourceId: SOURCE.sourceId, relativePath: '' });
+      const [, watch] = invoke.mock.calls.find(([channel, request]) => channel === CHANNELS.WATCH_DIRECTORY_V1 && request.ref);
+      emit(CHANNELS.DIRECTORY_CHANGED_V1, { ...watch.ref, paneId: watch.paneId, generation: watch.generation });
     }
   };
 }

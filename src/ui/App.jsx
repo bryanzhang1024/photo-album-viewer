@@ -6,30 +6,19 @@ import Sidebar from './shell/Sidebar';
 import Menu from './components/Menu';
 import useBreakpoint, { isNarrowBreakpoint } from './hooks/useBreakpoint';
 import useSettings from './hooks/useSettings';
-import useSearchDraft from './hooks/useSearchDraft';
 import useTabSession, { createTab } from './hooks/useTabSession';
-import { PagePreferencesContext, ScrollMemoryContext } from './hooks/useScrollMemory';
+import useBrowsePane from './hooks/useBrowsePane';
+import { assignTab, openSplit, PANE_IDS, selectPaneTab, singlePane, splitDirection, useMeasuredSize } from './hooks/usePaneLayout';
+import BrowsePane from './shell/BrowsePane';
 import {
-  listSourceRoots, selectDirectory, saveSourceRoot, removeSourceRoot, reorderSourceRoots, openInNewWindow,
+  listSourceRoots, saveSourceRoot, removeSourceRoot, reorderSourceRoots, openInNewWindow,
   resolveDroppedFolders, subscribeSourceRoots
 } from './data/sources';
-import { getFavoritesView, getFolderView, setFavoritesView, setFolderView } from './data/prefs';
-import { recordFolderSnapshot } from './data/recentLocations';
-import RootsPage from './features/roots/RootsPage';
-import FolderPage from './features/folder/FolderPage';
-import { CosLibraryProvider } from './features/cos/useCosLibrary';
-import CosEntityPage from './features/cos/CosEntityPage';
-import CosSetListPage from './features/cos/CosSetListPage';
-import CosSetAlbumPage from './features/cos/CosSetAlbumPage';
-import FavoritesPage from './features/favorites/FavoritesPage';
 import useAppTheme from './hooks/useAppTheme';
 import { invoke, CHANNELS } from './data/ipc';
 import parentLocation, { cosLocationLabel } from './data/hierarchy';
-import { cosListVariant } from './data/tabBrowsing';
 import { isPortableRelativePath } from '../common/path-codec';
-import { openFavoriteFolder } from './data/favorites';
 import { toggleWindowFullscreen } from './data/window';
-import { MenuCapabilitiesContext } from './hooks/useMenuCapabilities';
 import { UILayersContext, useUILayers } from './hooks/useUILayers';
 import { isEditable, isHandledKey, isPlainKey } from './hooks/interactionKeys';
 
@@ -67,19 +56,6 @@ function titleFor(location, sources) {
   return '文件夹';
 }
 
-function sameLocation(previous, target) {
-  if (previous?.kind !== target.kind) return false;
-  if (target.kind === 'folder') {
-    return previous.sourceId === target.sourceId && (previous.relativePath || '') === (target.relativePath || '');
-  }
-  if (target.kind === 'cos-sets') {
-    return (previous.viewKind || 'all') === (target.viewKind || 'all')
-      && (previous.entity?.id || null) === (target.entity?.id || null)
-      && Boolean(previous.recentOnly) === Boolean(target.recentOnly);
-  }
-  return true;
-}
-
 export default function App({ startup = getBrowseWindowStartup(window.location) }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarManuallyToggled = useRef(false);
@@ -87,50 +63,25 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const [sourceLoadState, setSourceLoadState] = useState('loading');
   const sourceRevision = useRef(0);
   const [sourceError, setSourceError] = useState('');
-  const [viewMode, setViewMode] = useState('grid');
-  const [favoritesViewOverride, setFavoritesViewOverride] = useState(getFavoritesView);
+  const session = useTabSession(startup);
   const {
-    tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
-    searchQuery, setSearchQuery, setLocationQuery, pageKey, scrollMemory, pagePreferences,
-    saveTabGroup: saveGroupSnapshot, restoreTabGroup: restoreGroupSnapshot, restoreCosList, sessionWriteFailed
-  } = useTabSession(startup);
-  const navigationScope = useRef(null);
-  useLayoutEffect(() => {
-    const scope = { tabId: activeTabId, entry: location, requestId: 0 };
-    navigationScope.current = scope;
-    return () => { navigationScope.current = null; };
-  }, [activeTabId, activeTab.historyIndex, location]);
-
-  // A result belongs to the exact visit that requested it, not merely to the
-  // same path (the user may leave and return before IPC finishes).
-  const requestNavigation = async (resolveTarget, openTarget) => {
-    const scope = navigationScope.current;
-    if (!scope || scope.tabId !== activeTabId || scope.entry !== location) return;
-    const id = ++scope.requestId;
-    const isCurrent = () => navigationScope.current === scope && scope.requestId === id;
-    let target;
-    try {
-      target = await resolveTarget(isCurrent);
-    } catch (error) {
-      if (isCurrent()) throw error;
-      return;
-    }
-    if (isCurrent() && target) openTarget(target);
-  };
-
-  const invalidateNavigation = () => {
-    if (navigationScope.current) navigationScope.current.requestId += 1;
-  };
-
+    tabs, setTabs, setActiveTabId, sessionWriteFailed,
+    saveTabGroup: saveGroupSnapshot, restoreTabGroup: restoreGroupSnapshot
+  } = session;
+  const [layout, setLayout] = useState(() => singlePane(session.activeTabId));
+  const lastUsed = useRef([]);
   const [menu, setMenu] = useState(null);
   const { registry: uiLayers, top: topLayer } = useUILayers();
-  const [pageCapabilities, setPageCapabilities] = useState(null);
-  const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef(null);
-  const search = useSearchDraft(location, activeTabId, searchQuery, setSearchQuery, Boolean(topLayer));
+  const contentRef = useRef(null);
+  const contentSize = useMeasuredSize(contentRef);
+  const [direction, setDirection] = useState(null);
+  useLayoutEffect(() => {
+    setDirection(previous => splitDirection(contentSize, previous));
+  }, [contentSize]);
+
   const breakpoint = useBreakpoint();
   const settings = useSettings();
-  const favoritesViewMode = favoritesViewOverride || settings.defaultViewMode;
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef(null);
   const showNotice = (message) => {
@@ -144,19 +95,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (sessionWriteFailed) showNotice(message);
     else setNotice(current => current === message ? '' : current);
   }, [sessionWriteFailed]);
-  const changeFavoritesViewMode = mode => {
-    setFavoritesViewOverride(mode);
-    try {
-      setFavoritesView(mode);
-    } catch (_) {
-      showNotice('无法记住收藏视图，本次仍可使用。');
-    }
-  };
-
-  const source = location.kind === 'folder'
-    ? sources.find((item) => item.sourceId === location.sourceId)
-    : null;
-
   useEffect(() => {
     if (isNarrowBreakpoint(breakpoint)) {
       setSidebarCollapsed(true);
@@ -193,94 +131,50 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     };
   }, []);
 
+  const bindTab = (paneId, id) => setLayout(previous => assignTab(previous, paneId, id));
+  const paneOptions = {
+    session, sources, sourceLoadState, settings, topLayer, bindTab, setMenu, setSourceError, upsertSource, showNotice
+  };
+  const tabInPane = paneId => tabs.find(tab => tab.id === layout.tabs[paneId]);
+  const paneState = id => ({
+    ...paneOptions, visible: layout.split || layout.primary === id, focused: layout.focus === id
+  });
+  const first = useBrowsePane('first', tabInPane('first'), paneState('first'));
+  const second = useBrowsePane('second', tabInPane('second'), paneState('second'));
+  const panes = { first, second };
+  const {
+    activeTab, activeTabId, location, source, up, effectiveLocation, search, searchQuery,
+    searchExpanded, setSearchExpanded, pageCapabilities, viewMode, favoritesViewMode,
+    changeViewMode, changeFavoritesViewMode, navigate, jumpToHistoryIndex, goUp, requestOpenFolder, requestNavigation
+  } = panes[layout.focus];
+
   useLayoutEffect(() => {
-    if (location.kind === 'folder' && source) {
-      setViewMode(getFolderView(source.sourceId, location.relativePath || '', settings.defaultViewMode));
-    }
-  }, [location, source, settings.defaultViewMode]);
+    if (!activeTabId) return;
+    lastUsed.current = [activeTabId, ...lastUsed.current.filter(id => id !== activeTabId && tabs.some(tab => tab.id === id))];
+    setActiveTabId(activeTabId);
+  }, [activeTabId, tabs, setActiveTabId]);
 
-  useEffect(() => {
-    setSearchExpanded(false);
-  }, [location, activeTabId]);
-
-  const changeViewMode = (mode) => {
-    setViewMode(mode);
-    if (location.kind === 'folder' && source) {
-      setFolderView(source.sourceId, location.relativePath || '', mode);
-    }
+  const focusPane = paneId => {
+    if (uiLayers.getTop() || paneId === layout.focus) return;
+    if (document.activeElement === searchInputRef.current) searchInputRef.current.blur();
+    setLayout(previous => ({ ...previous, focus: paneId }));
   };
 
-  const navigate = (next, options = {}) => {
-    invalidateNavigation();
-    if (options.newTab) {
-      if (next.origin?.visit) {
-        // History indexes are local to each tab, but the captured list state travels with the album.
-        next = { ...next, origin: { ...next.origin, visit: { ...next.origin.visit, external: true } } };
-      }
-      const tab = createTab(next);
-      setTabs((prev) => [...prev, tab]);
-      setActiveTabId(tab.id);
+  const toggleSplit = () => {
+    if (layout.split) {
+      const keep = activeTabId ? layout.focus : PANE_IDS.find(id => layout.tabs[id]);
+      setLayout(singlePane(layout.tabs[keep], keep));
       return;
     }
-    setTabs((prev) => prev.map((tab) => {
-      if (tab.id !== activeTabId) return tab;
-      const history = [...tab.history.slice(0, tab.historyIndex + 1), next];
-      return { ...tab, history, historyIndex: history.length - 1 };
-    }));
-  };
-
-  const openFavorite = (queue, startIndex, step = 0) => requestNavigation(async isCurrent => {
-    let skipped = 0;
-    for (let index = startIndex; index >= 0 && index < queue.length && isCurrent(); index += step) {
-      const item = queue[index];
-      let target;
-      try {
-        if (item) target = await openFavoriteFolder(item.collection, item.id);
-      } catch (error) {
-        if (!step) throw error;
-      }
-      if (target && (target.kind === 'cos-set' || target.source)) {
-        return { target, origin: { viewKind: 'favorites', queue, index }, name: item.name, skipped };
-      }
-      if (!step) break;
-      skipped += 1;
-    }
-    if (!isCurrent()) return null;
-    throw new Error(skipped ? `沿这个方向没有可打开的收藏（已跳过 ${skipped} 项）` : '收藏位置暂不可用，请重试');
-  }, ({ target, origin, name, skipped }) => {
-    if (skipped) showNotice(`已跳过 ${skipped} 项暂不可用的收藏`);
-    if (target.kind === 'cos-set') {
-      navigate({ kind: 'cos-set', setId: target.setId, name, origin });
-    } else {
-      upsertSource(target.source);
-      navigate({ kind: 'folder', sourceId: target.source.sourceId, relativePath: target.relativePath, origin });
-    }
-  });
-
-  const favoriteOrigin = location.origin?.viewKind === 'favorites' ? location.origin : null;
-  const favoriteQueue = favoriteOrigin?.queue;
-  const favoriteIndex = favoriteOrigin?.index;
-  const favoriteNavigation = favoriteOrigin ? {
-    index: favoriteIndex ?? -1,
-    count: favoriteQueue?.length || 0,
-    move: (step) => {
-      const index = favoriteIndex + step;
-      if (!favoriteQueue?.[index]) return;
-      openFavorite(favoriteQueue, index, step).catch(error => showNotice(error.message));
-    }
-  } : null;
-
-  const jumpToHistoryIndex = (index) => {
-    const target = Math.max(0, Math.min(activeTab.history.length - 1, index));
-    if (target === activeTab.historyIndex) return;
-    const origin = location.kind === 'cos-set' ? location.origin : null;
-    const visit = origin?.visit;
-    if (visit && !visit.external && target === visit.index
-      && origin.list?.kind === 'cos-sets' && sameLocation(activeTab.history[target], origin.list)) {
-      restoreCosList(origin.list, visit, location.options, origin.cardId);
-    }
-    invalidateNavigation();
-    setTabs(prev => prev.map(tab => tab.id === activeTabId ? { ...tab, historyIndex: target } : tab));
+    const candidates = [...lastUsed.current, ...tabs.map(tab => tab.id)];
+    const other = candidates.find(id => {
+      if (id === activeTabId) return false;
+      const tab = tabs.find(item => item.id === id);
+      const entry = tab?.history[tab.historyIndex];
+      return entry?.kind === 'folder' && (location.kind !== 'folder'
+        || entry.sourceId !== location.sourceId || (entry.relativePath || '') !== (location.relativePath || ''));
+    });
+    setLayout(openSplit(layout, other || null));
   };
 
   const openHistoryMenu = (anchor) => setMenu({ kind: 'history', anchor });
@@ -288,42 +182,44 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const goForward = () => jumpToHistoryIndex(activeTab.historyIndex + 1);
   const openNewTab = () => navigate(effectiveLocation, { newTab: true });
 
-  const selectTab = (id) => {
+  const selectTab = id => {
     if (id === activeTabId) return;
-    invalidateNavigation();
-    setActiveTabId(id);
+    if (document.activeElement === searchInputRef.current) searchInputRef.current.blur();
+    setLayout(previous => selectPaneTab(previous, id));
   };
 
-  const closeTab = (id) => {
-    const index = tabs.findIndex((tab) => tab.id === id);
-    if (index < 0) return;
-    if (tabs.length === 1) {
-      invalidateNavigation();
-      const tab = createTab({ kind: 'roots' });
-      setTabs([tab]);
-      setActiveTabId(tab.id);
-      return;
-    }
-    const next = tabs.filter((tab) => tab.id !== id);
-    if (id === activeTabId) {
-      selectTab(next[Math.max(0, index - 1)].id);
-    }
+  const retainTabs = (next, preferredId) => {
     setTabs(next);
+    setLayout(previous => {
+      const retained = new Set(next.map(tab => tab.id));
+      const assignments = { ...previous.tabs };
+      for (const slot of PANE_IDS) if (!retained.has(assignments[slot])) assignments[slot] = null;
+      const focus = previous.focus;
+      if (!assignments[focus] && !Object.values(assignments).includes(preferredId)) {
+        assignments[focus] = preferredId;
+      }
+      if (!previous.split) return singlePane(assignments[focus] || preferredId, focus);
+      const other = PANE_IDS.find(slot => slot !== focus);
+      return { ...previous, tabs: assignments, focus: !assignments[focus] && assignments[other] ? other : focus };
+    });
   };
 
-  const closeOtherTabs = (id) => {
-    const keep = tabs.find((tab) => tab.id === id);
-    if (!keep) return;
-    setTabs([keep]);
-    selectTab(keep.id);
-  };
-
-  const closeTabsToRight = (id) => {
-    const index = tabs.findIndex((tab) => tab.id === id);
+  const closeTab = id => {
+    const index = tabs.findIndex(tab => tab.id === id);
     if (index < 0) return;
-    const next = tabs.slice(0, index + 1);
-    setTabs(next);
-    if (!next.some((tab) => tab.id === activeTabId)) selectTab(id);
+    const next = tabs.filter(tab => tab.id !== id);
+    if (!next.length) next.push(createTab({ kind: 'roots' }));
+    retainTabs(next, next[Math.max(0, index - 1)].id);
+  };
+
+  const closeOtherTabs = id => {
+    const keep = tabs.find(tab => tab.id === id);
+    if (keep) retainTabs([keep], id);
+  };
+
+  const closeTabsToRight = id => {
+    const index = tabs.findIndex(tab => tab.id === id);
+    if (index >= 0) retainTabs(tabs.slice(0, index + 1), id);
   };
 
   const reorderTabs = (sourceId, targetId) => {
@@ -347,8 +243,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   const restoreTabGroup = () => {
     try {
-      if (restoreGroupSnapshot()) {
-        invalidateNavigation();
+      const restoredId = restoreGroupSnapshot();
+      if (restoredId) {
+        setLayout(singlePane(restoredId, layout.focus));
         showNotice('已恢复标签组');
       } else {
         showNotice('还没有保存过标签组');
@@ -358,7 +255,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }
   };
 
-  const upsertSource = (nextSource) => {
+  function upsertSource(nextSource) {
     if (sourceRevision.current > 0) return; // A snapshot, including removals, is authoritative.
     setSources((prev) => {
       const exists = prev.some((item) => item.sourceId === nextSource.sourceId);
@@ -366,26 +263,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         ? prev.map((item) => (item.sourceId === nextSource.sourceId ? nextSource : item))
         : [...prev, nextSource];
     });
-  };
-
-  // 打开文件夹：选目录 → 注册为照片来源 → 由用户选在当前标签/新标签/新窗口打开。
-  const requestOpenFolder = async (anchor) => {
-    setMenu(null);
-    try {
-      await requestNavigation(async () => {
-        const selectedPath = await selectDirectory();
-        if (!selectedPath) return null;
-        const registered = await saveSourceRoot(selectedPath);
-        upsertSource(registered);
-        return registered;
-      }, registered => {
-        setSourceError('');
-        setMenu({ kind: 'open-folder', anchor, source: registered });
-      });
-    } catch (error) {
-      setSourceError(error?.message || '打开文件夹失败');
-    }
-  };
+  }
 
   const moveSource = async (orderedSourceIds) => {
     const revision = sourceRevision.current;
@@ -430,19 +308,20 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         .filter(Boolean);
       if (dropped.length === 0) return;
       try {
-        const { folders, rejected } = await resolveDroppedFolders(dropped);
-        const registered = [];
-        for (const folderPath of folders) {
-          registered.push(await saveSourceRoot(folderPath));
-        }
-        registered.forEach((item) => upsertSource(item));
-        if (rejected.length > 0) {
-          setSourceError('只支持拖入文件夹');
-        } else {
-          setSourceError('');
-        }
-        registered.forEach((item) => {
-          navigate({ kind: 'folder', sourceId: item.sourceId, relativePath: '' }, { newTab: true });
+        await requestNavigation(async isCurrent => {
+          const { folders, rejected } = await resolveDroppedFolders(dropped);
+          const registered = [];
+          for (const folderPath of folders) {
+            if (!isCurrent()) return null;
+            registered.push(await saveSourceRoot(folderPath));
+          }
+          return { registered, rejected };
+        }, ({ registered, rejected }) => {
+          registered.forEach(upsertSource);
+          setSourceError(rejected.length ? '只支持拖入文件夹' : '');
+          registered.forEach(item => {
+            navigate({ kind: 'folder', sourceId: item.sourceId, relativePath: '' }, { newTab: true });
+          });
         });
       } catch (error) {
         setSourceError(error?.message || '拖入文件夹失败');
@@ -454,7 +333,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [navigate]);
+  }, [navigate, requestNavigation]);
 
   const onSidebarNavigate = (key, anchor) => {
     if (key === 'folder') {
@@ -497,75 +376,13 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       requestAnimationFrame(focus);
     }
   };
-  const searchAllWorks = () => {
-    const target = { kind: 'cos-sets', viewKind: 'all' };
-    setLocationQuery(target, searchQuery);
-    navigate(target);
-  };
-  // Pre-Phase 2 sessions did not record the origin of Cos albums opened from favorites.
-  let cosOrigin = location.origin;
-  if (location.kind === 'cos-set' && !cosOrigin) {
-    const history = activeTab.history;
-    let index = activeTab.historyIndex - 1;
-    while (index >= 0 && history[index].kind === 'cos-set') index -= 1;
-    if (history[index]?.kind === 'favorites') cosOrigin = { viewKind: 'favorites' };
-  }
-  const effectiveLocation = cosOrigin === location.origin ? location : { ...location, origin: cosOrigin };
-  const up = parentLocation(effectiveLocation);
-  const goUp = () => {
-    if (!up) return;
-    const { history, historyIndex } = activeTab;
-    let index = historyIndex - 1;
-    if (up.kind === 'favorites') {
-      while (index >= 0 && (history[index].origin?.viewKind === 'favorites'
-        || (location.kind === 'cos-set' && history[index].kind === 'cos-set'))) index -= 1;
-    } else if (location.kind === 'cos-set') {
-      const visit = cosOrigin?.visit;
-      if (visit) {
-        index = !visit.external && visit.index < historyIndex ? visit.index : -1;
-        if (up.kind === 'cos-sets' && !sameLocation(history[index], up)) {
-          restoreCosList(up, visit, location.options, cosOrigin.cardId);
-        }
-      } else {
-        // Older albums had no visit reference; consecutive album entries are peers, not parents.
-        while (index >= 0 && history[index].kind === 'cos-set') index -= 1;
-      }
-    }
-    if (sameLocation(history[index], up)) jumpToHistoryIndex(index);
-    else navigate(up);
-  };
-  const navigateAncestor = target => sameLocation(up, target) ? goUp() : navigate(target);
-
-  const openCosSet = (set, options, navigateOptions) => {
-    const anchor = { cardId: set.id };
-    window.dispatchEvent(new CustomEvent('pav:capture-scroll', { detail: anchor }));
-    const { viewKind = 'all', entity, recentOnly } = location;
-    const list = { kind: 'cos-sets', viewKind, ...(entity ? { entity } : {}), ...(recentOnly ? { recentOnly } : {}) };
-    navigate({
-      kind: 'cos-set',
-      setId: set.id,
-      name: set.displayName,
-      options,
-      origin: {
-        viewKind,
-        list,
-        cardId: set.id,
-        visit: {
-          index: activeTab.historyIndex,
-          query: searchQuery,
-          cardIndex: anchor.index,
-          grid: scrollMemory.variants?.[cosListVariant(options)]?.grid || null
-        }
-      }
-    }, navigateOptions);
-  };
-
   const closeCurrent = (wholeWindow = false) => {
     const layer = uiLayers.getTop();
     if (layer?.blocksClose) return;
     if (wholeWindow) window.close();
     else if (layer) layer.close();
-    else if (tabs.length > 1) closeTab(activeTabId);
+    else if (layout.split && !activeTabId) toggleSplit();
+    else if (tabs.length > 1 || layout.split) closeTab(activeTabId);
     else window.close();
   };
 
@@ -574,8 +391,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   keyHandler.current = (event) => {
     const cycleTab = (step) => {
       const index = tabs.findIndex((tab) => tab.id === activeTabId);
-      if (index < 0) return;
-      const next = (index + step + tabs.length) % tabs.length;
+      const next = index < 0 ? (step > 0 ? 0 : tabs.length - 1) : (index + step + tabs.length) % tabs.length;
       selectTab(tabs[next].id);
     };
     if (isHandledKey(event) || (search.composing.current && event.target === searchInputRef.current)) return;
@@ -643,7 +459,10 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       }
       return;
     }
-    if (key === '[' || key === ']') {
+    if (key === 'r' && refreshable) {
+      event.preventDefault();
+      commandHandler.current({ command: 'refresh' });
+    } else if (key === '[' || key === ']') {
       event.preventDefault();
       commandHandler.current({ command: key === '[' ? 'back' : 'forward' });
     } else if (key === 'arrowup' && up) {
@@ -676,7 +495,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       return;
     }
     if (command === 'select-all') {
-      if (!layer) {
+      if (!layer && !isEditable(document.activeElement)) {
         const selectText = window.dispatchEvent(new CustomEvent('pav:select-all-images', { cancelable: true }));
         if (selectText) document.execCommand?.('selectAll');
       } else if (isEditable(document.activeElement)) {
@@ -691,6 +510,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         return;
       }
     }
+    if (isEditable(document.activeElement)
+      && ['back', 'forward', 'up', 'refresh', 'view-grid', 'view-list', 'copy-path'].includes(command)) return;
     switch (command) {
       case 'new-tab':
         openNewTab();
@@ -808,7 +629,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         overlay,
         layer: topLayer?.type || null,
         closeBlocked: Boolean(topLayer?.blocksClose),
-        singleTab: tabs.length === 1,
+        singleTab: !layout.split && tabs.length === 1,
         back: activeTab.historyIndex > 0,
         forward: activeTab.historyIndex < activeTab.history.length - 1,
         up: Boolean(up),
@@ -831,7 +652,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       document.removeEventListener('focusin', publish);
       document.removeEventListener('focusout', publish);
     };
-  }, [location.kind, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
+  }, [location.kind, layout.split, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
     hasViewToggle, toolbarViewMode, searchable, refreshable, pageCapabilities, topLayer]);
 
   const menuItems = useMemo(() => {
@@ -839,8 +660,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (menu.kind === 'open-folder') {
       const target = { kind: 'folder', sourceId: menu.source.sourceId, relativePath: '' };
       return [
-        { key: 'current', label: '在当前标签页打开', onSelect: () => navigate(target) },
-        { key: 'new-tab', label: '在新标签页打开', onSelect: () => navigate(target, { newTab: true }) },
+        { key: 'current', label: '在当前标签页打开', onSelect: () => menu.navigate(target) },
+        { key: 'new-tab', label: '在新标签页打开', onSelect: () => menu.navigate(target, { newTab: true }) },
         {
           key: 'new-window',
           label: '在新窗口中打开',
@@ -901,6 +722,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }
   })();
 
+  const visiblePaneIds = layout.split
+    ? [layout.primary, PANE_IDS.find(id => id !== layout.primary)] : [layout.primary];
+
   const tabItems = tabs.map((tab) => ({
     id: tab.id,
     title: titleFor(tab.history[tab.historyIndex], sources),
@@ -922,6 +746,10 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         onBack={goBack}
         onForward={goForward}
         onBackLongPress={openHistoryMenu}
+        split={layout.split}
+        onToggleSplit={toggleSplit}
+        canRefresh={refreshable && !topLayer}
+        onRefresh={() => window.dispatchEvent(new CustomEvent('pav:refresh'))}
         right={searchable || hasViewToggle ? (
           <>
             {hasViewToggle ? (
@@ -982,122 +810,20 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           onRequestRemoveSource={requestRemoveSource}
           onReorderSource={moveSource}
         />
-        <main className="main">
+        <main ref={contentRef} className="browse-panes" data-split={layout.split} data-direction={direction || 'horizontal'}>
           {notice ? <div className="page-notice" role="status">{notice}</div> : null}
-          <MenuCapabilitiesContext.Provider value={setPageCapabilities}>
-          <CosLibraryProvider enabled={location.kind.startsWith('cos-')}>
-          <PagePreferencesContext.Provider value={pagePreferences}>
-          <ScrollMemoryContext.Provider key={pageKey} value={scrollMemory}>
-          {location.kind === 'favorites' ? (
-            <FavoritesPage
-              viewMode={favoritesViewMode}
-              onOpenFolder={(_item, _collection, queue, index) => openFavorite(queue, index)}
-            />
-          ) : location.kind === 'cos-characters' ? (
-            <CosEntityPage
-              kind="characters"
-              searchQuery={searchQuery}
-              onSearchAllWorks={searchAllWorks}
-              onOpenEntity={(entity, navigateOptions) => navigate({
-                kind: 'cos-sets',
-                viewKind: 'characters',
-                entity
-              }, navigateOptions || {})}
-            />
-          ) : location.kind === 'cos-cosers' ? (
-            <CosEntityPage
-              kind="cosers"
-              searchQuery={searchQuery}
-              onSearchAllWorks={searchAllWorks}
-              onOpenEntity={(entity, navigateOptions) => navigate({
-                kind: 'cos-sets',
-                viewKind: 'cosers',
-                entity
-              }, navigateOptions || {})}
-            />
-          ) : location.kind === 'cos-sets' ? (
-            <CosSetListPage
-              viewKind={location.viewKind}
-              recentOnly={location.recentOnly}
-              entity={location.entity}
-              onNavigate={navigateAncestor}
-              searchQuery={searchQuery}
-              onSearchAllWorks={searchAllWorks}
-              onOpenSet={openCosSet}
-            />
-          ) : location.kind === 'cos-set' ? (
-            <CosSetAlbumPage
-              selectionScope={activeTabId}
-              setId={location.setId}
-              setName={location.name}
-              options={location.options || null}
-              origin={cosOrigin || null}
-              favoriteNavigation={favoriteNavigation}
-              requestNavigation={requestNavigation}
-              onNavigate={navigateAncestor}
-              searchQuery={searchQuery}
-              onNavigateSet={(next) => navigate({
-                kind: 'cos-set',
-                setId: next.setId,
-                name: next.name,
-                options: next.options,
-                origin: next.origin || cosOrigin || null
-              })}
-            />
-          ) : location.kind === 'roots' ? (
-            <RootsPage
-              sources={sources}
-              onOpenLocation={(sourceId, relativePath) => navigate({
-                kind: 'folder',
-                sourceId,
-                relativePath: relativePath || ''
-              })}
-              onOpenFolder={requestOpenFolder}
-            />
-          ) : source ? (
-            <FolderPage
-              selectionScope={activeTabId}
-              key={`${source.sourceId}:${location.relativePath}`}
-              source={source}
-              relativePath={location.relativePath || ''}
-              onSnapshotReady={recordFolderSnapshot}
-              viewMode={viewMode}
-              onViewModeChange={changeViewMode}
-              favoriteNavigation={favoriteNavigation}
-              onOpenFavorites={favoriteOrigin ? goUp : undefined}
-              onOpenOriginal={favoriteOrigin ? () => navigate({
-                kind: 'folder', sourceId: source.sourceId, relativePath: location.relativePath
-              }) : undefined}
-              onOpenRoots={() => navigate({ kind: 'roots' })}
-              searchQuery={searchQuery}
-              onSearchChange={search.clear}
-              onOpenInNewTab={(target) => navigate({
-                kind: 'folder',
-                sourceId: target.sourceId,
-                relativePath: target.relativePath
-              }, { newTab: true })}
-              onOpenInNewWindow={(target) => {
-                openInNewWindow({ sourceId: target.sourceId, relativePath: target.relativePath })
-                  .catch((error) => setSourceError(error?.message || '创建新窗口失败'));
-              }}
-              onOpenFolder={(relativePath) => navigate({
-                kind: 'folder',
-                sourceId: source.sourceId,
-                relativePath,
-                ...(favoriteOrigin ? { origin: favoriteOrigin } : {})
-              })}
-            />
-          ) : (
-            <div style={{ padding: 48, color: 'var(--text-dim)', textAlign: 'center', fontSize: 12.5 }}>
-              {sourceLoadState === 'loading' ? '正在加载照片来源…'
-                : sourceLoadState === 'ready' ? '照片来源已不存在，请从侧栏重新选择。'
-                  : null}
-            </div>
-          )}
-          </ScrollMemoryContext.Provider>
-          </PagePreferencesContext.Provider>
-          </CosLibraryProvider>
-          </MenuCapabilitiesContext.Provider>
+          {visiblePaneIds.map(id => (
+            <BrowsePane
+              key={id}
+              id={id}
+              primary={layout.primary === id}
+              split={layout.split}
+              focused={layout.focus === id}
+              onFocus={focusPane}
+            >
+              {panes[id].content}
+            </BrowsePane>
+          ))}
         </main>
       </div>
       <Menu

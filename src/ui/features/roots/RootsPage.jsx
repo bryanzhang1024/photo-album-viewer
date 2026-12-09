@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import Thumb from '../../components/Thumb';
+import { usePaneCommandOwner } from '../../hooks/usePaneLayout';
 import useBreakpoint, { isNarrowBreakpoint } from '../../hooks/useBreakpoint';
 import { FolderIcon } from '../../icons';
 import { getDirectoryLevel } from '../../data/directory';
@@ -65,7 +66,8 @@ function ResumeCard({ item, source, onOpen }) {
  * 来源清单留在侧栏；这页只回答两件侧栏回答不了的事：
  * 上次看到哪、最近几天有哪些文件夹变了。
  */
-export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }) {
+export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder, showSourceChoices = false }) {
+  const focused = usePaneCommandOwner();
   const breakpoint = useBreakpoint();
   const narrow = isNarrowBreakpoint(breakpoint);
   const [activity, setActivity] = useState({});
@@ -81,13 +83,13 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
   ), [refreshRequest, sources]);
 
   useEffect(() => {
-    window.addEventListener('pav:refresh', refresh);
+    if (focused) window.addEventListener('pav:refresh', refresh);
     window.addEventListener('focus', recheck);
     return () => {
       window.removeEventListener('pav:refresh', refresh);
       window.removeEventListener('focus', recheck);
     };
-  }, [refresh, recheck]);
+  }, [focused, refresh, recheck]);
 
   const sourcesById = useMemo(() => {
     const map = new Map();
@@ -250,6 +252,17 @@ export default function RootsPage({ sources = [], onOpenLocation, onOpenFolder }
           </div>
         ) : (
           <>
+            {showSourceChoices ? (
+              <section className="roots-section">
+                <div className="roots-section-head"><h2>选一个位置</h2></div>
+                <div className="roots-source-choices">
+                  {sources.map(source => (
+                    <button key={source.sourceId} className="text-button" type="button"
+                      onClick={() => open(source.sourceId, '')}>{source.label}</button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
             <section className="roots-section">
               <div className="roots-section-head">
                 <h2>接着看</h2>
