@@ -26,7 +26,7 @@ const FETCHERS = {
 };
 
 /** 角色 / 署名总览：与套图列表同一套页头（面包屑、密度）与键盘操作。 */
-export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '' }) {
+export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', onSearchAllWorks }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
   const [menu, setMenu] = useState(null);
@@ -63,6 +63,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '' }) 
 
   const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
+    scopeKey: JSON.stringify(options),
     onOpen: (card) => openEntity(card)
   });
 
@@ -78,7 +79,8 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '' }) 
     <CosHeaderControls
       density={density}
       onDensityChange={setDensity}
-      extra={<>{library.control}{kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}</>}
+      extra={<>{searchQuery && onSearchAllWorks ? <button type="button" className="text-button"
+        onClick={onSearchAllWorks}>在全部作品中搜索</button> : null}{library.control}{kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}</>}
     />
     </>
   );

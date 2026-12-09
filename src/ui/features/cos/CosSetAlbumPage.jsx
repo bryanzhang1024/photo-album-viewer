@@ -36,7 +36,7 @@ const PAGE_SIZE = 120;
 /** 套内照片：网格 + 查看器；页头与文件夹照片层一致（上一套/下一套、收藏、完整显示、排序、密度）。 */
 export default function CosSetAlbumPage({
   setId, setName, options = null, origin = null, onNavigateSet, onNavigate,
-  searchQuery = '', onSearchChange, selectionScope = '', favoriteNavigation, requestNavigation
+  searchQuery = '', selectionScope = '', favoriteNavigation, requestNavigation
 }) {
   const ignoreSelectionKey = useIgnoreSelectionKey();
   const settings = useSettings();
@@ -164,7 +164,7 @@ export default function CosSetAlbumPage({
   }, [applyImages, readImages, setId]);
 
   const initialLimit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     imageSnapshot.current = null;
     setImages([]);
     setTotal(0);
@@ -324,8 +324,10 @@ export default function CosSetAlbumPage({
     randomPhotoRequest.current = null;
     setViewerIndex(card.payload.index);
   }, []);
+  const photoScope = JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]);
   const { selectedKey, setSelectedKey, select, setColumns, scrollRequest } = useGridSelection({
     items: cards,
+    scopeKey: photoScope,
     enabled: !viewerOpen && !menu && !error,
     onOpen: openPhoto,
     onPreview: openPhoto,
@@ -338,7 +340,7 @@ export default function CosSetAlbumPage({
   });
   const multi = useImageMultiSelection({
     items: selectableImages,
-    scopeKey: JSON.stringify([selectionScope, setId, searchQuery, sort.field, sort.direction]),
+    scopeKey: photoScope,
     fallbackKey: selectedKey,
     setFallbackKey: setSelectedKey,
     enabled: !viewerOpen && !menu && !error
@@ -354,7 +356,7 @@ export default function CosSetAlbumPage({
     setViewerIndex(null);
     if (!cards[lastIndex]) return;
     multi.clear();
-    select(cards[lastIndex].key, lastIndex);
+    select(cards[lastIndex].key, lastIndex, true);
   };
 
   const latestRead = useRef(null);

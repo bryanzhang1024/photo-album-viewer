@@ -62,9 +62,19 @@ test('serves nested media through the viewer page with sorting, searching and lo
  const root=path.join(dir,'300');const p=set(root,'package',{},['Pic/01.jpg','Selfies/01.jpg','Pic/02.jpg']);
  const s=service();await s.initialize();await s.addRoot(root);
  const page=await s.getSetImagesPage('package',{searchQuery:'Selfies',limit:1});
- expect(page).toMatchObject({success:true,totalCount:1,images:[{path:path.join(p,'Selfies/01.jpg')}]});
+ expect(page).toMatchObject({success:true,totalCount:0,images:[]});
  const located=await s.getSetImagesPage('package',{locatePath:path.join(p,'Pic/02.jpg'),limit:1});
  expect(located.images[0].path).toBe(path.join(p,'Pic/02.jpg'));
+});
+test('photo pagination matches basename words, not album or subfolder names', async () => {
+ const root = path.join(dir, '300');
+ set(root, 'g44', { display_name: 'G44 飞鸟马时' }, ['Red/01.jpg', 'Pic/Ａ-RED.jpg', 'Pic/b-red.jpg']);
+ const s = service(); await s.initialize(); await s.addRoot(root);
+ const first = await s.getSetImagesPage('g44', { searchQuery: 'ＪＰＧ red', limit: 1 });
+ expect(first).toMatchObject({ totalCount: 2, hasMore: true, images: [{ name: 'Pic/Ａ-RED.jpg' }] });
+ expect(await s.getSetImagesPage('g44', { searchQuery: 'red jpg', offset: 1, locationId: first.locationId }))
+   .toMatchObject({ totalCount: 2, images: [{ name: 'Pic/b-red.jpg' }] });
+ expect((await s.getSetImagesPage('g44', { searchQuery: 'G44 飞鸟马时' })).totalCount).toBe(0);
 });
 test('retains the last usable online index if one metadata file becomes unreadable', async()=>{
  const root=path.join(dir,'300');const p=set(root,'package');

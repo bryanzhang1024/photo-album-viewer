@@ -37,7 +37,7 @@ describe('快捷键单一事实源', () => {
   test('Esc 仍由上一层命令负责', () => {
     // Esc 只做「上一层」，不再单独占「取消选中」
     expect(SHORTCUTS.escapeBack.keys).toBe('Esc');
-    expect(SHORTCUTS.escapeBack.label).toBe('先清搜索，再回上一层');
+    expect(SHORTCUTS.escapeBack.label).toBe('搜索框退出编辑；内容区回上一层（顶层清搜索）');
     expect(SHORTCUTS.clearSelection).toBeUndefined();
   });
 
@@ -107,7 +107,7 @@ describe('设置窗口 · 快捷键帮助页', () => {
     expect(screen.getByText('缩放 / 适应窗口')).toBeInTheDocument();
     expect(screen.getByText('复制路径')).toBeInTheDocument();
     // 帮助页说明 Esc 是「上一层」，不再写「取消选中」
-    expect(screen.getByText('先清搜索，再回上一层')).toBeInTheDocument();
+    expect(screen.getByText('搜索框退出编辑；内容区回上一层（顶层清搜索）')).toBeInTheDocument();
     expect(screen.queryByText('取消选中')).not.toBeInTheDocument();
   });
 });

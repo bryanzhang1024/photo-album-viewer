@@ -1,14 +1,15 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
 const PAGE_SIZE = 60;
 const snapshotRevision = result => result.snapshotRevision ?? result.revision ?? null;
 
-async function readSnapshotPrefix(fetchPage, limit, isCurrent) {
+async function readSnapshotPrefix(fetchPage, limit, isCurrent, locate = false) {
+  let target = limit;
   let items = [];
   let revision = null;
   while (isCurrent()) {
-    const metadata = await fetchPage(items.length, limit - items.length);
+    const metadata = await fetchPage(items.length, target - items.length);
     if (!isCurrent()) return null;
     const nextRevision = snapshotRevision(metadata);
     if (items.length && revision !== nextRevision) {
@@ -16,10 +17,14 @@ async function readSnapshotPrefix(fetchPage, limit, isCurrent) {
       continue;
     }
     revision = nextRevision;
+    if (locate && !items.length) {
+      target = Number.isSafeInteger(metadata.anchorIndex) && metadata.anchorIndex >= 0
+        ? Math.max(limit, metadata.anchorIndex + PAGE_SIZE) : limit;
+    }
     const page = metadata.items || [];
     for (const item of page) items.push(item);
     const total = page.length ? metadata.total || 0 : items.length;
-    if (items.length >= Math.min(limit, total)) return { metadata, items, total, revision };
+    if (items.length >= Math.min(target, total)) return { metadata, items, total, revision };
   }
   return null;
 }
@@ -40,7 +45,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
   const sessionRef = useRef(null);
   const displayed = useRef(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const session = { key, options: optionsRef.current, offset: 0, total: 0, flight: null };
     sessionRef.current = session;
     // A new search/sort must not show stale results, but refreshing the same
@@ -57,9 +62,12 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
     setError('');
     // 切回已滚过多页的标签时，首个请求覆盖之前已加载的范围。
     const limit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0, sameScope ? previous.count : 0);
-    const fetchPage = (offset, limit) => fetcher({ ...session.options, offset, limit });
+    const anchorId = scrollMemory?.returnCard?.id;
+    const fetchPage = (offset, limit) => fetcher({
+      ...session.options, offset, limit, ...(anchorId && !offset ? { anchorId } : {})
+    });
     const isCurrent = () => sessionRef.current === session;
-    const firstPage = sameScope ? readSnapshotPrefix(fetchPage, limit, isCurrent)
+    const firstPage = sameScope || anchorId ? readSnapshotPrefix(fetchPage, limit, isCurrent, Boolean(anchorId))
       : fetchPage(0, limit).then(result => ({
         metadata: result, items: result.items || [], total: result.total || 0, revision: snapshotRevision(result)
       }));

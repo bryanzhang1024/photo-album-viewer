@@ -1,3 +1,4 @@
+const { interpretQuery, matchesQuery } = require('../../common/search-query');
 const path = require('path');
 const fs = require('fs');
 const { promisify } = require('util');
@@ -55,12 +56,9 @@ async function buildAlbumImageMetadata(albumPath) {
 }
 
 function filterAlbumImagesBySearch(images, searchQuery) {
-  const normalizedQuery = typeof searchQuery === 'string' ? searchQuery.trim().toLowerCase() : '';
-  if (!normalizedQuery) {
-    return images;
-  }
-
-  return images.filter((image) => (image.name || '').toLowerCase().includes(normalizedQuery));
+  const query = interpretQuery(searchQuery);
+  if (!query.key) return images;
+  return images.filter(image => matchesQuery(query, [path.basename(image.name || '')]));
 }
 
 function sortAlbumImages(images, sortBy = 'name', sortDirection = 'asc') {

@@ -259,8 +259,29 @@ describe('长目录的键盘导航', () => {
 describe('文件夹页 · 搜索', () => {
   beforeEach(() => window.localStorage.clear());
 
+  test('多词查当前层视频和压缩包，改词不重扫目录', async () => {
+    const { calls } = installMock({
+      data: snapshot({ images: ['流萤-01.jpg'] }),
+      files: [
+        { name: '流萤-０１.MP4', kind: 'video', size: 200, mtimeMs: 100 },
+        { name: '流萤-01.zip', kind: 'archive', size: 100, mtimeMs: 200 },
+        { name: '流萤-02.zip', kind: 'archive', size: 100, mtimeMs: 200 }
+      ]
+    });
+    const { rerender } = renderPage({ viewMode: 'list', searchQuery: 'ｍｐ４　０１' });
+    expect(await screen.findByText('流萤-０１.MP4')).toBeVisible();
+    expect(screen.queryByText('流萤-01.jpg')).not.toBeInTheDocument();
+    const viewport = screen.getByLabelText('文件列表');
+    rerender(folderPage({ viewMode: 'list', searchQuery: 'zip ０１' }));
+    expect(await screen.findByText('流萤-01.zip')).toBeVisible();
+    expect(screen.queryByText('流萤-02.zip')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('文件列表')).toBe(viewport);
+    expect(calls.filter(([channel]) => channel === 'get-directory-level-v1')).toHaveLength(1);
+    expect(calls.filter(([channel]) => channel === 'list-directory-files-v1')).toHaveLength(1);
+  });
+
   test('搜索词从外面传入，页面只负责过滤与计数', async () => {
-    installMock({ data: snapshot({ folders: ['流萤 01', '别的套图'] }) });
+    installMock({ data: snapshot({ folders: ['流萤 01', '流萤 02', '别的套图'] }) });
     const { rerender } = renderPage({ searchQuery: '' });
 
     expect(await screen.findByText('别的套图')).toBeInTheDocument();
@@ -272,14 +293,15 @@ describe('文件夹页 · 搜索', () => {
         viewMode="grid"
         onOpenFolder={jest.fn()}
         onOpenRoots={jest.fn()}
-        searchQuery="流萤"
+        searchQuery="０１　流萤"
         onSearchChange={jest.fn()}
       />
     );
 
     await waitFor(() => expect(screen.queryByText('别的套图')).not.toBeInTheDocument());
     expect(screen.getByText('流萤 01')).toBeInTheDocument();
-    expect(screen.getAllByText(/个结果 · 搜索范围：当前文件夹/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('流萤 02')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^1 个结果$/).length).toBeGreaterThan(0);
   });
 
 describe('容器文件夹封面（按需向下取图）', () => {

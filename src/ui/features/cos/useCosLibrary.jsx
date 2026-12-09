@@ -142,7 +142,7 @@ export function CosLibraryProvider({ enabled, children }) {
 }
 
 /** Keep status separate from the current result scope; only the active list owns actions. */
-export default function useCosLibrary({ reload, hasContent, loading, listError, noResults }) {
+export default function useCosLibrary({ reload, hasContent, loading, listError, noResults, emptyAction }) {
   const shared = useContext(CosLibraryContext);
   const local = useCosLibraryStatus(!shared);
   const { status, readError, progress, loadStatus } = shared || local;
@@ -235,7 +235,7 @@ export default function useCosLibrary({ reload, hasContent, loading, listError, 
         {bodyFeedback ? <span role="status">{bodyFeedback}</span> : null}
       </div>;
     } else {
-      emptyState = <div className="folder-state">{noResults}</div>;
+      emptyState = <div className="folder-state"><div>{noResults}</div>{emptyAction}</div>;
     }
   }
 

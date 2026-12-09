@@ -20,8 +20,12 @@ export default function useScrollMemory(ref, {
   const latest = useRef(null);
   const requestedLength = useRef(-1);
 
-  const remember = (el) => {
+  const remember = (el, detail) => {
     if (!memory || !el || pending.current || items.length === 0) return;
+    if (slot === 'grid' && detail?.cardId) {
+      const cardIndex = items.findIndex(item => item.key === detail.cardId);
+      if (cardIndex >= 0) detail.index = cardIndex;
+    }
     const index = Math.min(items.length - 1, Math.max(0, indexAtOffset(el.scrollTop)));
     memory[slot] = {
       top: el.scrollTop,
@@ -33,6 +37,16 @@ export default function useScrollMemory(ref, {
     memory.onChange?.();
   };
   latest.current = remember;
+
+  useLayoutEffect(() => {
+    pending.current = Boolean(memory?.[slot]);
+    requestedLength.current = -1;
+    const el = ref.current;
+    if (el && !pending.current && el.scrollTop) {
+      el.scrollTop = 0;
+      onRestore(0);
+    }
+  }, [memory, slot]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -49,7 +63,12 @@ export default function useScrollMemory(ref, {
     const found = items.findIndex((item) => item.key === saved.anchor);
     // 锚点被删时保留附近的序号；内容变短时由真实滚动范围截断。
     const index = found >= 0 ? found : Math.min(saved.index, items.length - 1);
-    const top = offsetForIndex(index) + saved.offset;
+    const card = slot === 'grid' ? memory.returnCard : null;
+    const cardIndex = card ? items.findIndex(item => item.key === card.id) : -1;
+    const oldCardOffset = Number.isSafeInteger(card?.index)
+      ? offsetForIndex(card.index) - offsetForIndex(saved.index) : 0;
+    const top = (cardIndex >= 0 ? offsetForIndex(cardIndex) - oldCardOffset : offsetForIndex(index)) + saved.offset;
+    if (card) delete memory.returnCard;
     el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
     pending.current = false;
     onRestore(el.scrollTop);
@@ -58,7 +77,7 @@ export default function useScrollMemory(ref, {
   useLayoutEffect(() => {
     const el = ref.current;
     // Capture on shutdown while this DOM and its latest layout still exist.
-    const capture = () => latest.current?.(el);
+    const capture = event => latest.current?.(el, event?.detail);
     window.addEventListener('pav:capture-scroll', capture);
     return () => {
       capture();

@@ -18,8 +18,9 @@ function installMock(locations) {
       const directMedia = Array.from({ length: 180 }, (_, i) => ({ name: `${String(i).padStart(3, '0')}.jpg`, relativePath: `${payload.ref.relativePath ? `${payload.ref.relativePath}/` : ''}${String(i).padStart(3, '0')}.jpg`, size: 30, mtimeMs: 1 })).filter((_, i) => !removed.has(i));
       return { ok: true, data: { locator: { ...payload, absolutePath: SOURCE.rootPath }, facts: { childDirectoryCount: 0, directMediaCount: directMedia.length }, children: [], directMedia, approximate: { coverSamples: [] } } };
     }
-    if (channel === 'list-directory-files-v1') return { ok: true, data: { files: [] } };
+    if (channel === 'list-directory-files-v1') return { success: true, files: [] };
     if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
+    if (channel === 'cos-get-status') return { state: 'ready', summary: { setCount: sets.length }, roots: [] };
     if (channel === 'cos-get-set') return { displayName: '照片套图', locations: [] };
     if (channel === 'cos-get-set-images') {
       const images = Array.from({ length: photoTotal }, (_, i) => ({ path: `/cos/${i}.jpg`, name: `${i}.jpg`, size: 20, lastModified: 1 }));
@@ -44,6 +45,10 @@ async function ready(label = '文件网格') {
 }
 function scroll(top) {
   fireEvent.scroll(viewport(), { target: { scrollTop: top } });
+}
+async function enterSearch(value, input = screen.getByRole('searchbox')) {
+  fireEvent.change(input, { target: { value } });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 170)); });
 }
 async function switchTab(index, label = '文件网格') {
   fireEvent.click(screen.getAllByRole('tab')[index]);
@@ -110,7 +115,7 @@ test('署名的滚动位置按筛选和搜索词分别恢复', async () => {
 
   if (!screen.queryByRole('searchbox')) fireEvent.click(screen.getByRole('button', { name: '搜索' }));
   const search = screen.getByRole('searchbox');
-  fireEvent.change(search, { target: { value: 'Alice' } });
+  await enterSearch('Alice', search);
   await ready();
   expect(viewport().scrollTop).toBe(0);
   scroll(2300);
@@ -122,7 +127,7 @@ test('署名的滚动位置按筛选和搜索词分别恢复', async () => {
   await ready();
   await waitFor(() => expect(viewport().scrollTop).toBe(1000));
   fireEvent.click(screen.getByRole('button', { name: /^已置顶 \d/ }));
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Alice' } });
+  await enterSearch('Alice');
   await ready();
   await waitFor(() => expect(viewport().scrollTop).toBe(2300));
 });
@@ -147,7 +152,7 @@ test('标签里的搜索结果位置能恢复，不因切换而清空搜索、�
   installMock([folder(), folder('B')]);
   render(<App />);
   await ready();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } });
+  await enterSearch('.jpg');
   await ready();
   scroll(1500);
   await switchTab(1);
@@ -265,7 +270,7 @@ test.each(['grid', 'list'])('退出再启动恢复同目录双标签的独立位
 test('退出重启保留搜索与位置，并删除已关闭标签的存档', async () => {
   installMock([folder(), folder('B')]);
   const view = render(<App />); await ready();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } }); await ready(); scroll(1500);
+  await enterSearch('.jpg'); await ready(); scroll(1500);
   quit(view);
   render(<App />); await ready();
   expect(screen.getByRole('searchbox')).toHaveValue('.jpg');
@@ -381,7 +386,7 @@ test('会话写入恢复后立即清除上一次的保存失败提示', async ()
 test('合并保存尚未执行就退出时，仍保存最新搜索、标签和真实滚动位置', async () => {
   installMock([folder(), folder('B')]);
   const view = render(<App />); await ready();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } }); await ready();
+  await enterSearch('.jpg'); await ready();
   scroll(1500); await switchTab(1);
   viewport().scrollTop = 2900;
   quit(view);
@@ -402,7 +407,7 @@ test('一次存储失败保留旧存档，恢复写入后保存最新位置与�
   scroll(1200); fireEvent(window, new Event('beforeunload'));
   const previous = localStorage.getItem('pav.tabs.v1');
   const writer = jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } }); await ready();
+  await enterSearch('.jpg'); await ready();
   scroll(1800); fireEvent(window, new Event('beforeunload'));
   expect(localStorage.getItem('pav.tabs.v1')).toBe(previous);
   writer.mockRestore();
@@ -540,7 +545,7 @@ test('手动标签组保留活跃标签、搜索词和滚动位置', async () =>
   render(<App />);
   await ready();
   await switchTab(1);
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '.jpg' } });
+  await enterSearch('.jpg');
   await ready();
   scroll(1500);
   fireEvent.contextMenu(screen.getAllByRole('tab')[1]);
@@ -561,7 +566,7 @@ test('同标签搜索词变化不重置已经选定的 Cos 排序', async () => 
   render(<App />);
   await ready();
   expect(personSortSelect()).toHaveValue('intakeAt');
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '套图' } });
+  await enterSearch('套图');
   await ready();
   fireEvent.change(personSortSelect(), { target: { value: 'imageCount' } });
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
@@ -579,7 +584,7 @@ test('没有结果的连续搜索不生成空滚动记录，截断历史清除�
   render(<App />);
   await ready();
   for (let i = 0; i < 12; i++) {
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: `no-results-${i}` } });
+    await enterSearch(`no-results-${i}`);
     await screen.findByText(/没有找到/);
   }
   fireEvent.click(screen.getByRole('button', { name: '我的收藏' }));
@@ -593,7 +598,7 @@ test('在新标签打开套图后，返回携带搜索、排序和滚动，不�
   const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
   render(<App />);
   await ready();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '作品条件' } });
+  await enterSearch('作品条件');
   fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'mediaDate' } });
   await ready();
   scroll(1500);
@@ -617,9 +622,224 @@ test('搜索换条件不重复请求图库状态', async () => {
   const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
   render(<App />);
   await ready();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '甲' } });
+  await enterSearch('甲');
   await ready();
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '乙' } });
+  await enterSearch('乙');
   await ready();
   expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-get-status')).toHaveLength(1);
+});
+
+test('组字不查询，提交后短防抖，换词不重挂页头且拒绝旧请求', async () => {
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
+  const original = invoke.getMockImplementation();
+  let finishOld;
+  invoke.mockImplementation((channel, options, ...rest) => {
+    if (channel === 'cos-list-sets' && options.query === '流萤') {
+      return new Promise(resolve => { finishOld = resolve; });
+    }
+    if (channel === 'cos-list-sets' && options.query === '飞鸟马时') {
+      return Promise.resolve({ items: [{ ...sets[0], displayName: '新查询的结果' }], total: 1 });
+    }
+    return original(channel, options, ...rest);
+  });
+  render(<App />);
+  await ready();
+  const sort = screen.getByRole('combobox', { name: '排序' });
+  fireEvent.keyDown(window, { key: 'f', metaKey: true });
+  const search = screen.getByRole('searchbox');
+  await waitFor(() => expect(search).toHaveFocus());
+
+  fireEvent.compositionStart(search);
+  fireEvent.change(search, { target: { value: 'liu ying' } });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)); });
+  expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-list-sets' )).toHaveLength(1);
+
+  fireEvent.compositionEnd(search, { data: '流萤', target: { value: '流萤' } });
+  expect(finishOld).toBeUndefined();
+  await waitFor(() => expect(finishOld).toBeDefined());
+  fireEvent.change(search, { target: { value: '飞' } });
+  fireEvent.change(search, { target: { value: '飞鸟马时' } });
+  await screen.findByText('新查询的结果');
+  await act(async () => finishOld({ items: [{ ...sets[1], displayName: '过期查询的结果' }], total: 1 }));
+  expect(screen.queryByText('过期查询的结果')).not.toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: '排序' })).toBe(sort);
+  expect(invoke.mock.calls.some(([channel, options]) => channel === 'cos-list-sets' && options.query === '飞')).toBe(false);
+
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(search).not.toHaveFocus();
+  expect(search).toHaveValue('飞鸟马时');
+  expect(screen.getByText('新查询的结果')).toBeVisible();
+  search.focus();
+  fireEvent.change(search, { target: { value: '尚未提交' } });
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(search).toHaveValue('飞鸟马时');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 170)); });
+  expect(invoke.mock.calls.some(([channel, options]) => channel === 'cos-list-sets' && options.query === '尚未提交')).toBe(false);
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(search).toHaveValue('');
+  expect(screen.getByRole('button', { name: '后退' })).toBeDisabled();
+});
+
+test.each([
+  [{ kind: 'cos-sets', viewKind: 'all', recentOnly: true }, '最近添加'],
+  [{ kind: 'cos-cosers' }, '署名'],
+  [{ kind: 'cos-characters' }, '角色']
+])('%s 明示扩大范围并携带原查询', async (location, scope) => {
+  const invoke = installMock([location]);
+  const original = invoke.getMockImplementation();
+  invoke.mockImplementation((channel, options, ...rest) => {
+    if (channel === 'cos-list-sets' && options.viewKind === 'recent'
+      || ['cos-list-characters', 'cos-list-cosers'].includes(channel)) {
+      return Promise.resolve({ items: [], total: 0 });
+    }
+    return original(channel, options, ...rest);
+  });
+  render(<App />);
+  const search = screen.getByRole('searchbox', { name: new RegExp(scope) });
+  fireEvent.change(search, { target: { value: 'Ｇ４４ 飞鸟马时' } });
+  fireEvent.click(await screen.findByRole('button', { name: '在全部作品中搜索' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-list-sets',
+    expect.objectContaining({ query: 'Ｇ４４ 飞鸟马时' })));
+  expect(screen.getByRole('searchbox', { name: /全部作品/ })).toHaveValue('Ｇ４４ 飞鸟马时');
+  fireEvent.keyDown(window, { key: '[', metaKey: true });
+  expect(screen.getByRole('searchbox', { name: new RegExp(scope) })).toHaveValue('Ｇ４４ 飞鸟马时');
+});
+
+test.each([true, false])('深滚动筛选后换套并重启，返回时原卡存在=%s', async originalSurvives => {
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all', recentOnly: true }]);
+  const original = invoke.getMockImplementation();
+  let results = [...sets];
+  let revision = 1;
+  invoke.mockImplementation(async (channel, options, ...rest) => {
+    if (channel === 'cos-list-sets') return {
+      items: results.slice(options.offset, options.offset + options.limit),
+      total: results.length,
+      snapshotRevision: revision,
+      anchorIndex: results.findIndex(set => set.id === options.anchorId)
+    };
+    if (channel === 'cos-list-set-ids') return results.map(set => set.id);
+    if (channel === 'cos-list-random-set-ids') return [sets[19].id];
+    if (channel === 'cos-get-set') return sets.find(set => set.id === options);
+    return original(channel, options, ...rest);
+  });
+  const view = render(<App />);
+  await ready();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Ｇ４４ 飞鸟马时' } });
+  const condition = { query: 'Ｇ４４ 飞鸟马时', viewKind: 'recent', sortBy: 'firstIntakeAt' };
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining(condition)));
+  await ready();
+  scroll(3000);
+  const card = await waitFor(() => {
+    const row = [...viewport().querySelectorAll('.vg-row')].find(node => parseFloat(node.style.top) >= 3000);
+    expect(row?.firstElementChild).toBeInTheDocument();
+    return row.firstElementChild;
+  });
+  const cardOffset = parseFloat(card.parentElement.style.top) - viewport().scrollTop;
+  const originalId = card.dataset.key;
+  const originalIndex = sets.findIndex(set => set.id === originalId);
+  fireEvent.click(card);
+  await screen.findByText('0.jpg');
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-list-set-ids', expect.objectContaining(condition)));
+  fireEvent.keyDown(window, { key: 'd' });
+  await waitFor(() => expect(screen.getByRole('tab')).toHaveTextContent(sets[originalIndex + 1].displayName));
+  fireEvent.keyDown(window, { key: 'a' });
+  await waitFor(() => expect(screen.getByRole('tab')).toHaveTextContent(sets[originalIndex].displayName));
+  fireEvent.click(screen.getByRole('button', { name: '随机一套' }));
+  await waitFor(() => expect(screen.getByRole('tab')).toHaveTextContent(sets[19].displayName));
+  expect(invoke).toHaveBeenCalledWith('cos-list-random-set-ids', expect.objectContaining(condition));
+
+  results.splice(originalIndex, 1);
+  if (originalSurvives) results.splice(145, 0, sets[originalIndex]);
+  revision += 1;
+  quit(view);
+  render(<App />);
+  await screen.findByText('0.jpg');
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await ready();
+  expect(screen.getByRole('searchbox')).toHaveValue(condition.query);
+  expect(screen.getByRole('button', { name: '最近添加' })).toHaveAttribute('aria-pressed', 'true');
+  expect(invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining({ ...condition, anchorId: originalId }));
+  if (originalSurvives) {
+    await waitFor(() => expect(viewport().querySelector(`[data-key="${originalId}"]`)).toBeInTheDocument());
+    const restored = viewport().querySelector(`[data-key="${originalId}"]`);
+    expect(parseFloat(restored.parentElement.style.top) - viewport().scrollTop).toBeCloseTo(cardOffset);
+    expect(viewport().scrollTop).toBeGreaterThan(3000);
+  } else {
+    expect(viewport().scrollTop).toBe(3000);
+  }
+});
+
+test('搜索署名打开实体后从空查询开始，向上回到原署名词和置顶条件', async () => {
+  const invoke = installMock([{ kind: 'cos-cosers' }]);
+  const original = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel, options, ...rest) => {
+    if (channel === 'cos-list-cosers') {
+      return { items: [{ id: 'person:g44', name: 'G44', setCount: 1, liked: true }], total: 1, likedCount: 1 };
+    }
+    return original(channel, options, ...rest);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: '已置顶 1' }));
+  await enterSearch('Ｇ４４');
+  fireEvent.click(await screen.findByText('G44'));
+  expect(screen.getByRole('searchbox', { name: /此处的作品/ })).toHaveValue('');
+  await enterSearch('飞鸟马时');
+  expect(invoke).toHaveBeenCalledWith('cos-list-sets',
+    expect.objectContaining({ query: '飞鸟马时', coserId: 'person:g44' }));
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(screen.getByRole('searchbox', { name: /署名/ })).toHaveValue('Ｇ４４');
+  expect(screen.getByRole('button', { name: /^已置顶/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-list-cosers').at(-1)[1])
+    .toMatchObject({ query: 'Ｇ４４', likedOnly: true });
+});
+
+test('套内搜索点开半可见的照片，关闭仍保留该照片与原滚动像素', async () => {
+  installMock([{ kind: 'cos-set', setId: 'photo-set', name: '照片套图' }]);
+  render(<App />);
+  await ready();
+  await enterSearch('.jpg');
+  await ready();
+  scroll(1500);
+  const card = await waitFor(() => {
+    const rows = [...viewport().querySelectorAll('.vg-row')];
+    const nextRow = rows.findIndex(node => parseFloat(node.style.top) > 1500);
+    expect(nextRow).toBeGreaterThan(0);
+    // The prior row is still visible: the bottom gap has not scrolled into view.
+    expect(parseFloat(rows[nextRow].style.top) - 1500).toBeGreaterThan(16);
+    return rows[nextRow - 1].firstElementChild;
+  });
+  const key = card.dataset.key;
+  fireEvent.click(card);
+  await screen.findByRole('dialog', { name: '大图查看器' });
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(viewport().querySelector(`[data-key="${key}"]`)).toHaveClass('selected');
+  expect(viewport().scrollTop).toBe(1500);
+});
+
+test('⌘[ 返回打开前的搜索结果时按卡片定位，⌘] 仍回原套图历史项', async () => {
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
+  const original = invoke.getMockImplementation();
+  let results = [...sets];
+  invoke.mockImplementation(async (channel, options, ...rest) => {
+    if (channel === 'cos-list-sets') return {
+      items: results.slice(options.offset, options.offset + options.limit),
+      total: results.length,
+      anchorIndex: results.findIndex(set => set.id === options.anchorId)
+    };
+    return original(channel, options, ...rest);
+  });
+  render(<App />);
+  await ready();
+  await enterSearch('作品');
+  fireEvent.click(await screen.findByText(sets[0].displayName));
+  await screen.findByText('0.jpg');
+  results = [...sets.slice(1), sets[0]];
+  fireEvent.keyDown(window, { key: '[', metaKey: true });
+  await ready();
+  expect(invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining({ query: '作品', anchorId: 'set-0' }));
+  expect(screen.getByRole('searchbox')).toHaveValue('作品');
+  fireEvent.keyDown(window, { key: ']', metaKey: true });
+  await screen.findByText('0.jpg');
+  expect(screen.getByRole('tab')).toHaveTextContent(sets[0].displayName);
 });

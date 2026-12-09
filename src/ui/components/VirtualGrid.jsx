@@ -115,7 +115,9 @@ export default function VirtualGrid({
     let nextTop = top;
     if (scrollToIndex?.align === 'nearest') {
       const bottom = top + rowHeight - gapY;
-      if (top >= el.scrollTop) {
+      if (scrollToIndex.preserveIfVisible && bottom > el.scrollTop && top < el.scrollTop + el.clientHeight) {
+        nextTop = el.scrollTop;
+      } else if (top >= el.scrollTop) {
         nextTop = Math.max(el.scrollTop, Math.min(top, bottom - el.clientHeight));
       }
     }
