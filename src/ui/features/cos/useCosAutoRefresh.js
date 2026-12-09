@@ -1,12 +1,14 @@
 import { useEffect } from 'react';
+import { usePaneCommandOwner } from '../../hooks/usePaneLayout';
 import { CHANNELS, subscribe } from '../../data/ipc';
 
 export const isCosIndexReady = (payload) => payload?.type === 'index-ready';
 
 export default function useCosAutoRefresh(reload, onManualRefresh = reload, { setId, includePeople = false } = {}) {
+  const focused = usePaneCommandOwner();
   useEffect(() => {
     const onRefresh = () => reload?.();
-    const onCommand = () => onManualRefresh?.();
+    const onCommand = () => { if (focused) onManualRefresh?.(); };
     const offIndex = subscribe(CHANNELS.COS_LIBRARY_UPDATED, (payload) => {
       if (isCosIndexReady(payload)) onRefresh();
     });
@@ -22,5 +24,5 @@ export default function useCosAutoRefresh(reload, onManualRefresh = reload, { se
       offSet();
       offPeople?.();
     };
-  }, [reload, onManualRefresh, setId, includePeople]);
+  }, [reload, onManualRefresh, setId, includePeople, focused]);
 }

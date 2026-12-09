@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import useWindowWidth from './useWindowWidth';
 
 /**
  * 按窗口宽度分档，与设计稿断点表一致（shell-spec-status 七）：
@@ -10,27 +10,10 @@ export function isNarrowBreakpoint(breakpoint) {
 }
 
 export default function useBreakpoint() {
-  const resolve = (width) => {
-    if (width >= 1440) return 'wide';
-    if (width >= 1100) return 'regular';
-    if (width >= 900) return 'medium';
-    if (width >= 700) return 'compact';
-    return 'small';
-  };
-  const [breakpoint, setBreakpoint] = useState(() => resolve(window.innerWidth));
-
-  useEffect(() => {
-    let frame = 0;
-    const onResize = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setBreakpoint(resolve(window.innerWidth)));
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('resize', onResize);
-    };
-  }, []);
-
-  return breakpoint;
+  const width = useWindowWidth();
+  if (width >= 1440) return 'wide';
+  if (width >= 1100) return 'regular';
+  if (width >= 900) return 'medium';
+  if (width >= 700) return 'compact';
+  return 'small';
 }

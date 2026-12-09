@@ -1,3 +1,4 @@
+import { PaneContext } from './usePaneLayout';
 import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 
 // 由 App 按标签和页面持有并随标签会话持久化。
@@ -15,6 +16,7 @@ export default function useScrollMemory(ref, {
   onLoadMore,
   onRestore
 }) {
+  const paneId = useContext(PaneContext)?.id;
   const memory = useContext(ScrollMemoryContext);
   const pending = useRef(Boolean(memory?.[slot]));
   const latest = useRef(null);
@@ -77,13 +79,15 @@ export default function useScrollMemory(ref, {
   useLayoutEffect(() => {
     const el = ref.current;
     // Capture on shutdown while this DOM and its latest layout still exist.
-    const capture = event => latest.current?.(el, event?.detail);
+    const capture = event => {
+      if (!event?.detail?.paneId || event.detail.paneId === paneId) latest.current?.(el, event?.detail);
+    };
     window.addEventListener('pav:capture-scroll', capture);
     return () => {
       capture();
       window.removeEventListener('pav:capture-scroll', capture);
     };
-  }, [ref]);
+  }, [ref, paneId]);
 
   return remember;
 }

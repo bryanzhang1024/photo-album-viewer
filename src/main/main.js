@@ -16,7 +16,7 @@ const { createSourceRootService } = require('./services/SourceRootService');
 const { createFolderCoverService } = require('./services/FolderCoverService');
 const { createPathApprovalService, isFilesystemRootPath } = require('./services/PathApprovalService');
 const { buildAppMenu, updateAppMenu } = require('./services/AppMenu');
-const { createDirectoryWatchService } = require('./services/DirectoryWatchService');
+const { createDirectoryWatchService, createDirectoryWatchHandler } = require('./services/DirectoryWatchService');
 const { CosLibraryService } = require('./services/CosLibraryService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
@@ -212,8 +212,6 @@ const testApprovedRoots = process.env.PAV_TEST_APPROVED_ROOTS
   ? process.env.PAV_TEST_APPROVED_ROOTS.split(path.delimiter).filter(Boolean)
   : [];
 const directoryWatchService = createDirectoryWatchService();
-const watchedWebContents = new Set();
-const watchRequestGenerations = new Map();
 const pathApproval = createPathApprovalService({
   rootsFilePath: APPROVED_ROOTS_FILE,
   extraRoots: testApprovedRoots
@@ -612,51 +610,12 @@ ipcMain.handle(CHANNELS.SELECT_DIRECTORY, async (event) => {
   }
 });
 
-// 当前文件夹监听：文件增删改名后通知界面重扫
-ipcMain.handle(CHANNELS.WATCH_DIRECTORY_V1, async (event, request) => {
-  const webContents = event.sender;
-  const key = `wc:${webContents.id}`;
-  const generation = (watchRequestGenerations.get(key) || 0) + 1;
-  watchRequestGenerations.set(key, generation);
-  try {
-    if (!request || !request.ref) {
-      directoryWatchService.close(key);
-      return { ok: true, watching: false };
-    }
-    const source = await sourceRootService.getSourceRoot(request.ref.sourceId);
-    if (watchRequestGenerations.get(key) !== generation || webContents.isDestroyed()) {
-      return { ok: true, watching: false, stale: true };
-    }
-    if (!source) return { ok: false, error: '来源不存在' };
-    const absolutePath = resolvePortableRelativePath(source.rootPath, request.ref.relativePath);
-    if (!(await assertApprovedPath(absolutePath))) {
-      return { ok: false, error: '路径不在已授权目录范围内' };
-    }
-    if (watchRequestGenerations.get(key) !== generation || webContents.isDestroyed()) {
-      return { ok: true, watching: false, stale: true };
-    }
-    const changedRef = {
-      sourceId: request.ref.sourceId,
-      relativePath: request.ref.relativePath
-    };
-    const started = directoryWatchService.watch(key, absolutePath, () => {
-      if (!webContents.isDestroyed()) {
-        webContents.send(CHANNELS.DIRECTORY_CHANGED_V1, changedRef);
-      }
-    });
-    if (started && !watchedWebContents.has(webContents.id)) {
-      watchedWebContents.add(webContents.id);
-      webContents.once('destroyed', () => {
-        watchedWebContents.delete(webContents.id);
-        watchRequestGenerations.delete(key);
-        directoryWatchService.close(key);
-      });
-    }
-    return { ok: started, watching: started };
-  } catch (error) {
-    return { ok: false, error: error?.message || '监听目录失败' };
-  }
-});
+// A window may have two live browse panes, each with its own lifetime.
+ipcMain.handle(CHANNELS.WATCH_DIRECTORY_V1, createDirectoryWatchHandler({
+  service: directoryWatchService,
+  getSource: sourceId => sourceRootService.getSourceRoot(sourceId),
+  approvePath: assertApprovedPath
+}));
 
 function finalizeDirectoryEnvelopeV1(envelope) {
   const validation = validateDirectoryEnvelopeV1(envelope);

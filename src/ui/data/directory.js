@@ -61,10 +61,12 @@ export function toFolderItems(snapshot) {
   return [...toChildFolderItems(snapshot), ...images];
 }
 
-/** 监听当前文件夹；ref 传 null 表示停止监听。 */
-export async function watchDirectory(ref) {
+/** 监听可见窗格的目录；ref 传 null 只释放该次订阅。 */
+export async function watchDirectory({ paneId, generation }, ref) {
   const response = await invoke(CHANNELS.WATCH_DIRECTORY_V1, {
     contractVersion: 1,
+    paneId,
+    generation,
     ref: ref ? { sourceId: ref.sourceId, relativePath: ref.relativePath || '' } : null
   });
   return Boolean(response?.ok);

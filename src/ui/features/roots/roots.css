@@ -42,6 +42,12 @@
   color: var(--text-dimmer);
 }
 
+.roots-source-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ---------- 接着看 ---------- */
 
 .resume-row {

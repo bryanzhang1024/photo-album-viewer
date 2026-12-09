@@ -45,6 +45,7 @@ function cleanPreferences(value, identity) {
     && ['asc', 'desc'].includes(sort.direction)) {
     clean.cosSort = { field: sort.field, direction: sort.direction };
   }
+  if (['grid', 'list'].includes(value?.viewMode)) clean.viewMode = value.viewMode;
   if (['folders', 'images'].includes(value?.favoriteCategory)) clean.favoriteCategory = value.favoriteCategory;
   if (identity?.kind === 'cos-cosers' && typeof value?.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   return clean;

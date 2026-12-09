@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import useTabSession from '../../src/ui/hooks/useTabSession';
+import useTabSession, { useTabPage } from '../../src/ui/hooks/useTabSession';
 
 test('旧会话的同级提示不再隔离文件夹的搜索与滚动；历史仍完整', () => {
   const folder = { kind: 'folder', sourceId: 'source', relativePath: 'parent/album' };
@@ -20,7 +20,11 @@ test('旧会话的同级提示不再隔离文件夹的搜索与滚动；历史�
     }],
     activeIndex: 0
   }));
-  const { result, unmount } = renderHook(() => useTabSession({ ephemeral: false }));
+  const { result, unmount } = renderHook(() => {
+    const session = useTabSession({ ephemeral: false });
+    const activeTab = session.tabs.find(tab => tab.id === session.activeTabId);
+    return { ...session, activeTab, ...useTabPage(session, activeTab) };
+  });
   expect(result.current.activeTab.history).toEqual(restoredHistory);
   expect(result.current.searchQuery).toBe('old query');
   expect(result.current.scrollMemory).toMatchObject({ grid, list });

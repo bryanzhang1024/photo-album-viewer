@@ -1,11 +1,13 @@
 import { useCallback } from 'react';
+import { usePaneCommandOwner } from './usePaneLayout';
 import { useHasOverlay } from './useUILayers';
 import { isEditable, isHandledKey, isKeyboardControl, isPlainKey } from './interactionKeys';
 
 export function useIgnoreSelectionKey() {
   const hasOverlay = useHasOverlay();
-  return useCallback(event => isHandledKey(event) || isEditable(event.target)
-    || isEditable(document.activeElement) || hasOverlay(), [hasOverlay]);
+  const focused = usePaneCommandOwner();
+  return useCallback(event => !focused || isHandledKey(event) || isEditable(event.target)
+    || isEditable(document.activeElement) || hasOverlay(), [focused, hasOverlay]);
 }
 
 /** The page owns opening and scrolling; vertical moves use the rendered column count. */

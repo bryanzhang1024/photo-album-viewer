@@ -141,7 +141,10 @@ test('FolderPage only lists other files in list mode for non-empty folders, incl
   const { rerender, unmount } = render(folder('grid'));
   const otherFileCalls = () => invoke.mock.calls.filter(([channel]) => channel === CHANNELS.LIST_DIRECTORY_FILES_V1);
   const refresh = () => window.dispatchEvent(new CustomEvent('pav:refresh'));
-  const notify = () => listeners.get(CHANNELS.DIRECTORY_CHANGED_V1)({ sourceId: SOURCE.sourceId, relativePath: '' });
+  const notify = () => {
+    const [, watch] = invoke.mock.calls.find(([channel, request]) => channel === CHANNELS.WATCH_DIRECTORY_V1 && request.ref);
+    listeners.get(CHANNELS.DIRECTORY_CHANGED_V1)({ ...watch.ref, paneId: watch.paneId, generation: watch.generation });
+  };
 
   try {
     await act(async () => refresh());

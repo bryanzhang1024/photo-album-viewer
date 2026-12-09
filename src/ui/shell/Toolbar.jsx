@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { SidebarIcon, ChevronLeftIcon, ChevronRightIcon } from '../icons';
+import { SidebarIcon, ChevronLeftIcon, ChevronRightIcon, RefreshIcon, SplitPaneIcon } from '../icons';
 
 /**
  * 窗口工具栏：侧栏开关、前进后退、拖拽留白。
@@ -11,6 +11,10 @@ export default function Toolbar({
   onBack,
   onForward,
   onBackLongPress,
+  split = false,
+  onToggleSplit,
+  onRefresh,
+  canRefresh = false,
   canGoBack = false,
   canGoForward = false,
   right = null
@@ -67,6 +71,18 @@ export default function Toolbar({
       <button className="icon-button" type="button" aria-label="前进" disabled={!canGoForward} onClick={onForward}>
         <ChevronRightIcon />
       </button>
+      {onRefresh ? (
+        <button className="icon-button" type="button" aria-label="刷新当前窗格" title="刷新当前窗格"
+          disabled={!canRefresh} onClick={onRefresh}>
+          <RefreshIcon />
+        </button>
+      ) : null}
+      {onToggleSplit ? (
+        <button className="icon-button" type="button" aria-label={split ? '收起分屏' : '开启分屏'}
+          title={split ? '收起分屏' : '开启分屏'} aria-pressed={split} onClick={onToggleSplit}>
+          <SplitPaneIcon />
+        </button>
+      ) : null}
       {right ? <div className="toolbar-right">{right}</div> : null}
     </header>
   );

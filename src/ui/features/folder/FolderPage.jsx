@@ -26,8 +26,8 @@ import {
   useFavoritesSnapshot,
   setFolderFavorite, setImageFavorite
 } from '../../data/favorites';
-import { startImageDrag, CHANNELS } from '../../data/ipc';
-import { watchDirectory } from '../../data/directory';
+import { startImageDrag } from '../../data/ipc';
+import useFolderWatch from './useFolderWatch';
 import { imageTrashTarget, openExternal, revealInFinder, trashBatchMessage, trashImage } from '../../data/files';
 import { compareFolders, compareWith } from '../../data/folderSort';
 import {
@@ -66,7 +66,8 @@ export default function FolderPage({
   onSearchChange,
   onOpenInNewTab,
   onOpenInNewWindow,
-  selectionScope = ''
+  selectionScope = '',
+  watchPaneId = 'first'
 }) {
   const {
     status, snapshot, items, error, reload, refreshGeneration, refreshPending,
@@ -371,46 +372,11 @@ export default function FolderPage({
     }
   };
 
-  // 自动刷新：主进程监听当前文件夹，文件增删改名后重扫当前目录
-  useEffect(() => {
-    const currentRef = { sourceId: source.sourceId, relativePath: relativePath || '' };
-    const api = window.electronAPI;
-    let off = null;
-    if (typeof api?.on === 'function') {
-      off = api.on(CHANNELS.DIRECTORY_CHANGED_V1, (payload) => {
-        if (payload?.sourceId !== currentRef.sourceId) return;
-        if (String(payload?.relativePath || '') !== currentRef.relativePath) return;
-        reload();
-        reloadOtherFiles();
-      });
-    }
-    return () => {
-      if (typeof off === 'function') off();
-      else api?.removeListener?.(CHANNELS.DIRECTORY_CHANGED_V1);
-      watchDirectory(null).catch(() => {});
-    };
-  }, [source.sourceId, relativePath, reload, reloadOtherFiles]);
-
-  // A successful read also re-arms a watcher that died while a disk was offline.
-  useEffect(() => {
-    if (status === 'error') {
-      watchDirectory(null).catch(() => {});
-    } else if (ready && snapshotSourceId === source.sourceId && snapshotPath === relativePath) {
-      watchDirectory({ sourceId: source.sourceId, relativePath }).catch(() => {});
-    }
-  }, [ready, snapshot, snapshotSourceId, snapshotPath, source.sourceId, relativePath, status]);
-
-  useEffect(() => {
-    const onRefresh = () => {
-      // Force a new watch after an explicit refresh as well: some volumes reconnect
-      // at the same path without reporting a watcher error for the old mount.
-      watchDirectory(null).catch(() => {});
-      reload();
-      reloadOtherFiles();
-    };
-    window.addEventListener('pav:refresh', onRefresh);
-    return () => window.removeEventListener('pav:refresh', onRefresh);
-  }, [reload, reloadOtherFiles]);
+  useFolderWatch({
+    paneId: watchPaneId, sourceId: source.sourceId, rootPath: source.rootPath, relativePath, status, snapshot,
+    matchesSnapshot: snapshotSourceId === source.sourceId && snapshotPath === relativePath,
+    refreshPending, reload, reloadOtherFiles
+  });
 
   const selectRow = (key, index) => {
     setSelectedKey(key);
