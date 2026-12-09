@@ -1,3 +1,4 @@
+import { interpretQuery, matchesQuery } from '../../../common/search-query';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
@@ -77,9 +78,9 @@ export default function FolderPage({
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
   const ready = status === 'ready';
-  const query = searchQuery.trim().toLowerCase();
-  const searching = query.length > 0;
-  const { files: otherFiles, reload: reloadOtherFiles } = useOtherFiles(source, relativePath, {
+  const query = useMemo(() => interpretQuery(searchQuery), [searchQuery]);
+  const searching = Boolean(query.key);
+  const { files: otherFiles, loading: otherFilesLoading, error: otherFilesError, reload: reloadOtherFiles } = useOtherFiles(source, relativePath, {
     enabled: viewMode === 'list' || searching || (
       ready && snapshotSourceId === source.sourceId && snapshotPath === relativePath && items.length === 0
     )
@@ -119,7 +120,7 @@ export default function FolderPage({
 
   const filtered = useMemo(() => {
     return sorted.filter((item) => !deletedKeys.has(item.key)
-      && (!query || String(item.name).toLowerCase().includes(query)));
+      && matchesQuery(query, [item.name]));
   }, [sorted, query, deletedKeys]);
 
   // Drop optimistic removals once the directory snapshot reflects them.
@@ -137,7 +138,7 @@ export default function FolderPage({
     const { field, direction } = sortState;
     // In a mixed folder the same columns show type and size for other files.
     const fileField = field === 'imageCount' ? 'kind' : field === 'childCount' ? 'size' : field;
-    const matches = otherFiles.filter(file => !query || file.name.toLowerCase().includes(query));
+    const matches = otherFiles.filter(file => matchesQuery(query, [file.name]));
     return matches.sort(compareWith(fileField, direction));
   }, [otherFiles, query, sortState]);
 
@@ -228,9 +229,10 @@ export default function FolderPage({
   const folders = ready ? snapshot.facts.childDirectoryCount : 0;
   const totalImages = ready ? images.length : 0;
   const otherCount = filteredOtherFiles.length;
+  const noMatches = ready && searching && filtered.length + otherCount === 0;
   const countText = ready
     ? (searching
-      ? `${formatCount(filtered.length + otherCount)} 个结果 · 搜索范围：当前文件夹`
+      ? (noMatches ? null : `${formatCount(filtered.length + otherCount)} 个结果`)
       : (folders > 0
         ? `${formatCount(folders)} 个文件夹${totalImages > 0 ? ` · ${formatCount(totalImages)} 张图片` : ''}${otherCount > 0 ? ` · ${otherCount} 个其他文件` : ''}`
         : `${formatCount(totalImages)} 张照片${otherCount > 0 ? ` · ${otherCount} 个其他文件` : ''}`))
@@ -650,9 +652,16 @@ export default function FolderPage({
           </div>
         ) : null}
         {ready && filtered.length === 0 && !searching && otherCount === 0 ? <div className="folder-state">这个文件夹是空的</div> : null}
-        {ready && filtered.length === 0 && filteredOtherFiles.length === 0 && searching ? (
+        {noMatches && otherFilesLoading ? <div className="folder-state" role="status">正在查找文件…</div> : null}
+        {noMatches && !otherFilesLoading && otherFilesError ? (
+          <div className="folder-state error" role="alert">
+            <div>暂时无法读取文件列表</div>
+            <button className="btn-primary" type="button" onClick={reloadOtherFiles}>重试</button>
+          </div>
+        ) : null}
+        {noMatches && !otherFilesLoading && !otherFilesError ? (
           <div className="folder-state">
-            <div>没有找到「{String(searchQuery || '').trim()}」。</div>
+            <div>没有找到「{searchQuery.trim()}」。</div>
             <button className="btn-primary" type="button" onClick={() => onSearchChange?.('')}>清除搜索</button>
           </div>
         ) : null}

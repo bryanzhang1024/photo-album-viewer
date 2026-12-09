@@ -236,26 +236,23 @@ describe('CosCatalogService', () => {
     expect(remaining).not.toContain('set-multi-coser');
   });
 
-  test('classification searches randomize sets belonging to matching entities', () => {
-    expect(service.listRandomSetIds({ viewKind: 'characters', query: '镜音铃' })).toEqual(['set-ambiguous', 'set-no-look']);
-    expect(service.listRandomSetIds({ viewKind: 'cosers', query: 'Alice' }).sort()).toEqual(['set-multi-coser', 'set-single']);
-    expect(service.listRandomSetIds({ viewKind: 'looks', characterId: 'character:初音未来', query: '兔子洞' })).toEqual(['set-single']);
-    expect(service.listRandomSetIds({ viewKind: 'sets', coserId: SINGLETON_COSERS_ID })).toEqual([]);
-  });
-
-  test.each([
-    { viewKind: 'characters', query: '镜音铃' },
-    { viewKind: 'cosers', query: 'Alice' },
-    { viewKind: 'looks', characterId: 'character:初音未来', query: '兔子洞' }
-  ])('ordered navigation keeps the searched $viewKind membership rather than matching set titles', options => {
-    // This unrelated set mentions every query in its title, but belongs to none
-    // of the searched entities (the ambiguous fixture also has a mixed look).
-    service.sets.get('set-no-look').searchText += ' alice 兔子洞';
-    service.sets.get('set-multi-coser').searchText += ' 镜音铃';
-    const eligible = new Set(service.listRandomSetIds(options));
-    const expected = service.orderedSets({ ...options, query: '', sortBy: 'imageCount', sortDirection: 'desc' })
-      .filter(item => eligible.has(item.id)).map(item => item.id);
-    expect(service.listSetIds({ ...options, sortBy: 'imageCount', sortDirection: 'desc' })).toEqual(expected);
+  test.each(['G44 飞鸟马时', '飞鸟马时 G44', '  ｇ４４　飞鸟马时  '])('unifies lists, location and navigation for %s', async query => {
+    writeSet(rootA, 'g44', metadata({
+      id: 'g44', display_name: '摄影作品', cosers: ['G44'], characters: ['飞鸟马时'],
+      character_aliases: { 飞鸟马时: ['Toki'] }
+    }));
+    writeSet(rootA, 'unrelated', metadata({ id: 'unrelated', cosers: ['G44'] }));
+    await service.buildIndex([{ id: 'root-a', path: rootA }]);
+    const options = { viewKind: 'characters', query, anchorId: 'g44', sortBy: 'imageCount' };
+    expect(service.listSets(options)).toMatchObject({ items: [{ id: 'g44' }], total: 1, anchorIndex: 0 });
+    expect(service.listSetIds(options)).toEqual(['g44']);
+    expect(service.listRandomSetIds(options)).toEqual(['g44']);
+    expect(service.listSets({ ...options, characterId: 'character:镜音铃' }).total).toBe(0);
+    expect(service.listSets({ query: 'G-44 飞鸟马时' }).total).toBe(0);
+    const restored = new CosCatalogService();
+    restored.importSnapshot(service.exportSnapshot(), [{ id: 'root-a', path: rootA, status: 'online' }]);
+    expect(restored.listCharacters({ query: 'ＴＯＫＩ 飞鸟马时' }).items).toMatchObject([{ name: '飞鸟马时' }]);
+    expect(restored.listCosers({ query: 'G44 飞鸟马时' }).total).toBe(0);
   });
 
   test('random candidates are not limited to the first display page', () => {
@@ -448,6 +445,35 @@ describe('人物置顶与署名映射', () => {
     expect(service.listCosers({ groupSingletons: true, likedOnly: true }).items).toHaveLength(1);
     expect(service.listSets({ coserId: SINGLETON_COSERS_ID }).items.map(x => x.id)).not.toContain('other');
   });
+  test('inherits confirmed aliases across a person’s works without lifting the pin filter', () => {
+    const service = catalog();
+    const query = '第十套 樱落酱Ｗ';
+    expect(service.listSets({ query }).total).toBe(0);
+    activate(service);
+    const options = { query, coserId: 'person:sakura' };
+    expect(service.listSetIds(options)).toEqual(['s10']);
+    expect(service.listRandomSetIds(options)).toEqual(['s10']);
+    expect(service.listSets(options).total).toBe(1);
+    expect(service.listCosers({ groupSingletons: true, query: '陌生人' }).total).toBe(1);
+    expect(service.listCosers({ groupSingletons: true, query: '陌生人', likedOnly: true }).total).toBe(0);
+    service.setPersonData(null);
+    expect(service.listSets({ query }).total).toBe(0);
+    expect(service.listCosers({ query: '陌生人', likedOnly: true }).total).toBe(0);
+  });
+
+  test('a confirmed alias remains searchable without its source set in the current index', () => {
+    const service = catalog();
+    service.setPersonData({
+      identity: {
+        ...identity,
+        automatic_matches: identity.automatic_matches.map(match => ({ ...match, set_id: 'retired-source-set' }))
+      },
+      likedIds: []
+    });
+    expect(service.listSetIds({ query: '第十套 樱落酱Ｗ' })).toEqual(['s10']);
+    expect(service.listSetIds({ coserId: 'person:sakura' })).not.toContain('s2');
+  });
+
   test('an unconfirmed alias does not merge a set into a canonical person', () => {
     const service = catalog();
     service.setPersonData({
@@ -465,7 +491,7 @@ describe('人物置顶与署名映射', () => {
 test('最近添加分页和换套共用最新 200 套确认入库记录，普通入库排序保留未知日期', () => {
   const service = new CosCatalogService();
   const dated = Array.from({ length: 205 }, (_, i) => ({
-    id: `set-${i}`, displayName: `Set ${i}`, searchText: `set ${i}`, status: 'online', imageCount: 1
+    id: `set-${i}`, displayName: i === 0 ? '早期独有作品' : `Set ${i}`, status: 'online', imageCount: 1
   }));
   service.sets = new Map([...dated, {
     id: 'undated', displayName: 'Undated', searchText: 'undated', status: 'online', imageCount: 1
@@ -477,7 +503,7 @@ test('最近添加分页和换套共用最新 200 套确认入库记录，普通
   expect(service.listSets({ ...recent, limit: 2, offset: 198 })).toMatchObject({
     total: 200, items: [{ id: 'set-6' }, { id: 'set-5' }]
   });
-  expect(service.listSets({ ...recent, query: 'set 0' }).total).toBe(0);
+  expect(service.listSets({ ...recent, query: '早期独有作品' }).total).toBe(0);
   expect(service.listSetIds({ ...recent, query: 'set 204' })).toEqual(['set-204']);
   expect(service.listRandomSetIds({ ...recent, query: 'set 204' })).toEqual(['set-204']);
   expect(service.listSetIds({ sortBy: 'intakeAt', sortDirection: 'desc' }).at(-1)).toBe('undated');

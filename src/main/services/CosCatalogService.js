@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { intakeTimestamp, RECENT_COS_SORT, RECENT_SET_LIMIT } = require('../../common/cosFirstIntake');
+const { interpretQuery, matchesQuery } = require('../../common/search-query');
 const { SUPPORTED_FORMATS } = require('./FileSystemService');
 
 const MIXED_LOOK_ID = 'look:__mixed__';
@@ -36,6 +37,13 @@ function uniqueStrings(value) {
     .filter((item) => typeof item === 'string')
     .map((item) => item.trim())
     .filter(Boolean))];
+}
+
+// Only consume explicit aliases attached to a character named in the metadata.
+function characterAliases(value, names) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(names.filter(name => Object.hasOwn(value, name))
+    .map(name => [name, uniqueStrings(value[name])]).filter(([, aliases]) => aliases.length));
 }
 
 function makeEntityId(kind, name) {
@@ -174,6 +182,7 @@ class CosCatalogService {
     this.setIdsByAlbumPath = new Map();
     this.errors = [];
     this.characterSets = new Map();
+    this.characterAliases = new Map();
     this.coserSets = new Map();
     this.characterLookSets = new Map();
     this.personGroupsCache = null;
@@ -264,6 +273,7 @@ class CosCatalogService {
       const mediaDate = media.length ? await this.readMediaDate(media[0].absolutePath) : 0;
       const metadataAddedAt = intakeTimestamp(metadata.added_at);
 
+      const characters = uniqueStrings(metadata.characters);
       return {
         id: metadata.id.trim(),
         displayName: typeof metadata.display_name === 'string' && metadata.display_name.trim()
@@ -272,7 +282,8 @@ class CosCatalogService {
         originalName: typeof metadata.original_name === 'string' ? metadata.original_name : '',
         kinds: [root.kind],
         cosers: uniqueStrings(metadata.cosers),
-        characters: uniqueStrings(metadata.characters),
+        characters,
+        characterAliases: characterAliases(metadata.character_aliases, characters),
         looks: uniqueStrings(metadata.looks),
         works: uniqueStrings(metadata.works),
         themes: uniqueStrings(metadata.themes),
@@ -373,21 +384,17 @@ class CosCatalogService {
       }
       existing.locations.push(...record.locations);
       existing.kinds = uniqueStrings([...existing.kinds, ...record.kinds]);
+      for (const [name, aliases] of Object.entries(record.characterAliases || {})) {
+        if (!existing.characters.includes(name)) continue;
+        const merged = new Set([...(existing.characterAliases?.[name] || []), ...aliases]);
+        existing.characterAliases = { ...existing.characterAliases, [name]: [...merged] };
+        for (const alias of aliases) this.addToSetMap(this.characterAliases, name, alias);
+      }
       this.selectLocation(existing);
       return;
     }
     this.selectLocation(record);
 
-    record.searchText = [
-      record.displayName,
-      record.originalName,
-      ...record.cosers,
-      ...record.characters,
-      ...record.looks,
-      ...record.works,
-      ...record.themes,
-      record.type
-    ].join('\n').toLocaleLowerCase();
     this.sets.set(record.id, record);
     this.addRecordToIndexes(record);
   }
@@ -396,6 +403,7 @@ class CosCatalogService {
     this.personGroupsCache = null;
     record.characters.forEach((character) => {
       this.addToSetMap(this.characterSets, character, record.id);
+      for (const alias of record.characterAliases?.[character] || []) this.addToSetMap(this.characterAliases, character, alias);
       const lookMap = this.ensureMap(this.characterLookSets, character);
       this.lookIdsForRecord(record).forEach((lookId) => this.addToSetMap(lookMap, lookId, record.id));
     });
@@ -430,6 +438,7 @@ class CosCatalogService {
     const selected = preferredLocation(locations);
     return {
       ...this.toSetDto(record, selected),
+      ...(Object.keys(record.characterAliases || {}).length ? { characterAliases: record.characterAliases } : {}),
       mediaDate: record.mediaDate || 0,
       metadataAddedAt: record.metadataAddedAt ?? null,
       locations: locations.map(location => ({ ...toLocationDto(location),
@@ -484,6 +493,7 @@ class CosCatalogService {
         return [{ locationId: location.locationId || makeLocationId(rootId, relativePath), rootId,
           relativePath, albumPath, status, media }];
       });
+      const characters = uniqueStrings(cached.characters);
       const record = {
         id: cached.id,
         displayName: cached.displayName || locations[0]?.relativePath || cached.id,
@@ -493,7 +503,8 @@ class CosCatalogService {
           return root?.kind || (path.basename(root?.path || '').startsWith('400') ? 'collections' : 'sets');
         }),
         cosers: uniqueStrings(cached.cosers),
-        characters: uniqueStrings(cached.characters),
+        characters,
+        characterAliases: characterAliases(cached.characterAliases, characters),
         looks: uniqueStrings(cached.looks),
         works: uniqueStrings(cached.works),
         themes: uniqueStrings(cached.themes),
@@ -523,7 +534,9 @@ class CosCatalogService {
     for (const match of data?.identity?.automatic_matches || []) {
       if (match.status !== 'confirmed') continue;
       aliases.set(`${match.set_id}\0${match.original_alias}`, {
-        person_id: match.person_id || makeEntityId('coser', match.canonical_name), canonical_name: match.canonical_name
+        person_id: match.person_id || makeEntityId('coser', match.canonical_name),
+        canonical_name: match.canonical_name,
+        original_alias: match.original_alias
       });
     }
     this.clearSetListCache();
@@ -536,6 +549,7 @@ class CosCatalogService {
   personGroups() {
     if (this.personGroupsCache) return this.personGroupsCache;
     const groups = new Map();
+    const peopleBySet = new Map();
     for (const record of this.sets.values()) {
       for (const credit of record.cosers.length ? record.cosers : [UNKNOWN_COSER_ID]) {
         const person = this.personAliases?.get(`${record.id}\0${credit}`) || this.personByName?.get(credit);
@@ -543,8 +557,14 @@ class CosCatalogService {
         if (!groups.has(id)) groups.set(id, { id, name: person?.canonical_name || (credit === UNKNOWN_COSER_ID ? '未署名' : credit), setIds: new Set(), aliases: new Set() });
         groups.get(id).setIds.add(record.id);
         groups.get(id).aliases.add(credit);
+        if (id !== UNKNOWN_COSER_ID) this.addToSetMap(peopleBySet, record.id, groups.get(id));
       }
     }
+    // Confirmed aliases remain known even if the work that supplied one leaves this index.
+    for (const { person_id, original_alias } of this.personAliases?.values() || []) {
+      groups.get(person_id)?.aliases.add(original_alias);
+    }
+    this.peopleBySet = peopleBySet;
     this.personGroupsCache = groups;
     return groups;
   }
@@ -552,15 +572,15 @@ class CosCatalogService {
   isPersonLiked(id) { return (this.personData?.likedIds || []).includes(id); }
 
   listPeople(options = {}) {
-    const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
+    const query = interpretQuery(options.query);
     const singletonIds = new Set();
     let singletonCount = 0;
     const items = [];
     for (const g of this.personGroups().values()) {
       const liked = this.isPersonLiked(g.id);
       if (options.likedOnly && !liked) continue;
-      if (query && ![g.name, ...g.aliases].some(n => n.toLocaleLowerCase().includes(query))) continue;
-      if (options.groupSingletons && !query && !liked && g.id !== UNKNOWN_COSER_ID && g.setIds.size === 1) {
+      if (!matchesQuery(query, [g.name, ...g.aliases])) continue;
+      if (options.groupSingletons && !query.key && !liked && g.id !== UNKNOWN_COSER_ID && g.setIds.size === 1) {
         singletonCount += 1;
         for (const id of g.setIds) singletonIds.add(id);
       } else items.push({ id: g.id, name: g.name, liked, setCount: g.setIds.size, coverMediaId: this.firstCover(g.setIds) });
@@ -572,17 +592,19 @@ class CosCatalogService {
   }
 
   listCharacters(options = {}) {
+    const query = interpretQuery(options.query);
     const items = [...this.characterSets.entries()]
+      .filter(([name]) => matchesQuery(query, [name, ...(this.characterAliases.get(name) || [])]))
       .map(([name, setIds]) => this.makeEntityCard('character', name, setIds))
-      .filter((item) => this.matchesEntityQuery(item, options.query))
       .sort((left, right) => naturalCompare(left.name, right.name));
     return paginate(items, options);
   }
 
   listCosers(options = {}) {
     if (this.personData) return this.listPeople(options);
-    const query = typeof options.query === 'string' ? options.query.trim() : '';
-    const shouldGroupSingletons = options.groupSingletons === true && !query;
+    if (options.likedOnly) return { ...paginate([], options), likedCount: 0 };
+    const query = interpretQuery(options.query);
+    const shouldGroupSingletons = options.groupSingletons === true && !query.key;
     const singletonEntries = shouldGroupSingletons
       ? [...this.coserSets.entries()].filter(([key, setIds]) => (
         key !== UNKNOWN_COSER_ID && setIds.size === 1
@@ -607,7 +629,7 @@ class CosCatalogService {
         setCount: singletonSetIds.size,
         coverMediaId: this.firstCover(singletonSetIds)
       }] : [])
-      .filter((item) => this.matchesEntityQuery(item, query))
+      .filter((item) => matchesQuery(query, [item.name]))
       .sort((left, right) => {
         const rank = (item) => (
           item.id === SINGLETON_COSERS_ID ? 0 : item.id === UNKNOWN_COSER_ID ? 1 : 2
@@ -619,6 +641,7 @@ class CosCatalogService {
 
   listLooks(options = {}) {
     const character = entityName(options.characterId, 'character');
+    const query = interpretQuery(options.query);
     const lookMap = character ? this.characterLookSets.get(character) : null;
     if (!lookMap) return paginate([], options);
 
@@ -629,7 +652,7 @@ class CosCatalogService {
         setCount: setIds.size,
         coverMediaId: this.firstCover(setIds)
       }))
-      .filter((item) => this.matchesEntityQuery(item, options.query))
+      .filter((item) => matchesQuery(query, [item.name]))
       .sort((left, right) => {
         const leftRank = left.id === MIXED_LOOK_ID ? 0 : left.id === UNSPECIFIED_LOOK_ID ? 2 : 1;
         const rightRank = right.id === MIXED_LOOK_ID ? 0 : right.id === UNSPECIFIED_LOOK_ID ? 2 : 1;
@@ -638,7 +661,7 @@ class CosCatalogService {
     return paginate(items, options);
   }
 
-  matchingSets(options = {}) {
+  matchingSets(options = {}, query = interpretQuery(options.query)) {
     let candidates = [...this.sets.values()];
     if (options.kind) candidates = candidates.filter(r => r.kinds.includes(options.kind));
     if (options.type) candidates = candidates.filter(r => r.type === options.type);
@@ -649,42 +672,56 @@ class CosCatalogService {
       ? UNKNOWN_COSER_ID
       : entityName(options.coserId, 'coser');
 
-    if (character) {
-      const ids = this.characterSets.get(character) || new Set();
-      candidates = candidates.filter((record) => ids.has(record.id));
+    if (options.characterId) {
+      const ids = this.characterSets.get(character);
+      candidates = candidates.filter(record => ids?.has(record.id));
     }
     if (options.lookId) {
       if (!character) return [];
       const ids = this.characterLookSets.get(character)?.get(options.lookId) || new Set();
       candidates = candidates.filter((record) => ids.has(record.id));
     }
-    if (isSingletonGroup) {
-      const ids = new Set();
-      this.coserSets.forEach((setIds, key) => {
-        if (key !== UNKNOWN_COSER_ID && setIds.size === 1) {
-          setIds.forEach((setId) => ids.add(setId));
+    if (options.coserId) {
+      let ids;
+      if (this.personData) {
+        const groups = this.personGroups();
+        if (isSingletonGroup) {
+          ids = this.singletonSets([...groups.values()].filter(group => !this.isPersonLiked(group.id))
+            .map(group => [group.id, group.setIds]));
+        } else {
+          ids = groups.get(options.coserId)?.setIds;
+          if (!ids && coser) {
+            const legacy = [...groups.values()].filter(group => group.name === coser || group.aliases.has(coser));
+            if (legacy.length === 1) ids = legacy[0].setIds;
+          }
         }
-      });
-      candidates = candidates.filter((record) => ids.has(record.id));
-    } else if (coser) {
-      const ids = this.coserSets.get(coser) || new Set();
-      candidates = candidates.filter((record) => ids.has(record.id));
+      } else {
+        ids = isSingletonGroup ? this.singletonSets(this.coserSets) : this.coserSets.get(coser);
+      }
+      candidates = candidates.filter(record => ids?.has(record.id));
     }
 
-    if (this.personData && options.coserId) {
-      let ids;
-      if (isSingletonGroup) {
-        ids = new Set();
-        for (const g of this.personGroups().values()) if (!this.isPersonLiked(g.id) && g.id !== UNKNOWN_COSER_ID && g.setIds.size === 1) for (const id of g.setIds) ids.add(id);
-      } else {
-        const group = this.personGroups().get(options.coserId) || [...this.personGroups().values()].find(g => g.name === coser || g.aliases.has(coser));
-        ids = group?.setIds || new Set();
-      }
-      // Reapply physical/type/character filters while replacing the old name-based person filter.
-      candidates = this.matchingSets({ ...options, coserId: null, query: '' }).filter(r => ids.has(r.id));
-    }
-    const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
-    return candidates.filter((record) => !query || record.searchText.includes(query));
+    return this.searchSets(candidates, query);
+  }
+
+  singletonSets(entries) {
+    return new Set([...entries].filter(([id, ids]) => id !== UNKNOWN_COSER_ID && ids.size === 1)
+      .flatMap(([, ids]) => [...ids]));
+  }
+
+  searchSets(records, query) {
+    if (!query.key) return records;
+    if (this.personData) this.personGroups();
+    return records.filter(record => {
+      const people = this.personData ? this.peopleBySet.get(record.id) || [] : [];
+      return matchesQuery(query, [
+        record.displayName, record.originalName,
+        ...(record.cosers || []), ...(record.characters || []), ...(record.looks || []),
+        ...(record.works || []), ...(record.themes || []),
+        ...(record.characters || []).flatMap(name => [...(this.characterAliases.get(name) || [])]),
+        ...[...people].flatMap(person => [person.name, ...person.aliases])
+      ]);
+    });
   }
 
   orderedSets(options = {}, candidates = this.matchingSets(options)) {
@@ -718,22 +755,23 @@ class CosCatalogService {
 
   displayedSets(options) {
     // The cache is scoped to the current index and person data; pagination isn't part of the key.
-    const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
+    const query = interpretQuery(options.query);
     const filters = [options.kind, options.type, options.theme, options.characterId, options.lookId, options.coserId];
     const recent = options.viewKind === 'recent';
-    const keyParts = recent ? ['recent', query] : [query, ...filters, options.sortBy, options.sortDirection];
-    const key = keyParts.every(value => value == null || typeof value === 'string')
+    const keyParts = [recent, query.key, ...filters, ...(recent ? [] : [options.sortBy, options.sortDirection])];
+    const key = keyParts.slice(1).every(value => value == null || typeof value === 'string')
       ? JSON.stringify(keyParts)
       : null;
     let records = this.setListCache.get(key);
     if (records) {
       this.setListCache.delete(key);
-    } else if (recent && query) {
-      records = this.displayedSets({ viewKind: 'recent' }).filter(record => record.searchText.includes(query));
+    } else if (recent && query.key) {
+      // Search inside the recent window, not a new window of the most recent matches.
+      records = this.searchSets(this.displayedSets({ ...options, query: '' }), query);
     } else if (recent) {
-      records = this.orderedSets(RECENT_COS_SORT).slice(0, RECENT_SET_LIMIT);
+      records = this.orderedSets(RECENT_COS_SORT, this.matchingSets(options, query)).slice(0, RECENT_SET_LIMIT);
     } else {
-      records = this.orderedSets(options);
+      records = this.orderedSets(options, this.matchingSets(options, query));
     }
     if (key !== null) {
       this.setListCache.set(key, records);
@@ -746,55 +784,21 @@ class CosCatalogService {
   }
 
   listSets(options = {}) {
-    const page = paginate(this.displayedSets(options), options);
+    const records = this.displayedSets(options);
+    const page = paginate(records, options);
     page.items = page.items.map(record => this.toSetDto(record));
+    if (typeof options.anchorId === 'string') page.anchorIndex = records.findIndex(record => record.id === options.anchorId);
     return page;
   }
 
   listSetIds(options = {}) {
-    // Navigation skips unavailable sets; return anchors use the complete displayed order.
-    const records = options.viewKind === 'recent'
-      ? this.displayedSets(options)
-      : this.orderedSets(options, this.matchingNavigationSets(options));
-    return records.filter(record => options.includeUnavailable === true
+    // The displayed sequence also contains unavailable cards; navigation skips them.
+    return this.displayedSets(options).filter(record => options.includeUnavailable === true
       || record.status === 'online' && record.imageCount > 0).map(record => record.id);
   }
 
-  matchingNavigationSets(options = {}) {
-    const classification = ['characters', 'cosers', 'looks'].includes(options.viewKind);
-    let allowedIds = null;
-    if (classification && options.query?.trim()) {
-      const all = { ...options, limit: Number.MAX_SAFE_INTEGER, offset: 0 };
-      let entities;
-      let index;
-      if (options.viewKind === 'characters') {
-        entities = this.listCharacters(all).items;
-        index = this.characterSets;
-      } else if (options.viewKind === 'cosers') {
-        entities = this.listCosers(all).items;
-        index = this.coserSets;
-      } else {
-        entities = this.listLooks(all).items;
-        index = this.characterLookSets.get(entityName(options.characterId, 'character'));
-      }
-      allowedIds = new Set();
-      for (const item of entities) {
-        const key = options.viewKind === 'looks' || item.id === UNKNOWN_COSER_ID
-          ? item.id : entityName(item.id, options.viewKind === 'characters' ? 'character' : 'coser');
-        const ids = options.viewKind === 'cosers' && this.personData ? this.personGroups().get(item.id)?.setIds : index?.get(key);
-        for (const id of ids || []) allowedIds.add(id);
-      }
-    }
-    return this.matchingSets({ ...options, query: classification ? '' : options.query })
-      .filter(record => !allowedIds || allowedIds.has(record.id));
-  }
-
   listRandomSetIds(options = {}) {
-    if (options.viewKind === 'recent') return this.listSetIds({ ...options, includeUnavailable: false }).sort();
-    return this.matchingNavigationSets(options)
-      .filter(record => record.status === 'online' && record.imageCount > 0)
-      .map(record => record.id)
-      .sort();
+    return this.listSetIds({ ...options, includeUnavailable: false }).sort();
   }
 
   makeEntityCard(kind, name, setIds, explicitId = null) {
@@ -812,11 +816,6 @@ class CosCatalogService {
       if (coverMediaId) return coverMediaId;
     }
     return null;
-  }
-
-  matchesEntityQuery(item, query) {
-    if (typeof query !== 'string' || !query.trim()) return true;
-    return item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   }
 
   getSet(setId, locationId) {

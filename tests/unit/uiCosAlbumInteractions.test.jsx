@@ -352,3 +352,41 @@ test('Cos 查看器翻页失败不把错误塞到底层网格，重试后继续�
   expect(await viewer.findByAltText('121.jpg')).toBeInTheDocument();
   expect(viewer.queryByRole('alert')).not.toBeInTheDocument();
 });
+
+test('套内改词不解绑副本，查看器只翻匹配照片并回到最后一张', async () => {
+  const photos = makeImages(5);
+  const matching = [photos[0], photos[3]];
+  let finishOld;
+  const api = {
+    platform: 'darwin',
+    invoke: jest.fn(async (channel, _, options) => {
+      if (channel === 'cos-get-set') return { id: 'set-a', displayName: '测试套图' };
+      if (channel !== 'cos-get-set-images') return null;
+      if (options.searchQuery === '旧词') return new Promise(resolve => { finishOld = resolve; });
+      const images = options.searchQuery ? matching : photos;
+      return { images, totalCount: images.length, locationId: 'bound-copy' };
+    })
+  };
+  window.electronAPI = api;
+  const view = render(<CosSetAlbumPage setId="set-a" />);
+  await screen.findByText('2.jpg');
+  const header = screen.getByRole('combobox', { name: '排序' });
+  view.rerender(<CosSetAlbumPage setId="set-a" searchQuery="旧词" />);
+  await waitFor(() => expect(finishOld).toBeDefined());
+  view.rerender(<CosSetAlbumPage setId="set-a" searchQuery="jpg 选中" />);
+  await screen.findByText('1.jpg');
+  await act(async () => finishOld({ images: [photos[1]], totalCount: 1, locationId: 'stale-copy' }));
+  expect(screen.getByRole('combobox', { name: '排序' })).toBe(header);
+  expect(screen.queryByText('2.jpg')).not.toBeInTheDocument();
+  expect(api.invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-a', expect.objectContaining({
+    locationId: 'bound-copy', searchQuery: 'jpg 选中'
+  }));
+
+  fireEvent.click(screen.getByText('1.jpg'));
+  const viewer = await screen.findByRole('dialog', { name: '大图查看器' });
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  expect(within(viewer).getByAltText('4.jpg')).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByText('4.jpg').closest('.grid-card')).toHaveClass('selected');
+});

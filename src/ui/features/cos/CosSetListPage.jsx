@@ -36,7 +36,7 @@ const SORT_FIELDS = [
 
 /** 套图列表：按角色 / 按署名 / 全部作品三种入口共用。 */
 export default function CosSetListPage({
-  viewKind = 'all', recentOnly = false, entity, onOpenSet, onNavigate, searchQuery = ''
+  viewKind = 'all', recentOnly = false, entity, onOpenSet, onNavigate, searchQuery = '', onSearchAllWorks
 }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
@@ -63,6 +63,8 @@ export default function CosSetListPage({
   const { items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
   const library = useCosLibrary({
     reload, hasContent: items.length > 0, loading, listError: error,
+    emptyAction: recentOnly && searchQuery && onSearchAllWorks
+      ? <button type="button" className="btn-primary" onClick={onSearchAllWorks}>在全部作品中搜索</button> : null,
     noResults: searchQuery ? `没有找到「${searchQuery}」` : recentOnly ? '暂无添加记录' : '还没有套图'
   });
   const [revealError, setRevealError] = useState('');
@@ -78,6 +80,7 @@ export default function CosSetListPage({
 
   const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
+    scopeKey: JSON.stringify(options),
     onOpen: (card) => openSet(card)
   });
 

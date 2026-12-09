@@ -112,3 +112,21 @@ test('two same-render triggers reuse the in-flight request without duplicating a
   expect(result.current.items).toEqual(all);
   expect(fetcher.mock.calls.map(([options]) => options.offset)).toEqual([0, 60, 120]);
 });
+
+test('a late card location cannot resize or replace a newer search', async () => {
+  let finishLocation;
+  const oldMemory = { grid: { count: 60 }, returnCard: { id: 'old-card' } };
+  const fetcher = jest.fn(options => options.anchorId
+    ? new Promise(resolve => { finishLocation = resolve; })
+    : Promise.resolve({ items: [{ id: 'new' }], total: 1 }));
+  const { result, rerender } = renderHook(
+    ({ query, memory }) => useCosPagedList(fetcher, { query }, memory),
+    { initialProps: { query: 'old', memory: oldMemory } }
+  );
+  expect(fetcher).toHaveBeenCalledWith({ query: 'old', anchorId: 'old-card', offset: 0, limit: 60 });
+  rerender({ query: 'new', memory: null });
+  await waitFor(() => expect(result.current.items).toEqual([{ id: 'new' }]));
+  await act(async () => finishLocation({ items: [{ id: 'old' }], total: 150, anchorIndex: 100 }));
+  expect(result.current.items).toEqual([{ id: 'new' }]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});

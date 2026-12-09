@@ -170,7 +170,7 @@ describe('App · Esc 分层（按页面层级，B 方案）', () => {
     await waitFor(() => expect(rootsPage()).toBeTruthy());
   });
 
-  test('搜索框有字时 Esc 只清空并失焦，再按一次才退层', async () => {
+  test('搜索框有字时 Esc 保留词并失焦，再按一次才退层', async () => {
     await renderApp();
     await enterSourceRoot();
     await waitFor(() => expect(firstGridCard()).toBeTruthy());
@@ -179,9 +179,10 @@ describe('App · Esc 分层（按页面层级，B 方案）', () => {
     await userEvent.click(input);
     await userEvent.type(input, '流萤');
     expect(input).toHaveValue('流萤');
+    await screen.findByText('没有找到「流萤」。');
 
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(input).toHaveValue(''));
+    expect(input).toHaveValue('流萤');
     expect(breadcrumbText()).toContain('A-库');
     expect(document.activeElement).not.toBe(input);
 
@@ -284,7 +285,7 @@ describe('App · Esc 分层（按页面层级，B 方案）', () => {
 });
 
 
-test('画布上按 Esc 先清搜索，回父级复用已有历史项', async () => {
+test('画布上按 Esc 直接回父级并复用已有历史项', async () => {
   window.innerWidth = 1440;
   window.localStorage.clear();
   window.sessionStorage.clear();
@@ -294,9 +295,6 @@ test('画布上按 Esc 先清搜索，回父级复用已有历史项', async () 
   const input = screen.getByPlaceholderText('搜索这个文件夹');
   await userEvent.type(input, 'b.jpg');
   input.blur();
-  fireEvent.keyDown(document.body, { key: 'Escape' });
-  expect(input).toHaveValue('');
-  expect(breadcrumbText()).toContain('a-文件夹');
   fireEvent.keyDown(document.body, { key: 'Escape' });
   expect(breadcrumbText()).not.toContain('a-文件夹');
   fireEvent.keyDown(document.body, { key: '[', metaKey: true });

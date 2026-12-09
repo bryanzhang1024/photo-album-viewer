@@ -1,20 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { handleSelectionKey, useIgnoreSelectionKey } from '../../hooks/selectionKeys';
 import { adjacentSetStep, isPlainKey } from '../../hooks/interactionKeys';
 
 /** Keep keyboard selection independent of the click-to-open gesture and mounted rows. */
 export default function useGridSelection({
-  items = [], onOpen, onPreview, switchSet, onRandom, onNavigate, enabled = true
+  items = [], onOpen, onPreview, switchSet, onRandom, onNavigate, enabled = true, scopeKey
 }) {
   const ignoreSelectionKey = useIgnoreSelectionKey();
   const [selectedKey, setSelectedKey] = useState('');
   const [columns, setColumns] = useState(1);
   const [scrollRequest, setScrollRequest] = useState(null);
   const keys = useMemo(() => items.map((item) => item.key), [items]);
-  const select = (key, index) => {
+  const select = (key, index, preserveIfVisible = false) => {
     setSelectedKey(key);
-    setScrollRequest({ index, align: 'nearest' });
+    setScrollRequest({ index, align: 'nearest', preserveIfVisible });
   };
+
+  useLayoutEffect(() => {
+    setSelectedKey('');
+    setScrollRequest(null);
+  }, [scopeKey]);
 
   useEffect(() => {
     if (selectedKey && !keys.includes(selectedKey)) setSelectedKey('');

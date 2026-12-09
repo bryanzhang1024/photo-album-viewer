@@ -5,7 +5,7 @@ export const SHORTCUTS = {
   back: { keys: '⌘[', label: '后退' },
   forward: { keys: '⌘]', label: '前进' },
   up: { keys: '⌘↑', label: '上一级' },
-  escapeBack: { keys: 'Esc', label: '先清搜索，再回上一层' },
+  escapeBack: { keys: 'Esc', label: '搜索框退出编辑；内容区回上一层（顶层清搜索）' },
   search: { keys: '⌘F', label: '搜索' },
   gridView: { keys: '⌘1', label: '网格' },
   listView: { keys: '⌘2', label: '列表' },

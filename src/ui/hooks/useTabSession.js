@@ -58,6 +58,7 @@ export default function useTabSession({ ephemeral, initialLocation }) {
     });
   };
   const setSearchQuery = query => rememberQuery(pageKey, query);
+  const setLocationQuery = (target, query) => rememberQuery(JSON.stringify([activeTabId, pageIdentity(target)]), query);
   const memoryKey = JSON.stringify([pageKey, searchQuery]);
   // An empty result never captures an anchor; only retain memory once it changes.
   const scrollMemory = useMemo(() => {
@@ -112,7 +113,7 @@ export default function useTabSession({ ephemeral, initialLocation }) {
     return serializeSession.current(tabs, activeIndex, pageQueries, scrollMemories.current, dirtyTabs.current, preferences.current);
   };
 
-  const restoreCosList = (list, visit, options) => {
+  const restoreCosList = (list, visit, options, cardId) => {
     const pageKey = JSON.stringify([activeTabId, pageIdentity(list)]);
     const query = visit.query || '';
     rememberQuery(pageKey, query);
@@ -128,7 +129,11 @@ export default function useTabSession({ ephemeral, initialLocation }) {
       const variant = cosListVariant(options);
       if (visit.grid || memory?.variants?.[variant]) {
         const variants = { ...memory?.variants };
-        if (visit.grid) variants[variant] = { ...variants[variant], grid: visit.grid };
+        if (visit.grid) {
+          variants[variant] = {
+            ...variants[variant], grid: visit.grid, returnCard: cardId ? { id: cardId, index: visit.cardIndex } : null
+          };
+        }
         else delete variants[variant];
         scrollMemories.current.set(key, { tabId: activeTabId, ...memory, variants });
         limitScrollMemories(scrollMemories.current, activeTabId);
@@ -194,7 +199,7 @@ export default function useTabSession({ ephemeral, initialLocation }) {
 
   return {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
-    searchQuery, setSearchQuery, memoryKey, scrollMemory, pagePreferences,
+    searchQuery, setSearchQuery, setLocationQuery, pageKey, scrollMemory, pagePreferences,
     saveTabGroup, restoreTabGroup, restoreCosList, sessionWriteFailed
   };
 }

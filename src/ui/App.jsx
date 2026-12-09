@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Toolbar from './shell/Toolbar';
-import { GridIcon, ListIcon, SearchIcon } from './icons';
+import { CloseIcon, GridIcon, ListIcon, SearchIcon } from './icons';
 import TabBar from './shell/TabBar';
 import Sidebar from './shell/Sidebar';
 import Menu from './components/Menu';
 import useBreakpoint, { isNarrowBreakpoint } from './hooks/useBreakpoint';
 import useSettings from './hooks/useSettings';
+import useSearchDraft from './hooks/useSearchDraft';
 import useTabSession, { createTab } from './hooks/useTabSession';
 import { PagePreferencesContext, ScrollMemoryContext } from './hooks/useScrollMemory';
 import {
@@ -90,7 +91,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const [favoritesViewOverride, setFavoritesViewOverride] = useState(getFavoritesView);
   const {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
-    searchQuery, setSearchQuery, memoryKey, scrollMemory, pagePreferences,
+    searchQuery, setSearchQuery, setLocationQuery, pageKey, scrollMemory, pagePreferences,
     saveTabGroup: saveGroupSnapshot, restoreTabGroup: restoreGroupSnapshot, restoreCosList, sessionWriteFailed
   } = useTabSession(startup);
   const navigationScope = useRef(null);
@@ -126,6 +127,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const [pageCapabilities, setPageCapabilities] = useState(null);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef(null);
+  const search = useSearchDraft(location, activeTabId, searchQuery, setSearchQuery, Boolean(topLayer));
   const breakpoint = useBreakpoint();
   const settings = useSettings();
   const favoritesViewMode = favoritesViewOverride || settings.defaultViewMode;
@@ -199,7 +201,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   useEffect(() => {
     setSearchExpanded(false);
-  }, [location]);
+  }, [location, activeTabId]);
 
   const changeViewMode = (mode) => {
     setViewMode(mode);
@@ -271,6 +273,12 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const jumpToHistoryIndex = (index) => {
     const target = Math.max(0, Math.min(activeTab.history.length - 1, index));
     if (target === activeTab.historyIndex) return;
+    const origin = location.kind === 'cos-set' ? location.origin : null;
+    const visit = origin?.visit;
+    if (visit && !visit.external && target === visit.index
+      && origin.list?.kind === 'cos-sets' && sameLocation(activeTab.history[target], origin.list)) {
+      restoreCosList(origin.list, visit, location.options, origin.cardId);
+    }
     invalidateNavigation();
     setTabs(prev => prev.map(tab => tab.id === activeTabId ? { ...tab, historyIndex: target } : tab));
   };
@@ -479,23 +487,20 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   };
 
   const focusSearchInput = () => {
-    const tryFocus = () => {
-      const input = searchInputRef.current?.querySelector?.('input')
-        || searchInputRef.current
-        || document.querySelector('.cos-search input')
-        || document.querySelector('input[type="search"]');
-      if (input) {
-        input.focus();
-        if (typeof input.select === 'function') input.select();
-        return true;
-      }
-      return false;
+    const focus = () => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
     };
-    if (tryFocus()) return;
-    setSearchExpanded(true);
-    requestAnimationFrame(() => {
-      tryFocus();
-    });
+    if (searchInputRef.current) focus();
+    else {
+      setSearchExpanded(true);
+      requestAnimationFrame(focus);
+    }
+  };
+  const searchAllWorks = () => {
+    const target = { kind: 'cos-sets', viewKind: 'all' };
+    setLocationQuery(target, searchQuery);
+    navigate(target);
   };
   // Pre-Phase 2 sessions did not record the origin of Cos albums opened from favorites.
   let cosOrigin = location.origin;
@@ -518,7 +523,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       const visit = cosOrigin?.visit;
       if (visit) {
         index = !visit.external && visit.index < historyIndex ? visit.index : -1;
-        if (up.kind === 'cos-sets') restoreCosList(up, visit, location.options);
+        if (up.kind === 'cos-sets' && !sameLocation(history[index], up)) {
+          restoreCosList(up, visit, location.options, cosOrigin.cardId);
+        }
       } else {
         // Older albums had no visit reference; consecutive album entries are peers, not parents.
         while (index >= 0 && history[index].kind === 'cos-set') index -= 1;
@@ -530,7 +537,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const navigateAncestor = target => sameLocation(up, target) ? goUp() : navigate(target);
 
   const openCosSet = (set, options, navigateOptions) => {
-    window.dispatchEvent(new Event('pav:capture-scroll'));
+    const anchor = { cardId: set.id };
+    window.dispatchEvent(new CustomEvent('pav:capture-scroll', { detail: anchor }));
     const { viewKind = 'all', entity, recentOnly } = location;
     const list = { kind: 'cos-sets', viewKind, ...(entity ? { entity } : {}), ...(recentOnly ? { recentOnly } : {}) };
     navigate({
@@ -545,6 +553,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         visit: {
           index: activeTab.historyIndex,
           query: searchQuery,
+          cardIndex: anchor.index,
           grid: scrollMemory.variants?.[cosListVariant(options)]?.grid || null
         }
       }
@@ -569,7 +578,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       const next = (index + step + tabs.length) % tabs.length;
       selectTab(tabs[next].id);
     };
-    if (isHandledKey(event)) return;
+    if (isHandledKey(event) || (search.composing.current && event.target === searchInputRef.current)) return;
     const key = event.key.toLowerCase();
     const command = (event.metaKey || event.ctrlKey) && !event.altKey;
     if (command && (key === 'w' || (key === ',' && !event.shiftKey))) {
@@ -595,16 +604,25 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     }
 
     if (escape) {
-      if (searchQuery && up?.kind !== 'favorites') {
+      if (isEditable(event.target) || isEditable(document.activeElement)) {
         event.preventDefault();
-        setSearchQuery('');
+        if (document.activeElement === searchInputRef.current) search.stopEditing();
+        document.activeElement?.blur();
         setSearchExpanded(false);
-        if (isEditable(event.target)) event.target.blur();
       } else if (up) {
         event.preventDefault();
-        if (isEditable(event.target)) event.target.blur();
         goUp();
+      } else if (search.draft || searchQuery) {
+        event.preventDefault();
+        search.clear();
+        setSearchExpanded(false);
       }
+      return;
+    }
+
+    if (command && !event.shiftKey && key === 'f' && searchable) {
+      event.preventDefault();
+      if (!event.repeat) commandHandler.current({ command: 'focus-search' });
       return;
     }
 
@@ -625,18 +643,12 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       }
       return;
     }
-    if (key === '[') {
+    if (key === '[' || key === ']') {
       event.preventDefault();
-      commandHandler.current({ command: 'back' });
-    } else if (key === ']') {
-      event.preventDefault();
-      commandHandler.current({ command: 'forward' });
+      commandHandler.current({ command: key === '[' ? 'back' : 'forward' });
     } else if (key === 'arrowup' && up) {
       event.preventDefault();
       commandHandler.current({ command: 'up' });
-    } else if (key === 'f' && searchable) {
-      event.preventDefault();
-      commandHandler.current({ command: 'focus-search' });
     }
   };
   useEffect(() => {
@@ -770,9 +782,14 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const searchable = searchableKinds.includes(location.kind) && (location.kind !== 'folder' || Boolean(source));
   const refreshable = location.kind === 'roots' || location.kind.startsWith('cos-')
     || (location.kind === 'folder' && Boolean(source));
-  const searchPlaceholder = location.kind === 'folder'
-    ? '搜索这个文件夹'
-    : location.kind === 'cos-set' ? '搜索这个套图' : '搜索名称、角色、作品';
+  const searchPlaceholder = {
+    folder: '搜索这个文件夹',
+    'cos-set': '搜索套内照片文件名',
+    'cos-characters': '搜索角色名称或别名',
+    'cos-cosers': '搜索署名或别名',
+    'cos-sets': location.entity ? '搜索此处的作品'
+      : location.recentOnly ? '搜索最近添加的作品' : '搜索全部作品'
+  }[location.kind];
 
   const isFavorites = location.kind === 'favorites';
   const hasViewToggle = (location.kind === 'folder' && Boolean(source)) || isFavorites;
@@ -915,31 +932,34 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
                   aria-pressed={toolbarViewMode === 'list'} onClick={() => changeToolbarView('list')}><ListIcon /></button>
               </div>
             ) : null}
-            {searchable && ((breakpoint === 'compact' || breakpoint === 'small') && !searchExpanded && !searchQuery ? (
+            {searchable && ((breakpoint === 'compact' || breakpoint === 'small') && !searchExpanded && !search.draft && !searchQuery ? (
               <button
                 className="icon-button"
                 type="button"
                 aria-label="搜索"
-                onClick={() => {
-                  setSearchExpanded(true);
-                  requestAnimationFrame(() => {
-                    searchInputRef.current?.querySelector('input')?.focus();
-                  });
-                }}
+                onClick={focusSearchInput}
               >
                 <SearchIcon />
               </button>
             ) : (
-              <label className="cos-search toolbar-search" ref={searchInputRef}>
+              <div className="cos-search toolbar-search">
                 <SearchIcon />
                 <input
                   type="search"
-                  value={searchQuery}
+                  ref={searchInputRef}
+                  value={search.draft}
                   aria-label={searchPlaceholder}
                   placeholder={searchPlaceholder}
-                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onChange={search.change}
+                  onCompositionStart={search.compositionStart}
+                  onCompositionEnd={search.compositionEnd}
                 />
-              </label>
+                {search.draft ? <button type="button" className="icon-button search-clear"
+                  aria-label="清除当前搜索" title="清除搜索" onClick={() => {
+                    search.clear();
+                    searchInputRef.current?.focus();
+                  }}><CloseIcon /></button> : null}
+              </div>
             ))}
           </>
         ) : null}
@@ -967,7 +987,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           <MenuCapabilitiesContext.Provider value={setPageCapabilities}>
           <CosLibraryProvider enabled={location.kind.startsWith('cos-')}>
           <PagePreferencesContext.Provider value={pagePreferences}>
-          <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
+          <ScrollMemoryContext.Provider key={pageKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
             <FavoritesPage
               viewMode={favoritesViewMode}
@@ -977,6 +997,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             <CosEntityPage
               kind="characters"
               searchQuery={searchQuery}
+              onSearchAllWorks={searchAllWorks}
               onOpenEntity={(entity, navigateOptions) => navigate({
                 kind: 'cos-sets',
                 viewKind: 'characters',
@@ -987,6 +1008,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             <CosEntityPage
               kind="cosers"
               searchQuery={searchQuery}
+              onSearchAllWorks={searchAllWorks}
               onOpenEntity={(entity, navigateOptions) => navigate({
                 kind: 'cos-sets',
                 viewKind: 'cosers',
@@ -1000,6 +1022,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               entity={location.entity}
               onNavigate={navigateAncestor}
               searchQuery={searchQuery}
+              onSearchAllWorks={searchAllWorks}
               onOpenSet={openCosSet}
             />
           ) : location.kind === 'cos-set' ? (
@@ -1013,7 +1036,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               requestNavigation={requestNavigation}
               onNavigate={navigateAncestor}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
               onNavigateSet={(next) => navigate({
                 kind: 'cos-set',
                 setId: next.setId,
@@ -1048,7 +1070,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               }) : undefined}
               onOpenRoots={() => navigate({ kind: 'roots' })}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
+              onSearchChange={search.clear}
               onOpenInNewTab={(target) => navigate({
                 kind: 'folder',
                 sourceId: target.sourceId,

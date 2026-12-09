@@ -214,7 +214,7 @@ test('外部删掉最后一张关闭大图；再新增图片不会自动开大�
   expect(within(dialog()).getByRole('img', { name: photo(1).name })).toBeVisible();
 });
 
-test('焦点在工具栏外时 Esc 优先清搜索；从收藏进 Cos 套图则 Esc 回收藏', async () => {
+test('焦点在工具栏外时 Esc 退层；从收藏进 Cos 套图则 Esc 回收藏', async () => {
   install();
   await openLibrary();
   const search = screen.getByRole('searchbox');
@@ -223,8 +223,8 @@ test('焦点在工具栏外时 Esc 优先清搜索；从收藏进 Cos 套图则 
   screen.getByRole('button', { name: '后退' }).focus();
   expect(search).not.toHaveFocus();
   await act(async () => { key('Escape'); });
-  expect(search).toHaveValue('');
-  expect(screen.getByRole('tab', { name: SOURCE.label })).toHaveAttribute('aria-selected', 'true');
+  expect(search).not.toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '文件夹' })).toHaveAttribute('aria-selected', 'true');
 
   const sidebar = within(screen.getByLabelText('侧栏'));
   fireEvent.click(sidebar.getByRole('button', { name: '我的收藏' }));
