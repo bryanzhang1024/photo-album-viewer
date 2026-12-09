@@ -7,7 +7,7 @@ import App from '../../src/ui/App';
 import ImageViewer from '../../src/ui/components/ImageViewer';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 import RootsPage from '../../src/ui/features/roots/RootsPage';
-import CosHomePage from '../../src/ui/features/cos/CosHomePage';
+import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 
 const SOURCE = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
 
@@ -286,35 +286,6 @@ describe('能力矩阵收尾', () => {
     await waitFor(() => expect(screen.queryByText('1 个位置读不到')).not.toBeInTheDocument());
   });
 
-  test.each([0, 3, 205])('最近添加最多显示 200 套（图库有 %i 套）', async (count) => {
-    const sets = Array.from({ length: count }, (_, index) => ({
-      id: `recent-${index + 1}`, displayName: `最近套图 ${index + 1}`, imageCount: 1
-    }));
-    const calls = installMock((channel, [options]) => {
-      if (channel === 'cos-get-status') return { summary: { setCount: count, imageCount: count, characterCount: 0, coserCount: 0 }, roots: [{ id: 'root', status: 'online' }] };
-      if (channel === 'cos-list-sets') return { items: sets.slice(0, options.limit) };
-      return { items: [] };
-    });
-    const navigate = jest.fn();
-    const { container } = render(<CosHomePage onNavigate={navigate} />);
-    await waitFor(() => expect(calls).toContainEqual([
-      'cos-list-sets', { sortBy: 'firstIntakeAt', sortDirection: 'desc', limit: 200 }
-    ]));
-    await waitFor(() => expect(container.querySelectorAll('.card-grid .grid-card')).toHaveLength(Math.min(count, 200)));
-    if (count === 205) {
-      const cards = container.querySelectorAll('.card-grid .grid-card');
-      expect(cards[0]).toHaveTextContent('最近套图 1');
-      for (const position of [101, 200]) {
-        expect(cards[position - 1]).toHaveTextContent(`最近套图 ${position}`);
-        fireEvent.click(cards[position - 1]);
-        expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({
-          kind: 'cos-set', setId: `recent-${position}`,
-          origin: { viewKind: 'recent' }
-        }));
-      }
-    }
-  });
-
   test('最近添加的封面进入视口才请求，失败后仍可打开套图', async () => {
     const observers = new Map();
     const originalObserver = window.IntersectionObserver;
@@ -333,7 +304,7 @@ describe('能力矩阵收尾', () => {
         return { items: [] };
       });
       const navigate = jest.fn();
-      render(<CosHomePage onNavigate={navigate} />);
+      render(<CosSetListPage recentOnly onOpenSet={navigate} />);
       const card = (await screen.findByText('按需封面的套图')).closest('.grid-card');
       const cover = card.querySelector('.grid-card-cover');
       const request = ['cos-get-media-thumbnail', 'lazy-recent-cover'];
@@ -346,20 +317,19 @@ describe('能力矩阵收尾', () => {
       expect(calls).toContainEqual(request);
       expect(card.querySelector('.thumb-empty')).toBeInTheDocument();
       fireEvent.click(card);
-      expect(navigate).toHaveBeenCalledWith(expect.objectContaining({
-        kind: 'cos-set', setId: 'lazy-recent', origin: { viewKind: 'recent' }
-      }));
+      expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ id: 'lazy-recent' }),
+        expect.objectContaining({ viewKind: 'recent' }));
     } finally {
       window.IntersectionObserver = originalObserver;
     }
   });
 
-  test('R23 Cos 总览显示真实统计与三个入口', async () => {
+  test('图库统计仅在管理详情显示', async () => {
     installMock((channel) => {
       if (channel === 'cos-get-status') {
         return {
           summary: { setCount: 9591, imageCount: 409017, characterCount: 1341, coserCount: 647 },
-          roots: [{ id: 'root:1', label: '300-Cos套图库', path: '/Volumes/1TB/Collection/300-Cos套图库' }],
+          roots: [{ id: 'root:1', label: '300-Cos套图库', status: 'online', path: '/Volumes/1TB/Collection/300-Cos套图库' }],
           indexing: false
         };
       }
@@ -369,11 +339,10 @@ describe('能力矩阵收尾', () => {
       return baseHandler(channel);
     });
 
-    render(<CosHomePage onNavigate={jest.fn()} />);
-    expect((await screen.findAllByText(/9,591 套/)).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/409,017 张图片/).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: /按角色/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /按署名/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /全部作品/ })).toBeInTheDocument();
+    render(<CosSetListPage />);
+    expect(await screen.findByText('还没有套图')).toBeVisible();
+    expect(screen.queryByText(/9,591 套/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '图库状态' }));
+    expect(screen.getByText('9,591 套 · 409,017 张图片')).toBeVisible();
   });
 });

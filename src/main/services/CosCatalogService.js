@@ -716,17 +716,22 @@ class CosCatalogService {
     });
   }
 
-  listSets(options = {}) {
+  displayedSets(options) {
     // The cache is scoped to the current index and person data; pagination isn't part of the key.
     const query = typeof options.query === 'string' ? options.query.trim().toLocaleLowerCase() : '';
     const filters = [options.kind, options.type, options.theme, options.characterId, options.lookId, options.coserId];
-    const keyParts = [query, ...filters, options.sortBy, options.sortDirection];
+    const recent = options.viewKind === 'recent';
+    const keyParts = recent ? ['recent', query] : [query, ...filters, options.sortBy, options.sortDirection];
     const key = keyParts.every(value => value == null || typeof value === 'string')
       ? JSON.stringify(keyParts)
       : null;
     let records = this.setListCache.get(key);
     if (records) {
       this.setListCache.delete(key);
+    } else if (recent && query) {
+      records = this.displayedSets({ viewKind: 'recent' }).filter(record => record.searchText.includes(query));
+    } else if (recent) {
+      records = this.orderedSets(RECENT_COS_SORT).slice(0, RECENT_SET_LIMIT);
     } else {
       records = this.orderedSets(options);
     }
@@ -737,7 +742,11 @@ class CosCatalogService {
       }
     }
 
-    const page = paginate(records, options);
+    return records;
+  }
+
+  listSets(options = {}) {
+    const page = paginate(this.displayedSets(options), options);
     page.items = page.items.map(record => this.toSetDto(record));
     return page;
   }
@@ -745,7 +754,7 @@ class CosCatalogService {
   listSetIds(options = {}) {
     // Navigation skips unavailable sets; return anchors use the complete displayed order.
     const records = options.viewKind === 'recent'
-      ? this.orderedSets(RECENT_COS_SORT).slice(0, RECENT_SET_LIMIT)
+      ? this.displayedSets(options)
       : this.orderedSets(options, this.matchingNavigationSets(options));
     return records.filter(record => options.includeUnavailable === true
       || record.status === 'online' && record.imageCount > 0).map(record => record.id);
@@ -781,7 +790,7 @@ class CosCatalogService {
   }
 
   listRandomSetIds(options = {}) {
-    if (options.viewKind === 'recent') return this.listSetIds({ viewKind: 'recent' }).sort();
+    if (options.viewKind === 'recent') return this.listSetIds({ ...options, includeUnavailable: false }).sort();
     return this.matchingNavigationSets(options)
       .filter(record => record.status === 'online' && record.imageCount > 0)
       .map(record => record.id)

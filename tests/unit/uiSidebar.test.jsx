@@ -84,3 +84,12 @@ describe('侧栏 · 照片来源', () => {
     expect(row.getAttribute('draggable')).toBe('false');
   });
 });
+
+test('Cos 图库是标题，下面只有三个平级入口', () => {
+  render(<Sidebar />);
+  const heading = screen.getByText('Cos 图库');
+  expect(heading).not.toHaveAttribute('type', 'button');
+  expect(screen.queryByRole('button', { name: 'Cos 图库' })).not.toBeInTheDocument();
+  const items = [...heading.parentElement.children].slice(4, 7);
+  expect(items.map(item => item.textContent)).toEqual(['全部作品', '按角色', '按署名']);
+});

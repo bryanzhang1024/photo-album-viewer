@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState, useContext } from 'react';
 import PageHeader from '../../shell/PageHeader';
-import StatusBar from '../../shell/StatusBar';
 import useBreakpoint from '../../hooks/useBreakpoint';
 import CosThumb from '../../components/CosThumb';
 import GridCard from '../../components/GridCard';
@@ -11,7 +10,8 @@ import { listCharacters, listCosers } from '../../data/cos';
 import { entityCardItems } from './cardItems';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
-import { useCosIndexAutoRefresh } from './useCosAutoRefresh';
+import useCosLibrary from './useCosLibrary';
+import { cosLocationLabel } from '../../data/hierarchy';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import { minWidthForDensity, useCosDensity } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
@@ -25,10 +25,8 @@ const FETCHERS = {
   cosers: (options) => listCosers({ ...options, groupSingletons: true })
 };
 
-const TITLES = { characters: '按角色', cosers: '按署名' };
-
 /** 角色 / 署名总览：与套图列表同一套页头（面包屑、密度）与键盘操作。 */
-export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQuery = '', onSearchChange }) {
+export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '' }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
   const [menu, setMenu] = useState(null);
@@ -52,7 +50,10 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const options = { sortBy: 'name', ...(kind === 'cosers' ? { likedOnly } : {}) };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
-  const { refreshError } = useCosIndexAutoRefresh(reload);
+  const library = useCosLibrary({
+    reload, hasContent: items.length > 0, loading, listError: error,
+    noResults: searchQuery ? `没有找到「${searchQuery}」` : likedOnly ? '还没有置顶人物' : '还没有内容'
+  });
   const cards = useMemo(() => entityCardItems(items), [items]);
 
   const openEntity = useCallback((card, navigateOptions) => {
@@ -65,11 +66,8 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
     onOpen: (card) => openEntity(card)
   });
 
-  const title = TITLES[kind] || '按角色';
-  const crumbs = [{ label: 'Cos 图库', clickable: true }];
-  const countText = loading && items.length === 0
-    ? '读取中…'
-    : `${Number(total).toLocaleString('zh-CN')} ${kind === 'cosers' ? '个署名' : '个角色'}`;
+  const title = cosLocationLabel({ kind: `cos-${kind}` });
+  const countText = cards.length ? `${Number(total).toLocaleString('zh-CN')} ${kind === 'cosers' ? '个署名' : '个角色'}` : null;
 
   const controls = (
     <>
@@ -80,7 +78,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
     <CosHeaderControls
       density={density}
       onDensityChange={setDensity}
-      extra={kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}
+      extra={<>{library.control}{kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}</>}
     />
     </>
   );
@@ -99,19 +97,12 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
     <>
       <PageHeader
         variant={compactHeader ? 'compact' : 'inline'}
-        crumbs={crumbs}
         title={title}
         count={countText}
         controls={controls}
-        onCrumbClick={() => onNavigate?.({ kind: 'cos-home' })}
       />
       <div className="folder-body">
-        {error ? <div className="folder-state error">{error}</div> : null}
-        {!error && cards.length === 0 ? (
-          <div className="folder-state">
-            {loading ? '读取中…' : (searchQuery ? `没有找到「${searchQuery}」` : '还没有内容')}
-          </div>
-        ) : null}
+        {library.emptyState}
         {cards.length > 0 ? (
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
             onColumnsChange={setColumns}
@@ -147,7 +138,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
           /></ScrollMemoryContext.Provider>
         ) : null}
       </div>
-      <StatusBar>{refreshError}</StatusBar>
+      {library.dialog}
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

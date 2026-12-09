@@ -218,7 +218,7 @@ describe('App · Esc 分层（按页面层级，B 方案）', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(1);
   });
 
-  test('Cos 链路逐层退：照片 → 署名套图列表 → 按角色 → 总览；⌘↑ 同去向', async () => {
+  test('Cos 链路逐层退：照片 → 角色套图列表 → 按角色；⌘↑ 同去向', async () => {
     await renderApp();
 
     await userEvent.click(sidebar().getByRole('button', { name: '按角色' }));
@@ -244,12 +244,9 @@ describe('App · Esc 分层（按页面层级，B 方案）', () => {
     await waitFor(() => expect(breadcrumbText()).toContain('按角色'));
     expect(breadcrumbText()).not.toContain('流萤');
 
+    // 按角色已是顶层，再退不进入隐藏页面。
     await userEvent.keyboard('{Escape}');
-    await screen.findByText('1 套 · 8 张图片');
-
-    // 顶层：Cos 总览再按 Esc 无动作。
-    await userEvent.keyboard('{Escape}');
-    expect(screen.getByText('1 套 · 8 张图片')).toBeInTheDocument();
+    expect(breadcrumbText()).toBe('按角色');
 
     // 全部作品入口：进入套图照片页后 ⌘↑ 与 Esc 同一父级。
     await userEvent.click(sidebar().getByRole('button', { name: '全部作品' }));
@@ -403,7 +400,7 @@ test.each(['page', 'tab'])('等待收藏解析时切换 %s，迟到结果不改�
   expect(screen.getByRole('tab', { selected: true })).not.toHaveTextContent('a-文件夹');
 });
 
-test('最近添加可沿原来的顺序翻套，⌘↑ 回 Cos 总览', async () => {
+test('最近添加可沿原来的顺序翻套，⌘↑ 回全部作品的最近添加', async () => {
   localStorage.clear();
   install();
   const api = window.electronAPI.invoke;
@@ -416,14 +413,15 @@ test('最近添加可沿原来的顺序翻套，⌘↑ 回 Cos 总览', async ()
     return original(channel, payload, ...rest);
   });
   await renderApp();
-  fireEvent.click(sidebar().getByRole('button', { name: 'Cos 图库' }));
+  fireEvent.click(sidebar().getByRole('button', { name: '全部作品' }));
+  fireEvent.click(screen.getByRole('button', { name: '最近添加' }));
   fireEvent.click(await screen.findByText('流萤', { exact: true }));
   await screen.findByText('001.jpg');
   expect(breadcrumbText()).toContain('最近添加');
   fireEvent.keyDown(window, { key: 'd' });
   await waitFor(() => expect(breadcrumbText()).toContain('第二套'));
   fireEvent.keyDown(window, { key: 'ArrowUp', metaKey: true });
-  await screen.findByRole('heading', { name: '最近添加' });
+  await screen.findByRole('button', { name: '最近添加', pressed: true });
 });
 
 test('设置隐藏收藏和 Cos 网格里的照片文件名', async () => {
@@ -506,10 +504,97 @@ test('等候 Cos 翻套信息时离开并返回，旧结果仍不会覆盖当前
   fireEvent.keyDown(window, { key: 'd' });
   await waitFor(() => expect(finish).toBeDefined());
   fireEvent.keyDown(window, { key: '[', metaKey: true });
-  await screen.findByRole('heading', { name: '最近添加' });
+  await screen.findByRole('button', { name: '最近添加', pressed: false });
   fireEvent.keyDown(window, { key: ']', metaKey: true });
   await screen.findByText('001.jpg');
   await act(async () => finish({ displayName: '迟到套图' }));
   expect(breadcrumbText()).toContain(COS_SET.displayName);
   expect(breadcrumbText()).not.toContain('迟到套图');
+});
+
+test.each([
+  ['按角色', '角色甲', 'cos-list-characters', 'characterId'],
+  ['按署名', '署名甲', 'cos-list-cosers', 'coserId']
+])('%s：连翻及随机后面包屑回同一列表，Esc 再回目录，历史仍能前进', async (entry, entityName, channel, filter) => {
+  localStorage.clear();
+  install();
+  const api = window.electronAPI.invoke;
+  const original = api.getMockImplementation();
+  const records = [COS_SET, ...['s2', 's3'].map(id => ({ ...COS_SET, id, displayName: id }))];
+  api.mockImplementation(async (name, payload, ...args) => {
+    if (name === channel) return { items: [{ id: 'entity', name: entityName, setCount: 3 }], total: 1 };
+    if (name === 'cos-list-sets') return { items: records, total: 3 };
+    if (name === 'cos-list-set-ids') return records.map(record => record.id);
+    if (name === 'cos-list-random-set-ids') return ['s3'];
+    if (name === 'cos-get-set') return records.find(record => record.id === payload);
+    return original(name, payload, ...args);
+  });
+
+  await renderApp();
+  fireEvent.click(sidebar().getByRole('button', { name: entry }));
+  fireEvent.click(await screen.findByText(entityName));
+  fireEvent.click(await screen.findByText('流萤', { exact: true }));
+  await screen.findByText('001.jpg');
+  expect(sidebar().getByRole('button', { name: entry })).toHaveAttribute('aria-current', 'page');
+  fireEvent.keyDown(window, { key: 'd' });
+  await waitFor(() => expect(breadcrumbText()).toContain('s2'));
+  fireEvent.keyDown(window, { key: 'a' });
+  await waitFor(() => expect(breadcrumbText()).toContain(COS_SET.displayName));
+  fireEvent.click(screen.getByRole('button', { name: '随机一套' }));
+  await waitFor(() => expect(breadcrumbText()).toContain('s3'));
+  expect(api).toHaveBeenCalledWith('cos-list-random-set-ids', expect.objectContaining({ [filter]: 'entity' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: '面包屑' })).getByRole('button', { name: entityName }));
+  await screen.findByText('流萤', { exact: true });
+  fireEvent.keyDown(window, { key: ']', metaKey: true });
+  await screen.findByText('001.jpg');
+  expect(breadcrumbText()).toContain(COS_SET.displayName);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await screen.findByText('流萤', { exact: true });
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(await screen.findByText(entityName)).toBeVisible();
+  expect(breadcrumbText()).toBe(entry);
+});
+
+test('恢复旧手动标签组后，最近添加的专用父级不改写历史里的旧首页', async () => {
+  localStorage.clear();
+  localStorage.setItem('pav.tabgroup.v1', JSON.stringify([{ history: [
+    { kind: 'roots' },
+    { kind: 'cos-home' },
+    { kind: 'cos-set', setId: 's1', name: COS_SET.displayName, origin: { viewKind: 'recent' } }
+  ], historyIndex: 2 }]));
+  install();
+  await renderApp();
+  fireEvent.contextMenu(screen.getByRole('tab'));
+  fireEvent.click(screen.getByRole('menuitem', { name: '恢复已保存标签组' }));
+  await screen.findByText('001.jpg');
+  fireEvent.keyDown(window, { key: '[', metaKey: true });
+  expect(await screen.findByRole('button', { name: '最近添加', pressed: false })).toBeVisible();
+  fireEvent.keyDown(window, { key: ']', metaKey: true });
+  await screen.findByText('001.jpg');
+  fireEvent.click(screen.getByRole('button', { name: '全部作品 › 最近添加' }));
+  expect(await screen.findByRole('button', { name: '最近添加', pressed: true })).toBeVisible();
+  expect(sidebar().getByRole('button', { name: '全部作品' })).toHaveAttribute('aria-current', 'page');
+});
+
+test('离开图库期间索引结束，重进不会继续显示旧进度', async () => {
+  localStorage.clear();
+  install();
+  const listeners = new Map();
+  window.electronAPI.on = (channel, handler) => {
+    if (!listeners.has(channel)) listeners.set(channel, new Set());
+    const set = listeners.get(channel);
+    set.add(handler);
+    return () => set.delete(handler);
+  };
+  await renderApp();
+  const all = sidebar().getByRole('button', { name: '全部作品' });
+  fireEvent.click(all);
+  await screen.findByText('流萤', { exact: true });
+  act(() => listeners.get('cos-index-progress').forEach(listener => listener({ processed: 2, total: 5 })));
+  expect(screen.getByRole('button', { name: '正在查找套图 2/5' })).toBeVisible();
+  fireEvent.click(sidebar().getByRole('button', { name: '文件夹' }));
+  fireEvent.click(all);
+  await screen.findByText('流萤', { exact: true });
+  expect(screen.getByRole('button', { name: '图库状态' })).toBeVisible();
+  expect(screen.queryByText(/正在查找套图/)).not.toBeInTheDocument();
 });

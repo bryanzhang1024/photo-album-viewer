@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState, useContext, useEffect } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import useBreakpoint from '../../hooks/useBreakpoint';
@@ -8,13 +8,16 @@ import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import { StarIcon } from '../../icons';
 import PersonSyncStatus from './PersonSyncStatus';
-import { listSets, listSetIds, showSetInFolder } from '../../data/cos';
+import { listSets, showSetInFolder } from '../../data/cos';
 import { isCosPersonPage } from '../../data/prefs';
 import { setCardItems, setFavoriteEntry } from './cardItems';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
-import { useCosIndexAutoRefresh } from './useCosAutoRefresh';
+import useCosLibrary from './useCosLibrary';
+import { cosAncestors, cosLocationLabel } from '../../data/hierarchy';
+import { cosListVariant } from '../../data/tabBrowsing';
+import { RECENT_COS_OPTIONS } from '../../../common/cosFirstIntake';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import { minWidthForDensity, useCosDensity, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
@@ -31,111 +34,83 @@ const SORT_FIELDS = [
   { key: 'lastModified', label: '修改日期' }
 ];
 
-const ENTRANCE = {
-  characters: { label: '按角色', kind: 'cos-characters' },
-  cosers: { label: '按署名', kind: 'cos-cosers' }
-};
-
 /** 套图列表：按角色 / 按署名 / 全部作品三种入口共用。 */
 export default function CosSetListPage({
-  viewKind = 'all', entity, returnSetId, returnToken, onOpenSet, onNavigate, searchQuery = '', onSearchChange
+  viewKind = 'all', recentOnly = false, entity, onOpenSet, onNavigate, searchQuery = ''
 }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
   const [menu, setMenu] = useState(null);
 
-  const pageMemory = useContext(ScrollMemoryContext);
   const personPage = isCosPersonPage(viewKind, entity?.id);
   const legacyPageKey = personPage ? `sets:cosers:coser:${entity.name}` : null;
   const [sort, setSort] = useCosSort(
     `sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'intakeAt' : 'name', legacyPageKey
   );
   const people = usePersonLikes(personPage);
-  const [jumpIndex, setJumpIndex] = useState(null);
-  // Preserve the existing scroll variant for ordinary sorts with no source choice.
-  const scopeKey = JSON.stringify([sort, '']);
-  const listMemory = useCosListMemory(scopeKey);
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
-  const options = { sortBy: sort.field, sortDirection: sort.direction };
-  if (viewKind === 'characters' && entity?.id) options.characterId = entity.id;
-  if (viewKind === 'cosers' && entity?.id) options.coserId = entity.id;
-  if (searchQuery) options.query = searchQuery;
+  const options = useMemo(() => ({
+    ...(recentOnly ? RECENT_COS_OPTIONS : { sortBy: sort.field, sortDirection: sort.direction }),
+    ...(viewKind === 'characters' && entity?.id ? { characterId: entity.id } : {}),
+    ...(viewKind === 'cosers' && entity?.id ? { coserId: entity.id } : {}),
+    ...(searchQuery ? { query: searchQuery } : {})
+  }), [recentOnly, sort.field, sort.direction, viewKind, entity?.id, searchQuery]);
+  const scopeKey = cosListVariant(options);
+  const listMemory = useCosListMemory(scopeKey);
 
   const { items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
-  useEffect(() => {
-    if (!returnSetId || (pageMemory && pageMemory.lastReturnToken === returnToken)) return undefined;
-    let alive = true;
-    listSetIds({ ...options, includeUnavailable: true }).then(ids => {
-      if (!alive || !Array.isArray(ids)) return;
-      const index = ids.indexOf(returnSetId);
-      if (index >= 0) setJumpIndex({ index, token: returnToken });
-      if (pageMemory) pageMemory.lastReturnToken = returnToken;
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [returnSetId, returnToken, pageMemory, JSON.stringify(options)]);
-
-  const { refreshError } = useCosIndexAutoRefresh(reload);
+  const library = useCosLibrary({
+    reload, hasContent: items.length > 0, loading, listError: error,
+    noResults: searchQuery ? `没有找到「${searchQuery}」` : recentOnly ? '暂无添加记录' : '还没有套图'
+  });
   const [revealError, setRevealError] = useState('');
   const liked = personPage && people.isLiked(entity.id, entity.liked);
-  const changeSort = next => { setJumpIndex(null); setSort(next); };
   const coserName = viewKind === 'cosers' ? entity?.name : '';
   const cards = useMemo(() => setCardItems(items, { coserName }), [items, coserName]);
   const { isAlbumFavorited, toggleAlbum, favoriteNotice } = useCosFavorites();
 
   const openSet = useCallback((card, navigateOptions) => {
-    const optionsForSet = {
-      sortBy: sort.field,
-      sortDirection: sort.direction,
-      ...(viewKind === 'characters' && entity?.id ? { characterId: entity.id } : {}),
-      ...(viewKind === 'cosers' && entity?.id ? { coserId: entity.id } : {}),
-      ...(searchQuery ? { query: searchQuery } : {})
-    };
-    if (navigateOptions) onOpenSet?.(card.payload, optionsForSet, navigateOptions);
-    else onOpenSet?.(card.payload, optionsForSet);
-  }, [onOpenSet, sort.field, sort.direction, viewKind, entity, searchQuery]);
+    if (navigateOptions) onOpenSet?.(card.payload, options, navigateOptions);
+    else onOpenSet?.(card.payload, options);
+  }, [onOpenSet, options]);
 
   const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
     onOpen: (card) => openSet(card)
   });
 
-  const title = entity?.name || '全部作品';
-  const entrance = ENTRANCE[viewKind] || null;
-  const crumbs = [
-    { label: 'Cos 图库', clickable: true },
-    ...(entrance ? [{ label: entrance.label, clickable: true }] : [])
-  ];
-  const handleCrumbClick = (index) => {
-    if (index === 0) onNavigate?.({ kind: 'cos-home' });
-    else if (index === 1 && entrance) onNavigate?.({ kind: entrance.kind });
-  };
-
-  const countText = loading && items.length === 0
-    ? '读取中…'
-    : `${Number(total).toLocaleString('zh-CN')} 套`;
+  const ancestors = cosAncestors({ kind: 'cos-sets', viewKind });
+  const crumbs = ancestors.map(parent => ({ label: cosLocationLabel(parent), clickable: true }));
+  const countText = cards.length ? `${Number(total).toLocaleString('zh-CN')} 套` : null;
 
   const controls = (
     <CosHeaderControls
       sortFields={SORT_FIELDS}
-      sort={sort}
-      onSortChange={changeSort}
+      sort={recentOnly ? null : sort}
+      onSortChange={setSort}
       density={density}
       onDensityChange={setDensity}
-      extra={personPage ? (
+      extra={
         <>
-          <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} />
-          <div className="person-pin-action">
-            <button className="icon-button person-like-toggle" type="button" disabled={people.busy}
-              aria-label={liked ? '已置顶' : '置顶人物'} title={liked ? '已置顶（点击取消）' : '置顶人物'}
-              aria-pressed={Boolean(liked)} onClick={() => people.toggle(entity.id, liked)}>
-              <StarIcon />
-            </button>
-            {people.actionFailure?.id === entity.id ? <span role="status">{people.actionFailure.message}</span> : null}
-          </div>
+          {library.control}
+          {viewKind === 'all' ? <button type="button" className="text-button cos-recent-toggle"
+            aria-pressed={recentOnly} title="只看最近确认入库的最多 200 套，最新优先"
+            onClick={() => onNavigate?.({ kind: 'cos-sets', viewKind: 'all', ...(recentOnly ? {} : { recentOnly: true }) })}>最近添加</button> : null}
+          {personPage ? <>
+            <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} />
+            <div className="person-pin-action">
+              <button className="icon-button person-like-toggle" type="button" disabled={people.busy}
+                aria-label={liked ? '已置顶' : '置顶人物'} title={liked ? '已置顶（点击取消）' : '置顶人物'}
+                aria-pressed={Boolean(liked)} onClick={() => people.toggle(entity.id, liked)}>
+                <StarIcon />
+              </button>
+              {people.actionFailure?.id === entity.id ? <span role="status">{people.actionFailure.message}</span> : null}
+            </div>
+          </> : null}
         </>
-      ) : null}
+      }
     />
   );
 
@@ -176,23 +151,18 @@ export default function CosSetListPage({
       <PageHeader
         variant={compactHeader ? 'compact' : 'inline'}
         crumbs={crumbs}
-        title={title}
+        title={cosLocationLabel({ kind: 'cos-sets', entity })}
         count={countText}
         controls={controls}
-        onCrumbClick={handleCrumbClick}
+        onCrumbClick={index => onNavigate?.(ancestors[index])}
       />
       <div className="folder-body">
-        {error ? <div className="folder-state error">{error}</div> : null}
-        {!error && cards.length === 0 ? (
-          <div className="folder-state">
-            {loading ? '读取中…' : (searchQuery ? `没有找到「${searchQuery}」` : '还没有套图')}
-          </div>
-        ) : null}
+        {library.emptyState}
         {cards.length > 0 ? (
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
             onColumnsChange={setColumns}
             items={cards}
-            scrollToIndex={scrollRequest || jumpIndex}
+            scrollToIndex={scrollRequest}
             textHeight={62}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
@@ -210,7 +180,7 @@ export default function CosSetListPage({
                   name={card.name}
                   meta={card.meta}
                   badge={card.badge}
-                  cover={<CosThumb mediaId={card.coverMediaId} />}
+                  cover={<CosThumb mediaId={card.coverMediaId} deferRequest={recentOnly} />}
                   favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
                   onToggleFavorite={entry ? () => toggleAlbum(entry) : undefined}
                   onClick={() => openSet(card)}
@@ -224,7 +194,8 @@ export default function CosSetListPage({
           /></ScrollMemoryContext.Provider>
         ) : null}
       </div>
-      <StatusBar>{favoriteNotice || revealError || refreshError}</StatusBar>
+      {library.dialog}
+      <StatusBar>{favoriteNotice || revealError}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

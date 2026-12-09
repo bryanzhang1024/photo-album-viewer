@@ -304,7 +304,7 @@ export default function SettingsPage() {
               </Row>
             ))}
             <div className="set-row block">
-              <span>在 Cos 图库总览的「管理图库位置」中添加或移除文件夹。</span>
+              <span>从「全部作品」「按角色」或「按署名」页的「图库状态」添加或移除文件夹。</span>
             </div>
           </>
         ) : null}

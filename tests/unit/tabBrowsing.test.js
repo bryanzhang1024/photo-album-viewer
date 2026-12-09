@@ -170,3 +170,36 @@ test.each(['intakeAt', 'mediaDate'])('标签会话保存并恢复显式选择的
   expect(restored.preferences.get(JSON.stringify(['new', identity]))).toEqual({ cosSort });
   expect(restored.tabs[0].history[1]).toEqual(album);
 });
+
+test('旧首页迁移不覆盖全部作品，且保留历史光标和最近添加来源', () => {
+  const home = { kind: 'cos-home' };
+  const all = { kind: 'cos-sets', viewKind: 'all' };
+  const oldAlbum = { kind: 'cos-set', setId: 's1', origin: { viewKind: 'recent' } };
+  const unrelated = { kind: 'cos-characters' };
+  const newerAlbum = { kind: 'cos-set', setId: 'new', origin: { list: all, visit: { index: 2 } } };
+  const entry = {
+    history: [unrelated, home, all, oldAlbum, newerAlbum, unrelated],
+    historyIndex: 1,
+    browsing: {
+      version: 1, queries: [[all, '现有搜索'], [home, '旧搜索']],
+      preferences: [[all, { cosSort: { field: 'mediaDate', direction: 'asc' } }],
+        [home, { cosSort: { field: 'name', direction: 'asc' } }]],
+      memories: [[all, '现有搜索', { grid }], [home, '现有搜索', { grid: { ...grid, top: 0 } }]]
+    }
+  };
+  for (const raw of [{ tabs: [entry] }, [entry]]) {
+    const { tabs, pageQueries, preferences, scrollMemories } = decodeTabSnapshot(JSON.stringify(raw), () => 'tab');
+    const [{ history, historyIndex }] = tabs;
+    expect(history[historyIndex]).toEqual(all);
+    expect(history[0]).toEqual(unrelated);
+    expect(history.at(-1)).toEqual(unrelated);
+    expect(history.find(location => location.kind === 'cos-set')).toMatchObject({
+      origin: { viewKind: 'all', list: { ...all, recentOnly: true } },
+      options: { viewKind: 'recent', sortBy: 'firstIntakeAt', sortDirection: 'desc' }
+    });
+    expect(Object.values(pageQueries)).toEqual(['现有搜索']);
+    expect([...preferences.values()]).toEqual([{ cosSort: { field: 'mediaDate', direction: 'asc' } }]);
+    expect([...scrollMemories.values()]).toMatchObject([{ grid }]);
+    expect(history.find(location => location.setId === 'new').origin.visit.index).toBe(historyIndex);
+  }
+});

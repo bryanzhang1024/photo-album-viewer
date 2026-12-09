@@ -1,3 +1,4 @@
+import { RECENT_COS_OPTIONS } from '../../common/cosFirstIntake';
 import { defaultSortDirection, isCosPersonPage } from './prefs';
 
 export function pageIdentity(location) {
@@ -6,10 +7,18 @@ export function pageIdentity(location) {
     return { kind, sourceId: location.sourceId, relativePath: location.relativePath || '' };
   }
   if (kind === 'cos-sets') {
-    return { kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || location.entityId || null };
+    return {
+      kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || location.entityId || null,
+      ...(location.recentOnly ? { recentOnly: true } : {})
+    };
   }
   if (kind === 'cos-set') return { kind, setId: location.setId };
   return { kind };
+}
+
+// Keep the existing sort-variant keys so old list anchors still restore.
+export function cosListVariant({ sortBy, sortDirection }) {
+  return JSON.stringify([{ field: sortBy, direction: sortDirection }, '']);
 }
 
 /** Optional tab-session extension. Keep the old navigation schema readable by older apps. */
@@ -169,12 +178,12 @@ export function loadBrowsing(saved, tabId, queries, memories, activeLocation, pr
   if (saved?.version !== 1) return;
   const activeIdentity = activeLocation ? JSON.stringify(activeLocation) : null;
   for (const [identity, query] of activeRecordLast(saved.queries, activeIdentity)) {
-    if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
+    if (!identity || typeof identity.kind !== 'string' || identity.kind === 'cos-home' || typeof query !== 'string') continue;
     queries[JSON.stringify([tabId, pageIdentity(identity)])] = query;
   }
   const legacyPreferences = new Map();
   for (const [identity, query, value] of activeRecordLast(saved.memories, activeIdentity)) {
-    if (!identity || typeof identity.kind !== 'string' || typeof query !== 'string') continue;
+    if (!identity || typeof identity.kind !== 'string' || identity.kind === 'cos-home' || typeof query !== 'string') continue;
     const page = pageIdentity(identity);
     const pageKey = JSON.stringify([tabId, page]);
     const key = JSON.stringify([pageKey, query]);
@@ -196,7 +205,7 @@ export function loadBrowsing(saved, tabId, queries, memories, activeLocation, pr
   if (preferences) {
     for (const [key, value] of legacyPreferences) preferences.set(key, value);
     for (const [identity, value] of activeRecordLast(saved.preferences, activeIdentity)) {
-      if (typeof identity?.kind !== 'string') continue;
+      if (typeof identity?.kind !== 'string' || identity.kind === 'cos-home') continue;
       const page = pageIdentity(identity);
       const key = JSON.stringify([tabId, page]);
       preferences.set(key, { ...preferences.get(key), ...cleanPreferences(value, page) });
@@ -235,6 +244,14 @@ export function decodeTabSnapshot(raw, createId) {
         if (Array.isArray(queue)) origin.queue = queue;
         location = { ...location, origin };
       }
+      if (location.kind === 'cos-home') return { kind: 'cos-sets', viewKind: 'all' };
+      if (location.kind === 'cos-set' && location.origin?.viewKind === 'recent') {
+        return {
+          ...location,
+          origin: { viewKind: 'all', list: { kind: 'cos-sets', viewKind: 'all', recentOnly: true } },
+          options: RECENT_COS_OPTIONS
+        };
+      }
       if (location.kind === 'folder') {
         const { siblings, ...position } = location;
         return position;
@@ -250,7 +267,25 @@ export function decodeTabSnapshot(raw, createId) {
       }
       return location;
     });
-    tabs.push({ id, history, historyIndex });
+    // Only collapse equivalent neighbours created by the homepage migration.
+    // Keep the cursor (and any newer per-list visit references) in the new coordinates.
+    const indexMap = [];
+    const migrated = [];
+    const isPlainAll = location => location?.kind === 'cos-sets'
+      && (location.viewKind || 'all') === 'all' && !location.entity && !location.recentOnly
+      && Object.keys(location).every(key => ['kind', 'viewKind', 'entity'].includes(key));
+    history.forEach((location, i) => {
+      const touchesHome = entry.history[i]?.kind === 'cos-home' || entry.history[i - 1]?.kind === 'cos-home';
+      if (!(touchesHome && isPlainAll(location) && isPlainAll(migrated.at(-1)))) migrated.push(location);
+      indexMap.push(migrated.length - 1);
+    });
+    const remapped = migrated.map(location => {
+      const visit = location.origin?.visit;
+      const index = visit && !visit.external ? indexMap[visit.index] : undefined;
+      if (index === undefined || index === visit.index) return location;
+      return { ...location, origin: { ...location.origin, visit: { ...visit, index } } };
+    });
+    tabs.push({ id, history: remapped, historyIndex: indexMap[historyIndex] });
     if (index <= activeIndex || !activeTabId) activeTabId = id;
   });
   return tabs.length ? { tabs, activeTabId, pageQueries, scrollMemories, preferences } : null;

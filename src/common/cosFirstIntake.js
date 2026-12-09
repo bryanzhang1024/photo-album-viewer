@@ -28,4 +28,6 @@ function readFirstIntake(ledger) {
   return dates;
 }
 
-module.exports = { SCHEMA, intakeTimestamp, readFirstIntake, RECENT_COS_SORT, RECENT_SET_LIMIT };
+const RECENT_COS_OPTIONS = Object.freeze({ ...RECENT_COS_SORT, viewKind: 'recent' });
+
+module.exports = { RECENT_COS_OPTIONS, SCHEMA, intakeTimestamp, readFirstIntake, RECENT_COS_SORT, RECENT_SET_LIMIT };

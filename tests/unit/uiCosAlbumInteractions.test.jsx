@@ -285,7 +285,7 @@ test('Cos 在网格外的非输入控件仍能用 Del 删除多选', async () =>
   mockConfirmDialog().mockResolvedValue(true);
   await screen.findByText('1.jpg');
   selectPhotos('1.jpg', '2.jpg');
-  const outside = screen.getByRole('button', { name: 'Cos 图库' });
+  const outside = screen.getByRole('button', { name: '全部作品' });
   outside.focus();
   expect(outside).toHaveFocus();
   fireEvent.keyDown(outside, { key: 'Delete' });
