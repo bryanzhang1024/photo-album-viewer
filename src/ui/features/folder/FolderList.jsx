@@ -1,8 +1,9 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   FolderIcon, VideoIcon, ArchiveIcon, DocumentIcon, AudioIcon, InstallerIcon, FileIcon, HeartIcon
 } from '../../icons';
 import Thumb from '../../components/Thumb';
+import OriginalDragHandle from './OriginalDragHandle';
 import { formatDate } from '../../components/cardModel';
 import { fileKindLabel, formatFileSize } from '../../data/files';
 import useScrollMemory from '../../hooks/useScrollMemory';
@@ -22,6 +23,7 @@ const FILE_ICONS = {
 /** 窗口化列表：文件夹 / 图片行 + 其他文件段。 */
 export default function FolderList({
   items,
+  preservePositionScope,
   otherFiles = [],
   rootPath,
   selectedKey,
@@ -31,6 +33,7 @@ export default function FolderList({
   onToggleFavorite,
   onContextMenu,
   onDragStart,
+  dragOriginal,
   scrollToIndex,
   onSelect,
   onOpen,
@@ -58,15 +61,17 @@ export default function FolderList({
 
   const filesTop = PAD_TOP + items.length * ROW_HEIGHT + (otherFiles.length > 0 ? SECTION_HEAD : 0);
   const total = filesTop + otherFiles.length * ROW_HEIGHT + 8;
-  const scrollItems = [...items, ...otherFiles.map((file) => ({ ...file, key: `file:${file.name}` }))];
+  const scrollItems = useMemo(() => [...items, ...otherFiles.map(file => ({ ...file, key: `file:${file.name}` }))],
+    [items, otherFiles]);
   const offsetForIndex = (index) => index < items.length
     ? PAD_TOP + index * ROW_HEIGHT
     : filesTop + (index - items.length) * ROW_HEIGHT;
+  const indexAtOffset = top => top >= filesTop
+    ? items.length + Math.floor((top - filesTop) / ROW_HEIGHT)
+    : Math.floor(Math.max(0, top - PAD_TOP) / ROW_HEIGHT);
   const rememberScroll = useScrollMemory(ref, {
-    slot: 'list', items: scrollItems,
-    indexAtOffset: (top) => top >= filesTop
-      ? items.length + Math.floor((top - filesTop) / ROW_HEIGHT)
-      : Math.floor(Math.max(0, top - PAD_TOP) / ROW_HEIGHT),
+    slot: 'list', items: scrollItems, preservePositionScope,
+    indexAtOffset,
     offsetForIndex,
     ready: size.h > 0,
     onRestore: setScrollTop
@@ -131,6 +136,7 @@ export default function FolderList({
           <div className="c-name">
             {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} className="row-thumb" />}
             <span>{item.name}</span>
+            {!isFolder && dragOriginal ? <OriginalDragHandle onDrag={() => dragOriginal(item)} /> : null}
             {onToggleFavorite ? (
               <button type="button" className={`icon-button row-heart${favorited ? ' favorited' : ''}`}
                 aria-label={favorited ? '取消收藏' : '收藏'} aria-pressed={Boolean(favorited)}

@@ -174,6 +174,38 @@ describe('FavoritesService', () => {
     expect((await electron.ipcMain.invoke(CHANNELS.LOAD_FAVORITES)).images).toEqual([old]);
   });
 
+  test('rebinding a moved image keeps its favorite ID and never restores a removed or externally repaired record', async () => {
+    const fs = require('fs');
+    const oldPath = '/mock/original/a.jpg';
+    const newPath = '/mock/target/a (2).jpg';
+    fs.mkdirSync('/mock/original');
+    fs.mkdirSync('/mock/target');
+    fs.writeFileSync(oldPath, 'original');
+    const original = { id: 'original', path: oldPath, size: 8 };
+    const removed = { ...original, id: 'removed' };
+    const repaired = { ...original, id: 'repaired' };
+    const favoritesPath = '/mock/userData/favorites.json';
+    fs.writeFileSync(favoritesPath, JSON.stringify({ version: 1, images: [original, removed, repaired] }));
+    FavoritesService.registerIpcHandlers({
+      sourceRootService: { listSourceRoots: async () => [{ sourceId: SOURCE_ID, rootPath: '/mock/target' }] }
+    });
+    const captured = await FavoritesService.captureTrashedImageFavorites(oldPath, await fs.promises.stat(oldPath));
+    expect(captured).toHaveLength(3);
+    fs.renameSync(oldPath, newPath);
+    const repairedElsewhere = { ...repaired, path: '/mock/external-repair.jpg' };
+    fs.writeFileSync(favoritesPath, JSON.stringify({ version: 2, images: [original, repairedElsewhere] }));
+    await FavoritesService.rebindMovedImages(captured, {
+      sourceId: SOURCE_ID, relativePath: 'a (2).jpg', path: newPath, albumPath: '/mock/target',
+      name: 'a (2).jpg', stats: await fs.promises.stat(newPath)
+    });
+    const data = JSON.parse(fs.readFileSync(favoritesPath, 'utf8'));
+    expect(data.images).toEqual([
+      expect.objectContaining({ id: 'original', path: newPath, sourceId: SOURCE_ID,
+        relativePath: 'a (2).jpg', identity: expect.objectContaining({ sha256: expect.any(String) }) }),
+      repairedElsewhere
+    ]);
+  });
+
   test('saving removal of one Cos set does not restore it from another set at the same path', async () => {
     const fs = require('fs');
     const old = { id: 'old', cosSetId: 'set-1', path: '/mock/cos' };

@@ -39,6 +39,12 @@ export default function useImageMultiSelection({
     if (!selectableKeys.has(anchor.current)) anchor.current = null;
   }, [selectableKeys]);
 
+  const removeKeys = useCallback(keys => {
+    setSelectedKeys(previous => [...keys].some(key => previous.has(key))
+      ? new Set([...previous].filter(key => !keys.has(key))) : previous);
+    if (keys.has(anchor.current)) anchor.current = null;
+  }, []);
+
   const handleClick = useCallback((key, event) => {
     if (!enabled || !selectableKeys.has(key) || !(event.metaKey || event.shiftKey)) return false;
     event.preventDefault();
@@ -159,6 +165,6 @@ export default function useImageMultiSelection({
 
   return {
     scopeKey, selectedKeys, selectableKeys, selectedPaths, actionItems, message,
-    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear, copyPathsToClipboard, copyFilesToClipboard
+    handleClick, setBoxSelection, captureBoxSelection, restoreBoxSelection, clear, removeKeys, copyPathsToClipboard, copyFilesToClipboard
   };
 }

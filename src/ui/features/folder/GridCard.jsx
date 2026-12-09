@@ -1,6 +1,7 @@
 import React from 'react';
 import SharedGridCard from '../../components/GridCard';
 import FolderCover from './FolderCover';
+import OriginalDragHandle from './OriginalDragHandle';
 import Thumb from '../../components/Thumb';
 import { folderMeta, imageMeta } from '../../components/cardModel';
 
@@ -21,7 +22,8 @@ export default function GridCard({
   onClick,
   onToggleFavorite,
   onContextMenu,
-  onDragStart
+  onDragStart,
+  dragOriginal
 }) {
   const isFolder = item.kind === 'folder';
   return (
@@ -40,6 +42,7 @@ export default function GridCard({
         : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} />}
       onClick={(event) => onClick?.(item, event)}
       onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(item) : undefined}
+      coverAction={dragOriginal ? <OriginalDragHandle onDrag={() => dragOriginal(item)} /> : null}
       onDragStart={onDragStart ? (event) => onDragStart(event, item) : undefined}
       onContextMenu={onContextMenu ? (event) => onContextMenu(event, item) : undefined}
     />

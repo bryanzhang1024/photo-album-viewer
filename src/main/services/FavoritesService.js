@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { createHash, randomUUID } = require('crypto');
 const { isDeepStrictEqual, promisify } = require('util');
-const { inspectFavorite, captureFavoriteIdentity, matchesTrashedFile } = require('./FavoriteIdentity');
+const { inspectFavorite, captureFavoriteIdentity, matchesTrashedFile, sameFileSnapshot } = require('./FavoriteIdentity');
 const { createFavoriteRepair } = require('./FavoriteRepair');
 const { getPortableRelativePath } = require('../../common/path-codec');
 const CHANNELS = require(path.join(__dirname, '..', '..', 'common', 'ipc-channels.js'));
@@ -327,7 +327,7 @@ async function mergeRendererSave(current, incoming, roots) {
 
 // Inspect while the file still exists. Keep the original records so cleanup
 // can't remove another favorite that was added or repaired during the move.
-async function captureTrashedImageFavorites(filePath, stats) {
+async function captureTrashedImageFavorites(filePath, stats, { includeAliases = false } = {}) {
   const current = await loadFavoritesInternal();
   if (!Array.isArray(current.images) || !current.images.length) return [];
   const sources = await loadFavoriteRoots();
@@ -335,11 +335,40 @@ async function captureTrashedImageFavorites(filePath, stats) {
   const matched = [];
   for (const [index, image] of projected.images.entries()) {
     if (requiresUnavailableSource('images', image, sources)) continue;
-    if (typeof image?.path !== 'string' || !path.isAbsolute(image.path)
-      || path.resolve(image.path) !== filePath) continue;
-    if (await matchesTrashedFile(image, filePath, stats)) matched.push(current.images[index]);
+    if (typeof image?.path !== 'string' || !path.isAbsolute(image.path)) continue;
+    let matches = path.resolve(image.path) === filePath;
+    if (!matches && includeAliases && path.basename(image.path) === path.basename(filePath)) {
+      matches = await fs.promises.realpath(image.path).catch(() => null) === filePath;
+    }
+    if (matches && await matchesTrashedFile(image, image.path, stats)) matched.push(current.images[index]);
   }
   return matched;
+}
+
+async function rebindMovedImages(captured, { stats: expected, ...destination }) {
+  if (!captured.length) return;
+  const result = await transactFavorites(undefined, async (current, roots) => {
+    const images = current.images;
+    if (!Array.isArray(images)) return {};
+    const matches = images.map(image => captured.some(item => isDeepStrictEqual(image, item)));
+    if (!matches.includes(true)) return {};
+    const check = async () => {
+      const stats = await fs.promises.lstat(destination.path);
+      if (!stats.isFile() || stats.dev !== expected.dev || stats.ino !== expected.ino
+        || stats.mtimeMs !== expected.mtimeMs || stats.size !== expected.size) {
+        throw new Error('移到新位置的图片已变化');
+      }
+      return stats;
+    };
+    const before = await check();
+    const identity = await captureFavoriteIdentity('images', destination, roots);
+    if (!identity || !sameFileSnapshot(before, await check())) throw new Error('无法确认收藏的新位置');
+    return { data: { ...current, images: images.map((image, index) => matches[index] ? {
+      ...image, ...destination, albumName: path.basename(destination.albumPath),
+      size: before.size, lastModified: before.mtimeMs, identity
+    } : image) } };
+  });
+  if (!result.success) throw new Error(result.error);
 }
 
 async function removeTrashedImages(captured) {
@@ -496,5 +525,6 @@ module.exports = {
   stopFavoritesWatcher,
   captureTrashedImageFavorites,
   removeTrashedImages,
+  rebindMovedImages,
   registerIpcHandlers
 };

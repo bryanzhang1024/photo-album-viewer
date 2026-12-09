@@ -79,8 +79,8 @@ export default function VirtualGrid({
     const el = ref.current;
     if (!previous || !el || previous.scope !== preservePositionScope) return;
     const reflowed = previous.columns !== columns || previous.rowHeight !== rowHeight;
-    const removed = preservePositionScope !== null && previous.items.length > items.length;
-    if (!reflowed && !removed) return;
+    const itemsChanged = preservePositionScope !== null && previous.items !== items;
+    if (!reflowed && !itemsChanged) return;
     const currentTop = scrollFrame.current === null ? scrollTop : el.scrollTop;
     if (!currentTop || !previous.items.length || !items.length) return;
 
@@ -316,6 +316,7 @@ export default function VirtualGrid({
         };
       }}
       onDragStartCapture={event => {
+        if (event.target.closest?.('.original-drag-handle')) return;
         if (blockNativeDrag.current || drag.current) {
           event.preventDefault();
           event.stopPropagation();

@@ -27,6 +27,7 @@ export default function GridCard({
   name,
   meta,
   cover,
+  coverAction,
   showName = true,
   onClick,
   onToggleFavorite,
@@ -52,6 +53,7 @@ export default function GridCard({
         style={coverHeight ? { height: coverHeight } : undefined}
       >
         {cover}
+        {coverAction}
         {badge ? <span className="card-badge">{badge}</span> : null}
         {onToggleFavorite ? (
           <button

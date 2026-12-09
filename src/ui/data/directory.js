@@ -1,4 +1,5 @@
 import { invoke, CHANNELS } from './ipc';
+import { getPortableRelativePath, resolvePortableRelativePath } from '../../common/path-codec';
 
 const COVER_CACHE_TTL_MS = 60_000;
 const folderCoverCache = new Map();
@@ -56,7 +57,9 @@ export function toFolderItems(snapshot) {
     name: media.name,
     relativePath: media.relativePath,
     size: media.size,
-    mtimeMs: media.mtimeMs
+    mtimeMs: media.mtimeMs,
+    ...(media.ino !== undefined ? { ino: media.ino } : {}),
+    ...(media.dev !== undefined ? { dev: media.dev } : {})
   }));
   return [...toChildFolderItems(snapshot), ...images];
 }
@@ -70,6 +73,14 @@ export async function watchDirectory({ paneId, generation }, ref) {
     ref: ref ? { sourceId: ref.sourceId, relativePath: ref.relativePath || '' } : null
   });
   return Boolean(response?.ok);
+}
+
+export function invalidateMovedFolderCovers(paths) {
+  for (const key of folderCoverCache.keys()) {
+    const [root, relative] = key.split('\u0000');
+    const folder = resolvePortableRelativePath(root, relative);
+    if (paths.some(candidate => getPortableRelativePath(folder, candidate) !== null)) folderCoverCache.delete(key);
+  }
 }
 
 /** 按根目录和相对路径短期缓存封面；失败也暂存为空，避免反复请求。 */

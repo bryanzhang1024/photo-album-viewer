@@ -27,6 +27,7 @@ import {
   setFolderFavorite, setImageFavorite
 } from '../../data/favorites';
 import { startImageDrag } from '../../data/ipc';
+import { PaneImageMoveContext } from '../../hooks/usePaneImageMove';
 import useFolderWatch from './useFolderWatch';
 import { imageTrashTarget, openExternal, revealInFinder, trashBatchMessage, trashImage } from '../../data/files';
 import { compareFolders, compareWith } from '../../data/folderSort';
@@ -79,6 +80,7 @@ export default function FolderPage({
   const settings = useSettings();
   const compactHeader = viewMode === 'list' || isNarrowBreakpoint(breakpoint);
   const ready = status === 'ready';
+  const paneMove = useContext(PaneImageMoveContext);
   const query = useMemo(() => interpretQuery(searchQuery), [searchQuery]);
   const searching = Boolean(query.key);
   const { files: otherFiles, loading: otherFilesLoading, error: otherFilesError, reload: reloadOtherFiles } = useOtherFiles(source, relativePath, {
@@ -325,10 +327,19 @@ export default function FolderPage({
 
   const pathsForImage = item => multi.selectedKeys.has(item.key) ? multi.selectedPaths : [itemAbsolutePath(item)];
   const dragImages = (event, item) => {
-    event.preventDefault();
-    if (event.target.closest?.('button') || batchInProgress.current) return;
-    startImageDrag(pathsForImage(item));
+    const blocked = event.target.closest?.('button') || batchInProgress.current;
+    if (!paneMove || blocked) {
+      event.preventDefault();
+      if (!blocked) startImageDrag(pathsForImage(item));
+      return;
+    }
+    const dragged = multi.selectedKeys.has(item.key)
+      ? filtered.filter(photo => multi.selectedKeys.has(photo.key)) : [item];
+    paneMove.start(event, watchPaneId, dragged.map(({ name, size, mtimeMs, ino, dev }) => ({ name, size, mtimeMs, ino, dev })));
   };
+  const dragOriginal = paneMove ? item => {
+    if (!batchInProgress.current) startImageDrag(pathsForImage(item));
+  } : undefined;
 
   const folderEntry = favoriteFolderEntry(source.rootPath, {
     relativePath, name: title, kind: isAlbum ? 'photoSet' : 'folder', imageCount: images.length,
@@ -372,10 +383,16 @@ export default function FolderPage({
     }
   };
 
+  const removeSelectionKeys = multi.removeKeys;
+  const clearMovedSelection = useCallback(moved => {
+    const keys = new Set(moved.map(({ fromName }) => `image:${[relativePath, fromName].filter(Boolean).join('/')}`));
+    removeSelectionKeys(keys);
+    setSelectedKey(previous => keys.has(previous) ? '' : previous);
+  }, [relativePath, removeSelectionKeys]);
   useFolderWatch({
     paneId: watchPaneId, sourceId: source.sourceId, rootPath: source.rootPath, relativePath, status, snapshot,
     matchesSnapshot: snapshotSourceId === source.sourceId && snapshotPath === relativePath,
-    refreshPending, reload, reloadOtherFiles
+    refreshPending, reload, reloadOtherFiles, clearMovedSelection
   });
 
   const selectRow = (key, index) => {
@@ -608,7 +625,9 @@ export default function FolderPage({
         controls={controls}
         onCrumbClick={handleCrumbClick}
       />
-      <div className="folder-body">
+      <div className="folder-body" data-folder-move-target={
+        ready && snapshot?.status === 'ready' && snapshotSourceId === source.sourceId && snapshotPath === relativePath
+      }>
         {status === 'loading' ? <div className="folder-state">正在读取目录…</div> : null}
         {status === 'error' ? (
           <div className="folder-state error">
@@ -665,6 +684,7 @@ export default function FolderPage({
                 coverMode={settings.folderCoverMode}
                 favorited={isItemFavorited(item)}
                 onClick={handleGridClick}
+                dragOriginal={item.kind === 'image' ? dragOriginal : undefined}
                 onDragStart={item.kind === 'image' ? dragImages : undefined}
                 onToggleFavorite={toggleItemFavorite}
                 onContextMenu={openMenu}
@@ -675,6 +695,7 @@ export default function FolderPage({
         {ready && (filtered.length > 0 || filteredOtherFiles.length > 0) && viewMode === 'list' ? (
           <FolderList
             items={filtered}
+            preservePositionScope={gridScope}
             scrollToIndex={scrollRequest?.scope === gridScope ? scrollRequest : null}
             otherFiles={filteredOtherFiles}
             rootPath={source.rootPath}
@@ -684,6 +705,7 @@ export default function FolderPage({
             onToggleFavorite={toggleItemFavorite}
             onContextMenu={openMenu}
             onDragStart={dragImages}
+            dragOriginal={dragOriginal}
             relativePath={relativePath}
             isPhotoLayer={isAlbum}
             sort={sortState}

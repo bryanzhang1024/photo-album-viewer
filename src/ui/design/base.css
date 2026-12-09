@@ -873,3 +873,60 @@ button.list-head-cell.active {
   content: '';
   pointer-events: none;
 }
+
+.pane-move-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  pointer-events: none;
+}
+
+.pane-move-hint[data-valid='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-soft);
+}
+
+.pane-move-hint > span,
+.pane-move-notice {
+  border: 1px solid var(--separator-strong);
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--panel);
+  padding: 8px 10px;
+  box-shadow: 0 3px 12px #0003;
+  font-size: var(--font-ui);
+}
+
+.pane-move-notice {
+  position: absolute;
+  z-index: 5;
+  bottom: 32px;
+  right: 10px;
+  max-width: calc(100% - 20px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  align-items: center;
+}
+
+.pane-move-notice button,
+.pane-move-notice summary {
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+}
+
+.pane-move-notice button {
+  background: var(--panel-strong);
+  border: 1px solid var(--separator-strong);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+
+.pane-move-notice button:disabled { color: var(--text-dim); cursor: default; }
+.pane-move-notice details[open] { flex-basis: 100%; order: 1; }
+.pane-move-notice ul { max-height: 8em; overflow: auto; margin: 5px 0 0; padding-left: 20px; }
+.pane-move-notice li { overflow-wrap: anywhere; }

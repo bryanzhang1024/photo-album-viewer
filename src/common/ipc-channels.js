@@ -33,6 +33,8 @@ module.exports = {
     COPY_PATHS_TO_CLIPBOARD: 'copy-paths-to-clipboard',
     DRAG_IMAGES: 'drag-images',
     TRASH_IMAGE: 'trash-image',
+    MOVE_IMAGES: 'move-images',
+    IMAGES_MOVED: 'images-moved',
     CREATE_NEW_INSTANCE: 'create-new-instance',
     FAVORITES_UPDATED: 'favorites-updated',
     COS_GET_PERSON_STATE: 'cos-get-person-state',

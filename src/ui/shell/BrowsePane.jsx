@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { PaneContext, useMeasuredSize } from '../hooks/usePaneLayout';
 
-export default function BrowsePane({ id, primary, split, focused, onFocus, children }) {
+export default function BrowsePane({ id, primary, split, focused, onFocus, dropProps, feedback, children }) {
   const ref = useRef(null);
   const size = useMeasuredSize(ref);
   // React portals bubble through this component, but are not pane focus targets.
@@ -20,10 +20,12 @@ export default function BrowsePane({ id, primary, split, focused, onFocus, child
       onPointerDownCapture={activate}
       onClickCapture={activate}
       onContextMenuCapture={activate}
+      {...dropProps}
     >
       <PaneContext.Provider value={{ id, focused, width: split ? size?.width : undefined }}>
         {children}
       </PaneContext.Provider>
+      {feedback}
     </section>
   );
 }

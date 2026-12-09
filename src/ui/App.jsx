@@ -8,6 +8,8 @@ import useBreakpoint, { isNarrowBreakpoint } from './hooks/useBreakpoint';
 import useSettings from './hooks/useSettings';
 import useTabSession, { createTab } from './hooks/useTabSession';
 import useBrowsePane from './hooks/useBrowsePane';
+import usePaneImageMove, { PaneImageMoveContext } from './hooks/usePaneImageMove';
+import { isImageMoveDrag } from './data/imageMove';
 import { assignTab, openSplit, PANE_IDS, selectPaneTab, singlePane, splitDirection, useMeasuredSize } from './hooks/usePaneLayout';
 import BrowsePane from './shell/BrowsePane';
 import {
@@ -142,6 +144,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const first = useBrowsePane('first', tabInPane('first'), paneState('first'));
   const second = useBrowsePane('second', tabInPane('second'), paneState('second'));
   const panes = { first, second };
+  const imageMove = usePaneImageMove(layout.split, panes, uiLayers.getTop);
   const {
     activeTab, activeTabId, location, source, up, effectiveLocation, search, searchQuery,
     searchExpanded, setSearchExpanded, pageCapabilities, viewMode, favoritesViewMode,
@@ -303,6 +306,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     };
     const onDrop = async (event) => {
       event.preventDefault();
+      if (isImageMoveDrag(event)) return;
       const dropped = [...(event.dataTransfer?.files || [])]
         .map((file) => file.path)
         .filter(Boolean);
@@ -820,8 +824,12 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               split={layout.split}
               focused={layout.focus === id}
               onFocus={focusPane}
+              dropProps={imageMove.dropProps(id)}
+              feedback={imageMove.feedback(id)}
             >
-              {panes[id].content}
+              <PaneImageMoveContext.Provider value={imageMove.context}>
+                {panes[id].content}
+              </PaneImageMoveContext.Provider>
             </BrowsePane>
           ))}
         </main>

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
-import { watchDirectory } from '../../data/directory';
+import { invalidateMovedFolderCovers, watchDirectory } from '../../data/directory';
+import { subscribeImageMoves } from '../../data/imageMove';
+import { getPortableRelativePath, resolvePortableRelativePath } from '../../../common/path-codec';
 import { CHANNELS, subscribe } from '../../data/ipc';
 import { usePaneCommandOwner } from '../../hooks/usePaneLayout';
 
@@ -7,7 +9,7 @@ const RECONNECT_DELAY = 3000;
 let nextGeneration = 0;
 
 export default function useFolderWatch({
-  paneId, sourceId, rootPath, relativePath, status, snapshot, matchesSnapshot, refreshPending, reload, reloadOtherFiles
+  paneId, sourceId, rootPath, relativePath, status, snapshot, matchesSnapshot, refreshPending, reload, reloadOtherFiles, clearMovedSelection
 }) {
   const focused = usePaneCommandOwner();
   const reloadAll = useCallback(() => {
@@ -27,6 +29,23 @@ export default function useFolderWatch({
       watchDirectory(subscription, null).catch(() => {});
     };
   }, [subscription, paneId, sourceId, relativePath, reloadAll]);
+
+  useLayoutEffect(() => subscribeImageMoves(payload => {
+    if (!payload?.from || !payload?.to || !payload.moved?.length) return;
+    const paths = [payload.from.absolute, payload.from.real, payload.to.absolute, payload.to.real].filter(Boolean);
+    invalidateMovedFolderCovers(paths);
+    const current = resolvePortableRelativePath(rootPath, relativePath);
+    const sameVisit = entry => (entry.sourceId === sourceId && entry.relativePath === relativePath)
+      || current === entry.absolute || current === entry.real;
+    if (sameVisit(payload.from)) clearMovedSelection(payload.moved);
+    if (sameVisit(payload.from) || sameVisit(payload.to)
+      || paths.some(candidate => getPortableRelativePath(current, candidate) !== null)) {
+      // The main process already invalidated these exact locations. Don't
+      // flush the global cover cache just to reread the affected panes.
+      reload(false);
+      reloadOtherFiles();
+    }
+  }), [sourceId, rootPath, relativePath, clearMovedSelection, reload, reloadOtherFiles]);
 
   useEffect(() => {
     if (refreshPending) return undefined;
