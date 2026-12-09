@@ -25,7 +25,7 @@ const LOCATOR_FIELDS = new Set(['absolutePath', 'realPath']);
 const ROOT_COMPLETENESS_FIELDS = new Set(['entries', 'directMedia', 'children']);
 const CHILD_COMPLETENESS_FIELDS = new Set(['directMedia', 'children']);
 const FACT_FIELDS = new Set(['directMediaCount', 'childDirectoryCount']);
-const MEDIA_FIELDS = new Set(['relativePath', 'name', 'size', 'mtimeMs']);
+const MEDIA_FIELDS = new Set(['relativePath', 'name', 'size', 'mtimeMs', 'ino', 'dev']);
 const CHILD_FIELDS = new Set([
   'ref', 'name', 'status', 'completeness', 'facts', 'approximate', 'mtimeMs'
 ]);
@@ -568,6 +568,9 @@ function validateMediaAt(value, path, rootRelativePath, issues) {
 
   validateRequiredNonNegativeNumber(record, 'size', path, issues);
   validateRequiredFiniteNumber(record, 'mtimeMs', path, issues);
+  for (const field of ['ino', 'dev']) {
+    if (hasOwn(record, field)) validateRequiredNonNegativeNumber(record, field, path, issues);
+  }
   return record;
 }
 

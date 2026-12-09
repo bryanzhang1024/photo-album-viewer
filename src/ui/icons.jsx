@@ -247,3 +247,9 @@ export const SplitPaneIcon = () => (
     <path d="M8 3v10" />
   </svg>
 );
+
+export const DragOriginalIcon = () => (
+  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M10 4h6v6m0-6-7 7m6-2v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+  </svg>
+);

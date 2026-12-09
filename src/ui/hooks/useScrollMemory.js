@@ -9,6 +9,7 @@ export const PagePreferencesContext = createContext(null);
 export default function useScrollMemory(ref, {
   slot,
   items,
+  preservePositionScope,
   indexAtOffset,
   offsetForIndex,
   ready,
@@ -21,6 +22,7 @@ export default function useScrollMemory(ref, {
   const pending = useRef(Boolean(memory?.[slot]));
   const latest = useRef(null);
   const requestedLength = useRef(-1);
+  const previousList = useRef(null);
 
   const remember = (el, detail) => {
     if (!memory || !el || pending.current || items.length === 0) return;
@@ -49,6 +51,28 @@ export default function useScrollMemory(ref, {
       onRestore(0);
     }
   }, [memory, slot]);
+
+  useLayoutEffect(() => {
+    if (preservePositionScope === undefined) return;
+    const previous = previousList.current;
+    previousList.current = { items, indexAtOffset, offsetForIndex, preservePositionScope };
+    const el = ref.current;
+    if (!el?.scrollTop || pending.current || !previous?.items.length || !items.length
+      || previous.preservePositionScope !== preservePositionScope || previous.items === items) return;
+    const oldIndex = Math.max(0, Math.min(previous.items.length - 1, previous.indexAtOffset(el.scrollTop)));
+    const byKey = new Map(items.map((item, index) => [item.key, index]));
+    let anchor = oldIndex;
+    while (anchor < previous.items.length && !byKey.has(previous.items[anchor].key)) anchor++;
+    if (anchor === previous.items.length) {
+      anchor = oldIndex - 1;
+      while (anchor >= 0 && !byKey.has(previous.items[anchor].key)) anchor--;
+    }
+    if (anchor < 0) return;
+    const offset = el.scrollTop - previous.offsetForIndex(oldIndex);
+    const top = offsetForIndex(byKey.get(previous.items[anchor].key)) + offset;
+    el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    onRestore(el.scrollTop);
+  });
 
   useLayoutEffect(() => {
     const el = ref.current;

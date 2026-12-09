@@ -129,3 +129,31 @@
 .image-selection-list {
   user-select: none;
 }
+
+.original-drag-handle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 25px;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid var(--separator-strong);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--panel);
+  cursor: grab;
+}
+
+.grid-card-cover > .original-drag-handle {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+
+.original-drag-handle:hover,
+.original-drag-handle:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.original-drag-handle:active { cursor: grabbing; }

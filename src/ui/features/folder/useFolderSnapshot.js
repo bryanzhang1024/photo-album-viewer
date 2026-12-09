@@ -7,8 +7,8 @@ export default function useFolderSnapshot(source, relativePath, onSnapshotReady)
   const [tick, setTick] = useState(0);
   const forceNextRef = useRef(false);
   const reportedNavigation = useRef(null);
-  const reload = useCallback(() => {
-    forceNextRef.current = true;
+  const reload = useCallback((force = true) => {
+    if (force !== false) forceNextRef.current = true;
     setTick((value) => value + 1);
   }, []);
 

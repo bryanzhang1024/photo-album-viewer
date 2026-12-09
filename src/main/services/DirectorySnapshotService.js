@@ -1,3 +1,4 @@
+const { isImageMoveStagingName } = require('./ImageMoveService');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -118,7 +119,9 @@ function createMediaEntry(name, relativePath, stats) {
     relativePath,
     name,
     size: stats.size,
-    mtimeMs: stats.mtimeMs
+    mtimeMs: stats.mtimeMs,
+    ...(Number.isFinite(stats.ino) ? { ino: stats.ino } : {}),
+    ...(Number.isFinite(stats.dev) ? { dev: stats.dev } : {})
   };
 }
 
@@ -271,6 +274,7 @@ function createDirectorySnapshotService({
     }
 
     async function inspectEntry(parentAbsolutePath, parentRelativePath, name, dirent = null) {
+      if (isImageMoveStagingName(name)) return { kind: 'skipped' };
       let relativePath;
       try {
         relativePath = joinPortableRelativePath(parentRelativePath, name);
@@ -531,7 +535,17 @@ function createDirectorySnapshotService({
     return snapshot;
   }
 
-  return { resolveDirectoryLocatorV1, scanDirectorySnapshot };
+  function invalidateDirectory(absolutePath) {
+    for (const [key, cached] of snapshotCache) {
+      if (cached.snapshot.locator.absolutePath === absolutePath) snapshotCache.delete(key);
+    }
+    for (const active of activeScans) {
+      if (active.absolutePath === absolutePath) active.invalidated = true;
+    }
+    invalidateParent(absolutePath, path, null, true);
+  }
+
+  return { resolveDirectoryLocatorV1, scanDirectorySnapshot, invalidateDirectory };
 }
 
 const defaultService = createDirectorySnapshotService();
@@ -539,5 +553,6 @@ const defaultService = createDirectorySnapshotService();
 module.exports = {
   createDirectorySnapshotService,
   resolveDirectoryLocatorV1: defaultService.resolveDirectoryLocatorV1,
+  invalidateDirectory: defaultService.invalidateDirectory,
   scanDirectorySnapshot: defaultService.scanDirectorySnapshot
 };

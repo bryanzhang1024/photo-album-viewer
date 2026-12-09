@@ -123,7 +123,15 @@ function createFolderCoverService({
     }
   }
 
-  return { findCover, clearCache };
+  function invalidateDirectory(directory) {
+    for (const key of cache.keys()) {
+      const [root, relative] = key.split('\u0000');
+      const delta = path.relative(path.resolve(root, relative), directory);
+      if (!delta || (!path.isAbsolute(delta) && delta !== '..' && !delta.startsWith(`..${path.sep}`))) cache.delete(key);
+    }
+  }
+
+  return { findCover, clearCache, invalidateDirectory };
 }
 
 module.exports = { createFolderCoverService, IMAGE_EXTENSIONS };

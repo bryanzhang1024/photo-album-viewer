@@ -21,6 +21,7 @@ const { CosLibraryService } = require('./services/CosLibraryService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
 const { registerClipboardIpc } = require('./services/ClipboardIpc');
+const { createImageMoveService, isCosMoveDirectory } = require('./services/ImageMoveService');
 const {
   createFolderLaunchTarget: resolveFolderLaunchTarget
 } = require('./services/ComputerRootNavigationService');
@@ -1169,6 +1170,96 @@ registerClipboardIpc({
   assertApprovedPath,
   normalizeAbsolutePath,
   localImageExtensions: LOCAL_IMAGE_EXTENSIONS
+});
+
+const imageMoves = createImageMoveService({
+  getSourceRoot: id => sourceRootService.getSourceRoot(id),
+  isApproved: assertApprovedPath,
+  isImage: name => LOCAL_IMAGE_EXTENSIONS.has(path.extname(name).toLowerCase()),
+  async isManaged(real, absolute) {
+    const roots = cosLibraryService.initialized ? cosLibraryService.roots : startupCosRoots;
+    // If the registry is still cold, consult the index only for directories
+    // inside a Cos root. Marker checks also cover newly registered albums.
+    if (!cosLibraryService.initialized) {
+      for (const root of roots) {
+        const canonical = await fs.promises.realpath(root.path).catch(() => null);
+        if (getPortableRelativePath(root.path, absolute) !== null
+          || (canonical && getPortableRelativePath(canonical, real) !== null)) {
+          await cosLibraryService.initialize();
+          break;
+        }
+      }
+    }
+    if (await isCosMoveDirectory(real, {
+      findIndexedSet: dir => cosLibraryService.findSetIdByAlbumPath(dir)
+    })) return true;
+    if (real !== absolute && await isCosMoveDirectory(absolute, {
+      findIndexedSet: dir => cosLibraryService.findSetIdByAlbumPath(dir)
+    })) return true;
+    // The set index stores configured paths, not necessarily canonical volume paths.
+    for (const root of cosLibraryService.initialized ? cosLibraryService.roots : []) {
+      const canonical = await fs.promises.realpath(root.path).catch(() => null);
+      const relative = canonical && getPortableRelativePath(canonical, real);
+      if (relative !== null && await isCosMoveDirectory(path.resolve(root.path, relative), {
+        findIndexedSet: dir => cosLibraryService.findSetIdByAlbumPath(dir)
+      })) return true;
+    }
+    return false;
+  },
+  captureFavorites: (file, stats) => FavoritesService.captureTrashedImageFavorites(file, stats, { includeAliases: true }),
+  rebindFavorites: FavoritesService.rebindMovedImages,
+  invalidate(from, to) {
+    const paths = new Set([from.absolute, from.real, to.absolute, to.real]);
+    for (const directory of paths) {
+      DirectorySnapshotService.invalidateDirectory(directory);
+      folderCoverService.invalidateDirectory(directory);
+      FileSystemService.clearAlbumImageMetadataCache(directory);
+    }
+  }
+});
+
+ipcMain.handle(CHANNELS.MOVE_IMAGES, async (event, request) => {
+  const sender = event.sender;
+  const { action, directory, images, ticket, plan, operation } = request || {};
+  if (action === 'begin') return imageMoves.begin(sender, directory, images);
+  if (action === 'preview') return imageMoves.preview(sender, ticket, directory);
+  if (action === 'retry-favorites') return imageMoves.retryFavorites(sender, operation);
+  if (action !== 'commit' && action !== 'undo') return { error: '无效的移动请求' };
+  const window = BrowserWindow.fromWebContents(sender);
+  if (!window || window.isDestroyed()) return { error: '窗口已关闭，未移动图片' };
+  const options = {
+    async confirmCross(from, to) {
+      if (window.isDestroyed()) return false;
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning', message: '跨磁盘移动原图？',
+        detail: `来源：${from.absolute}\n目标：${to.absolute}\n副本校验成功后才会移除原图。`,
+        buttons: ['取消', '移动'], defaultId: 0, cancelId: 0, noLink: true
+      });
+      return response === 1;
+    },
+    async chooseConflict(names, to) {
+      if (window.isDestroyed()) return 'cancel';
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning', message: `${names.length} 张图片与目标同名`,
+        detail: `${to.absolute}\n不会覆盖已有文件。`,
+        buttons: ['跳过同名', '保留两份（自动改名）', '取消移动'],
+        defaultId: 0, cancelId: 2, noLink: true
+      });
+      return ['skip', 'keep', 'cancel'][response];
+    }
+  };
+  const result = action === 'undo'
+    ? await imageMoves.undo(sender, operation, options)
+    : await imageMoves.commit(sender, ticket, plan, options);
+  if (result.moved?.length) {
+    const { from, to, moved } = result;
+    for (const target of windows) {
+      if (!target.isDestroyed() && !target.webContents.isDestroyed()) {
+        target.webContents.send(CHANNELS.IMAGES_MOVED, { from, to, moved });
+      }
+    }
+  }
+  return result;
 });
 
 // Native file drag exposes original files to the receiving app.
