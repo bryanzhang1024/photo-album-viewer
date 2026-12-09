@@ -204,7 +204,7 @@ test('套内超过 1000 张时，分批补足 IPC 上限之外的数据再恢复
   expect(viewport().querySelector('[data-key="/cos/1040.jpg"]')).toBeTruthy();
 });
 
-test('人物套图返回恢复同一页面身份，并定位最后看的套图而非首页', async () => {
+test('人物套图连翻后返回出发时的滚动位置，而不是最后一套的位置', async () => {
   const entity = { id: 'person:a', name: 'A', liked: true, setCount: 180, coverMediaId: null };
   const invoke = installMock([{ kind: 'cos-sets', viewKind: 'cosers', entity }]);
   const original = invoke.getMockImplementation();
@@ -218,12 +218,15 @@ test('人物套图返回恢复同一页面身份，并定位最后看的套图�
     return visibleCard;
   });
   fireEvent.click(card);
-  await screen.findByRole('button', { name: '下一套' }); await ready();fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });await act(async () => {});
-  fireEvent.keyDown(window, { key: 'Escape' });await ready();
-  await waitFor(() => expect(viewport().scrollTop).toBeGreaterThan(0));
-  const order = { sortBy: 'intakeAt', sortDirection: 'desc', coserId: entity.id };
-  expect(invoke.mock.calls).toContainEqual(['cos-list-set-ids', order]);
-  expect(invoke.mock.calls).toContainEqual(['cos-list-set-ids', { ...order, includeUnavailable: true }]);
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一套' })).toBeEnabled());
+  fireEvent.keyDown(window, { key: 'd' });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('cos-get-set-images', 'set-31', expect.anything()));
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await ready();
+  await waitFor(() => expect(viewport().scrollTop).toBe(1600));
+  expect(invoke).toHaveBeenCalledWith('cos-list-set-ids', {
+    sortBy: 'intakeAt', sortDirection: 'desc', coserId: entity.id
+  });
 });
 
 function personSortSelect() {
@@ -584,4 +587,39 @@ test('没有结果的连续搜索不生成空滚动记录，截断历史清除�
   const { browsing } = JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0];
   expect(browsing.memories.every(([identity, query]) => !identity.relativePath && !query)).toBe(true);
   expect(browsing.queries.map(([, query]) => query)).toEqual(['no-results-11']);
+});
+
+test('在新标签打开套图后，返回携带搜索、排序和滚动，不切回原标签', async () => {
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
+  render(<App />);
+  await ready();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '作品条件' } });
+  fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'mediaDate' } });
+  await ready();
+  scroll(1500);
+  const card = viewport().querySelector('.grid-card');
+  fireEvent.contextMenu(card);
+  fireEvent.click(screen.getByRole('menuitem', { name: '在新标签页打开' }));
+  await screen.findByRole('button', { name: '下一套' });
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  fireEvent.keyDown(window, { key: 'ArrowUp', metaKey: true });
+  await ready();
+  expect(screen.getAllByRole('tab')[1]).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('searchbox')).toHaveValue('作品条件');
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('mediaDate');
+  await waitFor(() => expect(viewport().scrollTop).toBe(1500));
+  expect(invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining({ query: '作品条件', sortBy: 'mediaDate' }));
+  await switchTab(0);
+  await waitFor(() => expect(viewport().scrollTop).toBe(1500));
+});
+
+test('搜索换条件不重复请求图库状态', async () => {
+  const invoke = installMock([{ kind: 'cos-sets', viewKind: 'all' }]);
+  render(<App />);
+  await ready();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '甲' } });
+  await ready();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '乙' } });
+  await ready();
+  expect(invoke.mock.calls.filter(([channel]) => channel === 'cos-get-status')).toHaveLength(1);
 });

@@ -461,3 +461,24 @@ describe('人物置顶与署名映射', () => {
     expect(service.listSetIds({ coserId: 'person:sakura' })).not.toContain('s2');
   });
 });
+
+test('最近添加分页和换套共用最新 200 套确认入库记录，普通入库排序保留未知日期', () => {
+  const service = new CosCatalogService();
+  const dated = Array.from({ length: 205 }, (_, i) => ({
+    id: `set-${i}`, displayName: `Set ${i}`, searchText: `set ${i}`, status: 'online', imageCount: 1
+  }));
+  service.sets = new Map([...dated, {
+    id: 'undated', displayName: 'Undated', searchText: 'undated', status: 'online', imageCount: 1
+  }].map(record => [record.id, record]));
+  service.firstIntakeDates = new Map(dated.map(({ id }, i) => [id, i + 1]));
+  // Exercise the real result selection and pagination, independent of DTO metadata.
+  service.toSetDto = record => record;
+  const recent = { viewKind: 'recent' };
+  expect(service.listSets({ ...recent, limit: 2, offset: 198 })).toMatchObject({
+    total: 200, items: [{ id: 'set-6' }, { id: 'set-5' }]
+  });
+  expect(service.listSets({ ...recent, query: 'set 0' }).total).toBe(0);
+  expect(service.listSetIds({ ...recent, query: 'set 204' })).toEqual(['set-204']);
+  expect(service.listRandomSetIds({ ...recent, query: 'set 204' })).toEqual(['set-204']);
+  expect(service.listSetIds({ sortBy: 'intakeAt', sortDirection: 'desc' }).at(-1)).toBe('undated');
+});

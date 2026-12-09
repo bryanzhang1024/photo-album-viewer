@@ -1,74 +1,4 @@
-.cos-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px 22px 24px;
-}
-
 .cos-dim { color: var(--text-dim); }
-.cos-big-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-}
-
-.bigcard {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  padding: 0;
-  background: var(--panel);
-  border: 1px solid var(--separator);
-  border-radius: 9px;
-  overflow: hidden;
-  text-align: left;
-  color: inherit;
-  cursor: pointer;
-}
-
-.bigcard-cover {
-  height: 150px;
-  overflow: hidden;
-  background: var(--card);
-}
-
-.bigcard-cover .thumb {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top;
-}
-
-.bigcard-body {
-  padding: 12px 14px;
-}
-
-.bigcard-body h2 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.bigcard-body p {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.cos-section-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 22px 0 10px;
-  font-size: var(--font-caption);
-  font-weight: 400;
-  color: var(--text-dimmer);
-}
-
-.cos-section-head h2 {
-  margin: 0;
-  font-size: inherit;
-  font-weight: 600;
-}
 
 .cos-search {
   display: flex;
@@ -98,13 +28,10 @@
 .cos-person-filter button { color: var(--text-dim); background: transparent; border: 0; border-radius: 4px; font: inherit; padding: 4px 10px; cursor: pointer; }
 .cos-person-filter button[aria-pressed='true'] { background: var(--selection); color: var(--text); }
 
-.cos-refresh {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  white-space: nowrap;
-}
+.cos-recent-toggle[aria-pressed='true'] { background: var(--selection); color: var(--text); }
+
+.cos-library-action { position: relative; flex-shrink: 0; }
+.cos-library-action > button { white-space: nowrap; }
 
 .cos-locations {
   width: min(540px, calc(100vw - 36px));
@@ -140,6 +67,7 @@
 .cos-location-warning { color: var(--warning); }
 
 .person-pin-action { position: relative; }
+.cos-library-action [role='status'],
 .person-pin-action [role='status'] {
   position: absolute;
   z-index: 10;

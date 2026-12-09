@@ -25,6 +25,7 @@ test('人物套图页保留置顶和取消置顶', async () => {
     if (channel === 'cos-get-person-state') return { likedIds: [] };
     if (channel === 'cos-set-person-liked') return { likedIds: liked ? [id] : [] };
     if (channel === 'cos-list-sets') return { items: [], total: 0 };
+    if (channel === 'cos-get-status') return { state: 'ready', roots: [{ id: 'cos', status: 'online' }], summary: { setCount: 1 } };
     return null;
   });
   window.electronAPI = { invoke };

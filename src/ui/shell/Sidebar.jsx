@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  FolderIcon, HeartIcon, CollectionsIcon, GridIcon, PersonIcon, PlusIcon
+  FolderIcon, HeartIcon, GridIcon, PersonIcon, PlusIcon
 } from '../icons';
 
 const NAV_GROUPS = [
@@ -14,7 +14,6 @@ const NAV_GROUPS = [
   {
     title: 'Cos 图库',
     items: [
-      { key: 'cos', label: 'Cos 图库', icon: CollectionsIcon },
       { key: 'cos-all', label: '全部作品', icon: GridIcon },
       { key: 'cos-characters', label: '按角色', icon: PersonIcon },
       { key: 'cos-cosers', label: '按署名', icon: PersonIcon }

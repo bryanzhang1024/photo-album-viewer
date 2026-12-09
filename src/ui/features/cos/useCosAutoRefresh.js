@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { refresh } from '../../data/cos';
+import { useEffect } from 'react';
 import { CHANNELS, subscribe } from '../../data/ipc';
 
 export const isCosIndexReady = (payload) => payload?.type === 'index-ready';
@@ -24,21 +23,4 @@ export default function useCosAutoRefresh(reload, onManualRefresh = reload, { se
       offPeople?.();
     };
   }, [reload, onManualRefresh, setId, includePeople]);
-}
-
-export function useCosIndexAutoRefresh(reload) {
-  const rebuilding = useRef(null);
-  const [refreshError, setRefreshError] = useState('');
-  const refreshIndex = useCallback(() => {
-    if (!rebuilding.current) {
-      setRefreshError('');
-      rebuilding.current = refresh().finally(() => { rebuilding.current = null; });
-    }
-    return rebuilding.current;
-  }, []);
-  const refreshFromMenu = useCallback(() => {
-    refreshIndex().catch(() => setRefreshError('刷新图库失败，请重试。'));
-  }, [refreshIndex]);
-  useCosAutoRefresh(reload, refreshFromMenu, { includePeople: true });
-  return { refreshIndex, refreshError };
 }

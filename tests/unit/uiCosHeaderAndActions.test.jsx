@@ -49,7 +49,7 @@ describe('Cos 页头与操作（S2/S3）', () => {
     window.sessionStorage.clear();
   });
 
-  test('套图列表页头有面包屑、排序和密度，无散装设置入口；点面包屑回到 Cos 总览', async () => {
+  test('全部作品是顶层，最近添加在原排序区，图库管理不占额外层级', async () => {
     installMock((channel) => {
       if (channel === 'cos-list-sets') return { items: [SET], total: 1 };
       return base(channel);
@@ -58,13 +58,13 @@ describe('Cos 页头与操作（S2/S3）', () => {
     render(<CosSetListPage viewKind="all" onOpenSet={jest.fn()} onNavigate={onNavigate} />);
 
     await screen.findByText('流萤');
-    expect(screen.getByRole('button', { name: 'Cos 图库' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cos 图库' })).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: '排序' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: '缩略图大小' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '设置' })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Cos 图库' }));
-    expect(onNavigate).toHaveBeenCalledWith({ kind: 'cos-home' });
+    await userEvent.click(screen.getByRole('button', { name: '最近添加' }));
+    expect(onNavigate).toHaveBeenCalledWith({ kind: 'cos-sets', viewKind: 'all', recentOnly: true });
   });
 
   test('作品时间默认降序，切换升序后重开列表仍保留选择', async () => {

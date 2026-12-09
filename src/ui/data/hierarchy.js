@@ -1,36 +1,25 @@
 /**
- * 页面层级：返回当前位置的上一层，顶层返回 null。
- *
- * 「退一层」按页面层级（父级），不是浏览历史；⌘[ / ⌘] 才走标签历史。
- * Esc 与 ⌘↑ 共用这里的结果，保证两处去同一个地方。
+ * 父级按实际来路，不是浏览历史。面包屑、Esc 和 ⌘↑ 共用这份层级。
  */
-
 const ENTRANCE_KIND = {
   characters: 'cos-characters',
   cosers: 'cos-cosers'
 };
 
-/** 套图照片页的父级：由打开时的入口（origin）还原对应套图列表。 */
-function cosSetParent(location) {
-  const origin = location.origin || {};
-  const viewKind = origin.viewKind || 'all';
-  if (viewKind === 'favorites') return { kind: 'favorites' };
-  if (viewKind === 'recent') return { kind: 'cos-home' };
-  if ((viewKind === 'characters' || viewKind === 'cosers') && !origin.entityId) {
-    return { kind: ENTRANCE_KIND[viewKind] };
-  }
+function cosSetParent({ origin = {} }) {
+  if (origin?.viewKind === 'favorites') return { kind: 'favorites' };
+  if (origin?.list?.kind === 'cos-sets') return origin.list;
+  const viewKind = origin?.viewKind || 'all';
+  if (ENTRANCE_KIND[viewKind] && !origin?.entityId) return { kind: ENTRANCE_KIND[viewKind] };
   return {
     kind: 'cos-sets',
     viewKind,
-    entity: origin.entityId
-      ? { id: origin.entityId, name: origin.entityName || '' }
-      : null
+    entity: origin?.entityId ? { id: origin.entityId, name: origin.entityName || '' } : null
   };
 }
 
 export default function parentLocation(location) {
-  if (!location || typeof location.kind !== 'string') return null;
-  switch (location.kind) {
+  switch (location?.kind) {
     case 'folder': {
       if (location.origin?.viewKind === 'favorites') return { kind: 'favorites' };
       const segments = String(location.relativePath || '').split('/').filter(Boolean);
@@ -44,16 +33,29 @@ export default function parentLocation(location) {
     }
     case 'cos-set':
       return cosSetParent(location);
-    case 'cos-sets':
-      if (location.viewKind === 'characters' || location.viewKind === 'cosers') {
-        return { kind: ENTRANCE_KIND[location.viewKind] };
-      }
-      return { kind: 'cos-home' };
-    case 'cos-characters':
-    case 'cos-cosers':
-      return { kind: 'cos-home' };
+    case 'cos-sets': {
+      const kind = ENTRANCE_KIND[location.viewKind];
+      return kind ? { kind } : null;
+    }
     default:
-      // roots / favorites / cos-home 是顶层
       return null;
   }
+}
+
+export function cosLocationLabel(location) {
+  switch (location.kind) {
+    case 'favorites': return '我的收藏';
+    case 'cos-characters': return '按角色';
+    case 'cos-cosers': return '按署名';
+    case 'cos-sets': return location.entity?.name || '全部作品';
+    default: return '';
+  }
+}
+
+export function cosAncestors(location) {
+  const ancestors = [];
+  for (let parent = parentLocation(location); parent; parent = parentLocation(parent)) {
+    ancestors.unshift(parent);
+  }
+  return ancestors;
 }

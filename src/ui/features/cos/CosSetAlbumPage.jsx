@@ -29,17 +29,10 @@ import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
 import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
-import { RECENT_COS_SORT } from '../../../common/cosFirstIntake';
+import { cosAncestors, cosLocationLabel } from '../../data/hierarchy';
 import './cos.css';
 
 const PAGE_SIZE = 120;
-const RECENT_QUEUE = { ...RECENT_COS_SORT, viewKind: 'recent' };
-
-const ENTRANCE = {
-  characters: { label: '按角色', kind: 'cos-characters' },
-  cosers: { label: '按署名', kind: 'cos-cosers' }
-};
-
 /** 套内照片：网格 + 查看器；页头与文件夹照片层一致（上一套/下一套、收藏、完整显示、排序、密度）。 */
 export default function CosSetAlbumPage({
   setId, setName, options = null, origin = null, onNavigateSet, onNavigate,
@@ -58,7 +51,7 @@ export default function CosSetAlbumPage({
   const [error, setError] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
   const [resolvedQueue, setResolvedQueue] = useState(null);
-  const queueOptions = origin?.viewKind === 'recent' ? RECENT_QUEUE : options || {};
+  const queueOptions = options || {};
   const queueKey = origin?.viewKind === 'favorites' ? null : JSON.stringify(queueOptions);
   const setIds = resolvedQueue?.key === queueKey ? resolvedQueue.ids : [];
   const position = favoriteNavigation?.index ?? setIds.indexOf(setId);
@@ -442,34 +435,13 @@ export default function CosSetAlbumPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [ignoreSelectionKey, menu, selectedPhotos, trashPhotos, viewerOpen]);
 
-  const viewKind = origin?.viewKind || 'all';
-  const fromFavorites = viewKind === 'favorites';
-  const entrance = ENTRANCE[viewKind] || null;
-  const crumbs = [{ label: fromFavorites ? '我的收藏' : 'Cos 图库', clickable: true }];
-  if (!fromFavorites) crumbs.push({ label: viewKind === 'recent' ? '最近添加' : entrance?.label || '全部作品', clickable: true });
-  if (origin?.entityName) crumbs.push({ label: origin.entityName, clickable: true });
-  const handleCrumbClick = (index) => {
-    if (index === 0) {
-      onNavigate?.({ kind: fromFavorites ? 'favorites' : 'cos-home' });
-      return;
-    }
-    if (index === 1 && viewKind === 'recent') {
-      onNavigate?.({ kind: 'cos-home' });
-      return;
-    }
-    if (index === 1) {
-      if (entrance) onNavigate?.({ kind: entrance.kind });
-      else onNavigate?.({ kind: 'cos-sets', viewKind: 'all' });
-      return;
-    }
-    if (index === 2 && origin?.entityName) {
-      onNavigate?.({
-        kind: 'cos-sets',
-        viewKind,
-        entity: { id: origin.entityId || '', name: origin.entityName }
-      });
-    }
-  };
+  const fromFavorites = origin?.viewKind === 'favorites';
+  const ancestors = cosAncestors({ kind: 'cos-set', origin });
+  const crumbs = ancestors.map(parent => ({
+    label: parent.recentOnly ? '全部作品 › 最近添加' : cosLocationLabel(parent),
+    clickable: true
+  }));
+  const handleCrumbClick = (index) => onNavigate?.(ancestors[index]);
 
   const controls = (
     <CosHeaderControls

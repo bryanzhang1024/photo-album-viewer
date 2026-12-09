@@ -16,14 +16,15 @@ import { getFavoritesView, getFolderView, setFavoritesView, setFolderView } from
 import { recordFolderSnapshot } from './data/recentLocations';
 import RootsPage from './features/roots/RootsPage';
 import FolderPage from './features/folder/FolderPage';
-import CosHomePage from './features/cos/CosHomePage';
+import { CosLibraryProvider } from './features/cos/useCosLibrary';
 import CosEntityPage from './features/cos/CosEntityPage';
 import CosSetListPage from './features/cos/CosSetListPage';
 import CosSetAlbumPage from './features/cos/CosSetAlbumPage';
 import FavoritesPage from './features/favorites/FavoritesPage';
 import useAppTheme from './hooks/useAppTheme';
 import { invoke, CHANNELS } from './data/ipc';
-import parentLocation from './data/hierarchy';
+import parentLocation, { cosLocationLabel } from './data/hierarchy';
+import { cosListVariant } from './data/tabBrowsing';
 import { isPortableRelativePath } from '../common/path-codec';
 import { openFavoriteFolder } from './data/favorites';
 import { toggleWindowFullscreen } from './data/window';
@@ -60,10 +61,7 @@ function titleFor(location, sources) {
     return source?.label || '文件夹';
   }
   if (location.kind === 'favorites') return '我的收藏';
-  if (location.kind === 'cos-home') return 'Cos 图库';
-  if (location.kind === 'cos-characters') return '按角色';
-  if (location.kind === 'cos-cosers') return '按署名';
-  if (location.kind === 'cos-sets') return location.entity?.name || '全部作品';
+  if (location.kind.startsWith('cos-') && location.kind !== 'cos-set') return cosLocationLabel(location) || '文件夹';
   if (location.kind === 'cos-set') return location.name || '套图';
   return '文件夹';
 }
@@ -75,7 +73,8 @@ function sameLocation(previous, target) {
   }
   if (target.kind === 'cos-sets') {
     return (previous.viewKind || 'all') === (target.viewKind || 'all')
-      && (previous.entity?.id || null) === (target.entity?.id || null);
+      && (previous.entity?.id || null) === (target.entity?.id || null)
+      && Boolean(previous.recentOnly) === Boolean(target.recentOnly);
   }
   return true;
 }
@@ -92,7 +91,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
     searchQuery, setSearchQuery, memoryKey, scrollMemory, pagePreferences,
-    saveTabGroup: saveGroupSnapshot, restoreTabGroup: restoreGroupSnapshot, sessionWriteFailed
+    saveTabGroup: saveGroupSnapshot, restoreTabGroup: restoreGroupSnapshot, restoreCosList, sessionWriteFailed
   } = useTabSession(startup);
   const navigationScope = useRef(null);
   useLayoutEffect(() => {
@@ -211,10 +210,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   const navigate = (next, options = {}) => {
     invalidateNavigation();
-    if (location.kind === 'cos-set' && location.origin?.returnToken && next.kind === 'cos-sets' && next.entity?.id === location.origin.entityId) {
-      next = { ...next, returnSetId: location.setId, returnToken: `${location.origin.returnToken}:${location.setId}` };
-    }
     if (options.newTab) {
+      if (next.origin?.visit) {
+        // History indexes are local to each tab, but the captured list state travels with the album.
+        next = { ...next, origin: { ...next.origin, visit: { ...next.origin.visit, external: true } } };
+      }
       const tab = createTab(next);
       setTabs((prev) => [...prev, tab]);
       setActiveTabId(tab.id);
@@ -278,7 +278,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const openHistoryMenu = (anchor) => setMenu({ kind: 'history', anchor });
   const goBack = () => jumpToHistoryIndex(activeTab.historyIndex - 1);
   const goForward = () => jumpToHistoryIndex(activeTab.historyIndex + 1);
-  const openNewTab = () => navigate(location, { newTab: true });
+  const openNewTab = () => navigate(effectiveLocation, { newTab: true });
 
   const selectTab = (id) => {
     if (id === activeTabId) return;
@@ -457,10 +457,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       navigate({ kind: 'favorites' });
       return;
     }
-    if (key === 'cos') {
-      navigate({ kind: 'cos-home' });
-      return;
-    }
     if (key === 'cos-all') {
       navigate({ kind: 'cos-sets', viewKind: 'all' });
       return;
@@ -509,17 +505,50 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     while (index >= 0 && history[index].kind === 'cos-set') index -= 1;
     if (history[index]?.kind === 'favorites') cosOrigin = { viewKind: 'favorites' };
   }
-  const up = parentLocation(cosOrigin === location.origin ? location : { ...location, origin: cosOrigin });
+  const effectiveLocation = cosOrigin === location.origin ? location : { ...location, origin: cosOrigin };
+  const up = parentLocation(effectiveLocation);
   const goUp = () => {
     if (!up) return;
     const { history, historyIndex } = activeTab;
     let index = historyIndex - 1;
-    const entrance = favoriteOrigin?.viewKind || (cosOrigin?.viewKind === 'recent' ? 'recent' : null);
-    if (entrance) {
-      while (index >= 0 && history[index].origin?.viewKind === entrance) index -= 1;
+    if (up.kind === 'favorites') {
+      while (index >= 0 && (history[index].origin?.viewKind === 'favorites'
+        || (location.kind === 'cos-set' && history[index].kind === 'cos-set'))) index -= 1;
+    } else if (location.kind === 'cos-set') {
+      const visit = cosOrigin?.visit;
+      if (visit) {
+        index = !visit.external && visit.index < historyIndex ? visit.index : -1;
+        if (up.kind === 'cos-sets') restoreCosList(up, visit, location.options);
+      } else {
+        // Older albums had no visit reference; consecutive album entries are peers, not parents.
+        while (index >= 0 && history[index].kind === 'cos-set') index -= 1;
+      }
     }
     if (sameLocation(history[index], up)) jumpToHistoryIndex(index);
     else navigate(up);
+  };
+  const navigateAncestor = target => sameLocation(up, target) ? goUp() : navigate(target);
+
+  const openCosSet = (set, options, navigateOptions) => {
+    window.dispatchEvent(new Event('pav:capture-scroll'));
+    const { viewKind = 'all', entity, recentOnly } = location;
+    const list = { kind: 'cos-sets', viewKind, ...(entity ? { entity } : {}), ...(recentOnly ? { recentOnly } : {}) };
+    navigate({
+      kind: 'cos-set',
+      setId: set.id,
+      name: set.displayName,
+      options,
+      origin: {
+        viewKind,
+        list,
+        cardId: set.id,
+        visit: {
+          index: activeTab.historyIndex,
+          query: searchQuery,
+          grid: scrollMemory.variants?.[cosListVariant(options)]?.grid || null
+        }
+      }
+    }, navigateOptions);
   };
 
   const closeCurrent = (wholeWindow = false) => {
@@ -842,20 +871,18 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     return [];
   }, [menu, sources]);
 
-  const activeKey = useMemo(() => {
-    if (location.kind === 'roots') return 'folder';
-    if (location.kind === 'favorites') return 'favorites';
-    if (location.kind === 'folder') return location.sourceId;
-    if (location.kind === 'cos-home') return 'cos';
-    if (location.kind === 'cos-characters') return 'cos-characters';
-    if (location.kind === 'cos-cosers') return 'cos-cosers';
-    if (location.kind === 'cos-sets') {
-      if (location.viewKind === 'characters') return 'cos-characters';
-      if (location.viewKind === 'cosers') return 'cos-cosers';
-      return 'cos-all';
+  const sidebarLocation = location.kind === 'cos-set' ? up : location;
+  const activeKey = (() => {
+    switch (sidebarLocation?.kind) {
+      case 'roots': return 'folder';
+      case 'favorites': return 'favorites';
+      case 'folder': return sidebarLocation.sourceId;
+      case 'cos-characters':
+      case 'cos-cosers': return sidebarLocation.kind;
+      case 'cos-sets': return parentLocation(sidebarLocation)?.kind || 'cos-all';
+      default: return undefined;
     }
-    return 'cos';
-  }, [location]);
+  })();
 
   const tabItems = tabs.map((tab) => ({
     id: tab.id,
@@ -938,6 +965,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         <main className="main">
           {notice ? <div className="page-notice" role="status">{notice}</div> : null}
           <MenuCapabilitiesContext.Provider value={setPageCapabilities}>
+          <CosLibraryProvider enabled={location.kind.startsWith('cos-')}>
           <PagePreferencesContext.Provider value={pagePreferences}>
           <ScrollMemoryContext.Provider key={memoryKey} value={scrollMemory}>
           {location.kind === 'favorites' ? (
@@ -945,14 +973,10 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               viewMode={favoritesViewMode}
               onOpenFolder={(_item, _collection, queue, index) => openFavorite(queue, index)}
             />
-          ) : location.kind === 'cos-home' ? (
-            <CosHomePage onNavigate={navigate} />
           ) : location.kind === 'cos-characters' ? (
             <CosEntityPage
               kind="characters"
-              onNavigate={navigate}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
               onOpenEntity={(entity, navigateOptions) => navigate({
                 kind: 'cos-sets',
                 viewKind: 'characters',
@@ -962,9 +986,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           ) : location.kind === 'cos-cosers' ? (
             <CosEntityPage
               kind="cosers"
-              onNavigate={navigate}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
               onOpenEntity={(entity, navigateOptions) => navigate({
                 kind: 'cos-sets',
                 viewKind: 'cosers',
@@ -973,25 +995,12 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
             />
           ) : location.kind === 'cos-sets' ? (
             <CosSetListPage
-              returnSetId={location.returnSetId}
-              returnToken={location.returnToken}
               viewKind={location.viewKind}
+              recentOnly={location.recentOnly}
               entity={location.entity}
-              onNavigate={navigate}
+              onNavigate={navigateAncestor}
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              onOpenSet={(set, options, navigateOptions) => navigate({
-                kind: 'cos-set',
-                setId: set.id,
-                name: set.displayName,
-                options,
-                origin: {
-                  viewKind: location.viewKind || 'all',
-                  entityId: location.entity?.id || null,
-                  entityName: location.entity?.name || '',
-                  ...(location.viewKind === 'cosers' ? { returnToken: Date.now() } : {})
-                }
-              }, navigateOptions || {})}
+              onOpenSet={openCosSet}
             />
           ) : location.kind === 'cos-set' ? (
             <CosSetAlbumPage
@@ -1002,7 +1011,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
               origin={cosOrigin || null}
               favoriteNavigation={favoriteNavigation}
               requestNavigation={requestNavigation}
-              onNavigate={target => sameLocation(up, target) ? goUp() : navigate(target)}
+              onNavigate={navigateAncestor}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onNavigateSet={(next) => navigate({
@@ -1065,6 +1074,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           )}
           </ScrollMemoryContext.Provider>
           </PagePreferencesContext.Provider>
+          </CosLibraryProvider>
           </MenuCapabilitiesContext.Provider>
         </main>
       </div>

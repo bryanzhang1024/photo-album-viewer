@@ -197,17 +197,6 @@ async function main() {
       if (!ok) throw new Error(`找不到可点击目标：${label || text}`);
     };
 
-    const clickContaining = async (selector, text, label) => {
-      const ok = await cdp.evaluate(`(() => {
-        const el = [...document.querySelectorAll(${JSON.stringify(selector)})]
-          .find((node) => String(node.textContent || '').includes(${JSON.stringify(text)}));
-        if (!el) return false;
-        el.click();
-        return true;
-      })()`);
-      if (!ok) throw new Error(`找不到可点击目标：${label || text}`);
-    };
-
     const clickCardContaining = async (text, label) => {
       const ok = await cdp.evaluate(`(() => {
         const card = [...document.querySelectorAll('.grid-card')]
@@ -271,11 +260,9 @@ async function main() {
     record('数据面：G44 套图按修改日期降序，最近 7 天的集中在最前', dataCheck.recentCount > 0 && dataCheck.firstOldIndex === dataCheck.recentCount, dataCheck);
     record('数据面：第一张是今天动过的套图（时间在 7 天内）', Boolean(dataCheck.firstSet) && Date.now() - Number(dataCheck.firstSet.lastModified) < WEEK && Date.now() - Number(dataCheck.firstSet.lastModified) < 24 * 60 * 60 * 1000, dataCheck.firstSet);
 
-    // 界面面：侧栏 → Cos 图库 → 按署名 → G44不会受伤
+    // 界面面：侧栏 → 按署名 → G44不会受伤
     await waitFor('Boolean(document.querySelector(".sidebar-item"))', 60000, '侧栏');
-    await clickByText('.sidebar-item', 'Cos 图库', '侧栏「Cos 图库」');
-    await waitFor('document.querySelectorAll(".bigcard").length >= 3', 180000, 'Cos 总览三张入口卡');
-    await clickContaining('.bigcard', '按署名', '「按署名」入口');
+    await clickByText('.sidebar-item', '按署名', '侧栏「按署名」');
     await waitFor('document.querySelectorAll(".grid-card").length > 0', 180000, '署名列表');
     await waitFor(`[...document.querySelectorAll('.grid-card')].some((node) => String(node.textContent || '').includes(${JSON.stringify(COSER)}))`, 180000, `署名卡 ${COSER}`);
     await clickCardContaining(COSER, `署名卡 ${COSER}`);

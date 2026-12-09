@@ -28,6 +28,7 @@ function installMock(handler) {
 }
 
 function base(channel) {
+  if (channel === 'cos-get-status') return { state: 'ready', roots: [{ id: 'cos', status: 'online' }], summary: { setCount: 0 } };
   if (channel === 'cos-get-media-thumbnail') return '';
   if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
   if (channel === 'list-directory-files-v1') return { success: true, files: [] };

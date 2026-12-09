@@ -11,7 +11,7 @@ describe('页面层级 · 上一层', () => {
   test('顶层页没有上一层', () => {
     expect(parentLocation({ kind: 'roots' })).toBeNull();
     expect(parentLocation({ kind: 'favorites' })).toBeNull();
-    expect(parentLocation({ kind: 'cos-home' })).toBeNull();
+    expect(parentLocation({ kind: 'cos-sets', viewKind: 'all', recentOnly: true })).toBeNull();
     expect(parentLocation(null)).toBeNull();
   });
 
@@ -34,12 +34,12 @@ describe('页面层级 · 上一层', () => {
   });
 
   test('Cos 列表、入口页与总览的上一层', () => {
-    expect(parentLocation({ kind: 'cos-sets', viewKind: 'all' })).toEqual({ kind: 'cos-home' });
+    expect(parentLocation({ kind: 'cos-sets', viewKind: 'all' })).toBeNull();
     expect(parentLocation({ kind: 'cos-sets', viewKind: 'characters', entity: { id: 'c1' } }))
       .toEqual({ kind: 'cos-characters' });
     expect(parentLocation({ kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'e1' } }))
       .toEqual({ kind: 'cos-cosers' });
-    expect(parentLocation({ kind: 'cos-characters' })).toEqual({ kind: 'cos-home' });
-    expect(parentLocation({ kind: 'cos-cosers' })).toEqual({ kind: 'cos-home' });
+    expect(parentLocation({ kind: 'cos-characters' })).toBeNull();
+    expect(parentLocation({ kind: 'cos-cosers' })).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createSessionSerializer, decodeTabSnapshot, limitScrollMemories, pageIdentity } from '../data/tabBrowsing';
+import { cosListVariant, createSessionSerializer, decodeTabSnapshot, limitScrollMemories, pageIdentity } from '../data/tabBrowsing';
 
 let tabSequence = 0;
 
@@ -49,14 +49,15 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   const location = activeTab.history[activeTab.historyIndex];
   const pageKey = JSON.stringify([activeTabId, pageIdentity(location)]);
   const searchQuery = pageQueries[pageKey] || '';
-  const setSearchQuery = (query) => {
+  const rememberQuery = (key, query) => {
     dirtyTabs.current.add(activeTabId);
     setPageQueries(prev => {
-      if (query) return { ...prev, [pageKey]: query };
-      const { [pageKey]: removed, ...remaining } = prev;
+      if (query) return { ...prev, [key]: query };
+      const { [key]: removed, ...remaining } = prev;
       return removed === undefined ? prev : remaining;
     });
   };
+  const setSearchQuery = query => rememberQuery(pageKey, query);
   const memoryKey = JSON.stringify([pageKey, searchQuery]);
   // An empty result never captures an anchor; only retain memory once it changes.
   const scrollMemory = useMemo(() => {
@@ -109,6 +110,30 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   const encodeSnapshot = () => {
     const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === activeTabId));
     return serializeSession.current(tabs, activeIndex, pageQueries, scrollMemories.current, dirtyTabs.current, preferences.current);
+  };
+
+  const restoreCosList = (list, visit, options) => {
+    const pageKey = JSON.stringify([activeTabId, pageIdentity(list)]);
+    const query = visit.query || '';
+    rememberQuery(pageKey, query);
+    if (!list.recentOnly && options?.sortBy && options?.sortDirection) {
+      preferences.current.set(pageKey, {
+        ...preferences.current.get(pageKey),
+        cosSort: { field: options.sortBy, direction: options.sortDirection }
+      });
+    }
+    if (options) {
+      const key = JSON.stringify([pageKey, query]);
+      const memory = scrollMemories.current.get(key);
+      const variant = cosListVariant(options);
+      if (visit.grid || memory?.variants?.[variant]) {
+        const variants = { ...memory?.variants };
+        if (visit.grid) variants[variant] = { ...variants[variant], grid: visit.grid };
+        else delete variants[variant];
+        scrollMemories.current.set(key, { tabId: activeTabId, ...memory, variants });
+        limitScrollMemories(scrollMemories.current, activeTabId);
+      }
+    }
   };
 
   const saveTabGroup = () => {
@@ -170,6 +195,6 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   return {
     tabs, setTabs, activeTabId, setActiveTabId, activeTab, location,
     searchQuery, setSearchQuery, memoryKey, scrollMemory, pagePreferences,
-    saveTabGroup, restoreTabGroup, sessionWriteFailed
+    saveTabGroup, restoreTabGroup, restoreCosList, sessionWriteFailed
   };
 }

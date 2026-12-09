@@ -31,34 +31,48 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
   const [metadata, setMetadata] = useState(null);
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const key = JSON.stringify(options);
   const sessionRef = useRef(null);
+  const displayed = useRef(null);
 
   useEffect(() => {
     const session = { key, options: optionsRef.current, offset: 0, total: 0, flight: null };
     sessionRef.current = session;
-    setItems([]);
-    setTotal(0);
+    // A new search/sort must not show stale results, but refreshing the same
+    // scope leaves its cached grid (and scroll position) on screen.
+    const previous = displayed.current;
+    const sameScope = previous?.fetcher === fetcher && previous.key === key && previous.memory === scrollMemory;
+    if (!sameScope) {
+      displayed.current = null;
+      setMetadata(null);
+      setItems([]);
+      setTotal(0);
+    }
     setLoading(true);
     setError('');
     // 切回已滚过多页的标签时，首个请求覆盖之前已加载的范围。
-    const limit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0);
-    fetcher({ ...session.options, offset: 0, limit })
-      .then((result) => {
-        if (sessionRef.current !== session) return;
-        const firstPage = result.items || [];
-        session.revision = snapshotRevision(result);
-        session.offset = firstPage.length;
-        session.total = result.total || 0;
-        setMetadata(result);
-        setItems(firstPage);
-        setTotal(session.total);
-      })
+    const limit = Math.max(PAGE_SIZE, scrollMemory?.grid?.count || 0, sameScope ? previous.count : 0);
+    const fetchPage = (offset, limit) => fetcher({ ...session.options, offset, limit });
+    const isCurrent = () => sessionRef.current === session;
+    const firstPage = sameScope ? readSnapshotPrefix(fetchPage, limit, isCurrent)
+      : fetchPage(0, limit).then(result => ({
+        metadata: result, items: result.items || [], total: result.total || 0, revision: snapshotRevision(result)
+      }));
+    firstPage.then(result => {
+      if (!isCurrent() || !result) return;
+      session.revision = result.revision;
+      session.offset = result.items.length;
+      session.total = result.total;
+      displayed.current = { fetcher, key, memory: scrollMemory, count: session.offset };
+      setMetadata(result.metadata);
+      setItems(result.items);
+      setTotal(session.total);
+    })
       .catch((reason) => {
         if (sessionRef.current === session) setError(reason?.message || '加载失败');
       })
@@ -94,6 +108,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
           session.revision = prefix.revision;
           session.offset = prefix.items.length;
           session.total = prefix.total;
+          displayed.current.count = session.offset;
           setMetadata(prefix.metadata);
           setItems(prefix.items);
           setTotal(session.total);
@@ -101,6 +116,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
         }
         const page = result.items || [];
         session.offset += page.length;
+        displayed.current.count = session.offset;
         session.total = page.length ? (result.total || 0) : session.offset;
         setMetadata(result);
         setItems(previous => [...previous, ...page]);
