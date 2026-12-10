@@ -823,7 +823,27 @@ class CosCatalogService {
     return record ? this.toSetDto(record, this.getLocation(setId, locationId)) : null;
   }
 
+  resolveSetEntities(record) {
+    let coserEntities;
+    if (this.personData) {
+      this.personGroups();
+      coserEntities = [...(this.peopleBySet?.get(record.id) || [])].map(group => ({
+        id: group.id,
+        name: group.name,
+        liked: this.isPersonLiked(group.id)
+      }));
+    } else {
+      coserEntities = uniqueStrings(record.cosers)
+        .filter(name => name !== UNKNOWN_COSER_ID && name !== SINGLETON_COSERS_ID)
+        .map(name => ({ id: makeEntityId('coser', name), name }));
+    }
+    const characterEntities = uniqueStrings(record.characters)
+      .map(name => ({ id: makeEntityId('character', name), name }));
+    return { coserEntities, characterEntities };
+  }
+
   toSetDto(record, location = this.getLocation(record.id)) {
+    const { coserEntities, characterEntities } = this.resolveSetEntities(record);
     return {
       id: record.id,
       displayName: record.displayName,
@@ -831,6 +851,8 @@ class CosCatalogService {
       kinds: [...record.kinds],
       cosers: [...record.cosers],
       characters: [...record.characters],
+      coserEntities,
+      characterEntities,
       looks: [...record.looks],
       works: [...record.works],
       themes: [...record.themes],

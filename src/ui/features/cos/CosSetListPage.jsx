@@ -11,6 +11,7 @@ import PersonSyncStatus from './PersonSyncStatus';
 import { listSets, showSetInFolder } from '../../data/cos';
 import { isCosPersonPage } from '../../data/prefs';
 import { setCardItems, setFavoriteEntry } from './cardItems';
+import { buildCardEntityLinks, buildEntityMenuItems } from './entityLinks';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
 import useCosFavorites from './useCosFavorites';
@@ -36,7 +37,7 @@ const SORT_FIELDS = [
 
 /** 套图列表：按角色 / 按署名 / 全部作品三种入口共用。 */
 export default function CosSetListPage({
-  viewKind = 'all', recentOnly = false, entity, onOpenSet, onNavigate, searchQuery = '', onSearchAllWorks
+  viewKind = 'all', recentOnly = false, entity, onOpenSet, onOpenEntity, onNavigate, searchQuery = '', onSearchAllWorks
 }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
@@ -133,6 +134,8 @@ export default function CosSetListPage({
         onSelect: () => toggleAlbum(entry)
       });
     }
+    const entityItems = buildEntityMenuItems(card.payload, { currentEntityId: entity?.id || null, onOpenEntity });
+    if (entityItems.length) result.push(...entityItems);
     result.push({
       key: 'reveal',
       label: '在 Finder 中显示',
@@ -173,6 +176,44 @@ export default function CosSetListPage({
             onLoadMore={loadMore}
             renderItem={(card, width, coverHeight) => {
               const entry = setFavoriteEntry(card.payload);
+              const entityLinks = onOpenEntity
+                ? buildCardEntityLinks(card.payload, { viewKind, currentEntityId: entity?.id || null })
+                : [];
+              const metaNode = entityLinks.length ? (
+                <span className="cos-card-meta-links">
+                  {entityLinks.map((link, index) => (
+                    <React.Fragment key={`${link.viewKind}:${link.entity.id}`}>
+                      {index > 0 ? <span className="cos-meta-sep">·</span> : null}
+                      <button
+                        type="button"
+                        className="cos-entity-link"
+                        title={link.viewKind === 'cosers'
+                          ? `查看「${link.entity.name}」的全部作品`
+                          : `查看角色「${link.entity.name}」的全部作品`}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenEntity(link.viewKind, link.entity, { newTab: event.metaKey || event.ctrlKey });
+                        }}
+                        onAuxClick={(event) => {
+                          if (event.button !== 1) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onOpenEntity(link.viewKind, link.entity, { newTab: true });
+                        }}
+                      >
+                        {link.entity.name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                  {Number.isFinite(card.payload.imageCount) ? (
+                    <>
+                      <span className="cos-meta-sep">·</span>
+                      <span>{card.payload.imageCount} 张</span>
+                    </>
+                  ) : null}
+                </span>
+              ) : card.meta;
               return (
                 <GridCard
                   key={card.key}
@@ -181,7 +222,7 @@ export default function CosSetListPage({
                   coverHeight={coverHeight}
                   selected={selectedKey === card.key}
                   name={card.name}
-                  meta={card.meta}
+                  meta={metaNode}
                   badge={card.badge}
                   cover={<CosThumb mediaId={card.coverMediaId} deferRequest={recentOnly} />}
                   favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
