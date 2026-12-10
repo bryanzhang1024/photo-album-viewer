@@ -312,6 +312,11 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
         searchQuery={searchQuery}
         onSearchAllWorks={searchAllWorks}
         onOpenSet={openCosSet}
+        onOpenEntity={(viewKind, entity, navigateOptions) => navigate({
+          kind: 'cos-sets',
+          viewKind,
+          entity
+        }, navigateOptions || {})}
       />
     ) : location.kind === 'cos-set' ? (
       <CosSetAlbumPage
@@ -323,6 +328,11 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
         favoriteNavigation={favoriteNavigation}
         requestNavigation={requestNavigation}
         onNavigate={navigateAncestor}
+        onOpenEntity={(viewKind, entity, navigateOptions) => navigate({
+          kind: 'cos-sets',
+          viewKind,
+          entity
+        }, navigateOptions || {})}
         searchQuery={searchQuery}
         onNavigateSet={(next) => navigate({
           kind: 'cos-set',

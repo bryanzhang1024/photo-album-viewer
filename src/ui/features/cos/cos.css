@@ -100,3 +100,69 @@
 .card-heart.person-star.favorited {
   background: var(--warning-soft);
 }
+
+.cos-card-meta-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.cos-meta-sep {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.cos-entity-link {
+  display: inline-block;
+  max-width: 110px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cos-entity-link:hover,
+.cos-entity-link:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+  outline: none;
+}
+
+.cos-album-entities {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cos-header-entity-link {
+  max-width: 120px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cos-header-entity-link:hover,
+.cos-header-entity-link:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}

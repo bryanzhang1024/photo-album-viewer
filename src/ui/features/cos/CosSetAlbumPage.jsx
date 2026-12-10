@@ -18,6 +18,7 @@ import {
   getSet, getSetImages, listSetIds, listRandomSetIds
 } from '../../data/cos';
 import { photoCardItems, setFavoriteEntry } from './cardItems';
+import { buildAllEntityLinks } from './entityLinks';
 import useSettings from '../../hooks/useSettings';
 import useMenuCapabilities from '../../hooks/useMenuCapabilities';
 import { useIgnoreSelectionKey } from '../../hooks/selectionKeys';
@@ -35,7 +36,7 @@ import './cos.css';
 const PAGE_SIZE = 120;
 /** 套内照片：网格 + 查看器；页头与文件夹照片层一致（上一套/下一套、收藏、完整显示、排序、密度）。 */
 export default function CosSetAlbumPage({
-  setId, setName, options = null, origin = null, onNavigateSet, onNavigate,
+  setId, setName, options = null, origin = null, onNavigateSet, onOpenEntity, onNavigate,
   searchQuery = '', selectionScope = '', favoriteNavigation, requestNavigation
 }) {
   const ignoreSelectionKey = useIgnoreSelectionKey();
@@ -57,6 +58,7 @@ export default function CosSetAlbumPage({
   const position = favoriteNavigation?.index ?? setIds.indexOf(setId);
   const queueLength = favoriteNavigation?.count ?? setIds.length;
   const [menu, setMenu] = useState(null);
+  const [entityMenu, setEntityMenu] = useState(null);
   const [batchMessage, setBatchMessage] = useState('');
 
   const [sort, setSort] = useCosSort(`set:${setId}`);
@@ -328,7 +330,7 @@ export default function CosSetAlbumPage({
   const { selectedKey, setSelectedKey, select, setColumns, scrollRequest } = useGridSelection({
     items: cards,
     scopeKey: photoScope,
-    enabled: !viewerOpen && !menu && !error,
+    enabled: !viewerOpen && !menu && !entityMenu && !error,
     onOpen: openPhoto,
     onPreview: openPhoto,
     onRandom: openRandomPhoto,
@@ -445,6 +447,17 @@ export default function CosSetAlbumPage({
   }));
   const handleCrumbClick = (index) => onNavigate?.(ancestors[index]);
 
+  const entityLinks = useMemo(() => (onOpenEntity && set ? buildAllEntityLinks(set) : []), [onOpenEntity, set]);
+  const directEntityLinks = compactHeader ? [] : entityLinks.slice(0, 2);
+  const overflowEntityLinks = compactHeader ? entityLinks : entityLinks.slice(2);
+  const entityMenuItems = useMemo(() => entityLinks.map(link => ({
+    key: `album-jump:${link.viewKind}:${link.entity.id}`,
+    label: link.viewKind === 'cosers'
+      ? `查看「${link.entity.name}」的全部作品`
+      : `查看角色「${link.entity.name}」的全部作品`,
+    onSelect: () => onOpenEntity?.(link.viewKind, link.entity)
+  })), [entityLinks, onOpenEntity]);
+
   const controls = (
     <CosHeaderControls
       sortFields={COS_ALBUM_SORT_FIELDS}
@@ -454,6 +467,41 @@ export default function CosSetAlbumPage({
       onDensityChange={setDensity}
       extra={(
         <>
+          {entityLinks.length ? (
+            <div className="cos-album-entities" aria-label="关联署名与角色">
+              {directEntityLinks.map(link => (
+                <button
+                  key={`${link.viewKind}:${link.entity.id}`}
+                  type="button"
+                  className="cos-header-entity-link"
+                  title={link.viewKind === 'cosers'
+                    ? `查看「${link.entity.name}」的全部作品`
+                    : `查看角色「${link.entity.name}」的全部作品`}
+                  onClick={(event) => onOpenEntity?.(link.viewKind, link.entity, { newTab: event.metaKey || event.ctrlKey })}
+                  onAuxClick={(event) => {
+                    if (event.button !== 1) return;
+                    event.preventDefault();
+                    onOpenEntity?.(link.viewKind, link.entity, { newTab: true });
+                  }}
+                >
+                  {link.entity.name}
+                </button>
+              ))}
+              {overflowEntityLinks.length ? (
+                <button
+                  type="button"
+                  className="cos-header-entity-link"
+                  aria-label="查看关联署名与角色"
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setEntityMenu({ point: { x: rect.left, y: rect.bottom + 4 } });
+                  }}
+                >
+                  {compactHeader ? '关联' : `+${overflowEntityLinks.length}`}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="album-nav">
             <button className="icon-button" type="button" aria-label="上一套" disabled={!canPrev}
               onClick={() => goRelative(-1)}><ChevronLeftIcon /></button>
@@ -607,6 +655,13 @@ export default function CosSetAlbumPage({
         label="照片菜单"
         items={menuItems}
         onClose={() => setMenu(null)}
+      />
+      <Menu
+        open={Boolean(entityMenu)}
+        point={entityMenu?.point}
+        label="关联署名与角色"
+        items={entityMenuItems}
+        onClose={() => setEntityMenu(null)}
       />
       {viewerOpen ? (
         <ImageViewer
