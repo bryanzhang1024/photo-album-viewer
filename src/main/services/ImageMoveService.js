@@ -20,7 +20,13 @@ const REASONS = {
   INTEGRITY: '副本校验失败，原图未删除',
   CANCELLED: '已取消移动',
   COS: '不能移动受 Cos 索引管理的套图内的图片',
+  COS_CLIPBOARD: '不能移动受 Cos 索引管理的套图内的图片，如需拷贝请用 Cmd+V',
   SAME: '两侧是同一个文件夹',
+  SAME_CLIPBOARD: '图片已在当前文件夹，无需移动',
+  EMPTY_PASTE: '剪贴板中没有可粘贴的图片文件',
+  EMPTY_MOVE: '剪贴板中没有可移动的图片文件',
+  DIR_UNSUPPORTED: '暂不支持复制或移动文件夹',
+  NOT_IMAGE: '不是支持的图片文件',
   OFFLINE: '位置未连接或来源已移除',
   DENIED: '目录不在已登记来源的授权范围内',
   EXPIRED: '这次拖拽已过期，请重新拖拽',
@@ -66,7 +72,7 @@ async function digest(file) {
 }
 
 function createImageMoveService({
-  getSourceRoot, isApproved, isManaged, isImage, fsApi = fs.promises,
+  getSourceRoot, findDirectoryRef = async () => null, isApproved, isManaged, isImage, fsApi = fs.promises,
   captureFavorites = async () => [], rebindFavorites = async () => {}, invalidate = () => {},
   now = Date.now
 }) {
@@ -84,7 +90,7 @@ function createImageMoveService({
     return next;
   }
 
-  async function resolveDirectory(ref) {
+  async function resolveDirectory(ref, { allowManaged = false } = {}) {
     if (typeof ref?.sourceId !== 'string' || !isPortableRelativePath(ref.relativePath)) throw fail('INVALID');
     const source = await getSourceRoot(ref.sourceId);
     if (!source?.rootPath || source.status === 'offline' || source.online === false) throw fail('OFFLINE');
@@ -94,12 +100,38 @@ function createImageMoveService({
     if (getPortableRelativePath(root, real) === null || !await isApproved(absolute)) throw fail('DENIED');
     const stats = await fsApi.lstat(real);
     if (!stats.isDirectory()) throw fail('INVALID');
-    if (await isManaged(real, absolute)) throw fail('COS');
-    return { ref: { sourceId: ref.sourceId, relativePath: ref.relativePath }, absolute, real, stats, generation: source.sourceGeneration };
+    if (!allowManaged && await isManaged(real, absolute)) throw fail('COS');
+    return { ref: { sourceId: ref.sourceId, relativePath: ref.relativePath }, absolute, real, stats, generation: source.sourceGeneration, allowManaged };
+  }
+
+  async function resolveSourceDirectory(dirAbsolute, { allowManaged = false } = {}) {
+    const real = await fsApi.realpath(dirAbsolute).catch(() => { throw fail('ENOENT'); });
+    const stats = await fsApi.lstat(real).catch(() => { throw fail('ENOENT'); });
+    if (!stats.isDirectory()) throw fail('INVALID');
+    const managed = await isManaged(real, dirAbsolute);
+    if (!allowManaged && managed) throw fail('COS_CLIPBOARD');
+    const ref = await findDirectoryRef(real, dirAbsolute).catch(() => null);
+    if (ref) {
+      try {
+        return await resolveDirectory(ref, { allowManaged });
+      } catch (error) {
+        if (error.code === 'COS' && !allowManaged) throw fail('COS_CLIPBOARD');
+      }
+    }
+    return { ref: null, absolute: dirAbsolute, real, stats, external: true, allowManaged };
   }
 
   async function verifyDirectory(directory) {
-    const current = await resolveDirectory(directory.ref);
+    if (directory.external) {
+      const real = await fsApi.realpath(directory.real).catch(() => { throw fail('DIRECTORY_CHANGED'); });
+      const stats = await fsApi.lstat(real).catch(() => { throw fail('DIRECTORY_CHANGED'); });
+      if (!stats.isDirectory() || real !== directory.real || !sameObject(stats, directory.stats)) {
+        throw fail('DIRECTORY_CHANGED');
+      }
+      if (!directory.allowManaged && await isManaged(real, directory.absolute)) throw fail('COS_CLIPBOARD');
+      return;
+    }
+    const current = await resolveDirectory(directory.ref, { allowManaged: Boolean(directory.allowManaged) });
     if (current.generation !== directory.generation || current.real !== directory.real || current.absolute !== directory.absolute
       || !sameObject(current.stats, directory.stats)) throw fail('DIRECTORY_CHANGED');
   }
@@ -343,14 +375,72 @@ function createImageMoveService({
   }
 
   const publicEntry = ({ fromName, toName }) => ({ fromName, toName });
-  const publicDirectory = ({ ref, absolute, real }) => ({ ...ref, absolute, real });
-  const describe = (from, to, moved, skipped, pending) => ({
+  const publicDirectory = (directory) => (directory ? { ...(directory.ref || {}), absolute: directory.absolute, real: directory.real } : null);
+  const describe = (from, to, moved, skipped, pending, extra = {}) => ({
     from: publicDirectory(from), to: publicDirectory(to),
-    moved: moved.map(publicEntry), skipped, favoritesPending: pending.length
+    moved: moved.map(publicEntry), skipped, favoritesPending: pending.length,
+    ...extra
   });
 
+  async function copyFile(from, to, entry, keep) {
+    const sourceFile = path.join(from.real, entry.name);
+    const check = async () => {
+      await verifyDirectory(from);
+      await verifyDirectory(to);
+      await verifyFile(sourceFile, entry.stats);
+    };
+    await check();
+    const parsed = path.parse(entry.toName || entry.name);
+    let candidate = parsed.base;
+    let suffix = 2;
+    let destination;
+    const stage = await stageIn(to);
+    const temp = path.join(stage.path, 'original');
+    try {
+      await fsApi.copyFile(sourceFile, temp, fs.constants.COPYFILE_EXCL);
+      await fsApi.utimes(temp, entry.stats.atimeMs / 1000, entry.stats.mtimeMs / 1000).catch(() => {});
+      const copied = await fsApi.lstat(temp);
+      if (!copied.isFile() || copied.size !== entry.stats.size || await digest(sourceFile) !== await digest(temp)) {
+        throw fail('INTEGRITY');
+      }
+      await check();
+      const handle = await fsApi.open(temp, 'r');
+      try { await handle.sync(); } finally { await handle.close(); }
+      await verifyFile(temp, copied);
+      while (true) {
+        await check();
+        destination = path.join(to.real, candidate);
+        try {
+          await fsApi.link(temp, destination);
+          break;
+        } catch (error) {
+          if (error.code !== 'EEXIST' || !keep || suffix >= 10_000) throw error;
+          candidate = `${parsed.name} (${suffix++})${parsed.ext}`;
+        }
+      }
+      const directory = await fsApi.open(to.real, 'r');
+      try {
+        if (!sameObject(to.stats, await directory.stat())) throw fail('DIRECTORY_CHANGED');
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+      const finalStats = await verifyFile(destination, copied).catch(() => copied);
+      return { fromName: entry.name, toName: candidate, from, to, stats: finalStats, favorites: [] };
+    } finally {
+      try {
+        if (await stage.isOwned()) {
+          await fsApi.unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; });
+          await fsApi.rmdir(stage.path);
+        }
+      } catch (error) {
+        if (error.code !== 'ENOENT') console.warn('无法清理图片复制暂存:', error.code);
+      }
+    }
+  }
+
   async function syncFavorites(entry) {
-    if (!entry.favorites.length) return;
+    if (!entry.favorites.length || !entry.to?.ref) return;
     await verifyDirectory(entry.to);
     const real = path.join(entry.to.real, entry.toName);
     await verifyFile(real, entry.stats);
@@ -361,6 +451,128 @@ function createImageMoveService({
       albumPath: entry.to.absolute,
       name: entry.toName,
       stats: entry.stats
+    });
+  }
+
+  async function transferPaths(client, targetRef, inputPaths, options = {}) {
+    const mode = options.mode === 'move' ? 'move' : 'copy';
+    const { chooseConflict, confirmCross } = options;
+    return exclusive(async () => {
+      try {
+        const to = await resolveDirectory(targetRef);
+        if (!Array.isArray(inputPaths) || !inputPaths.length) {
+          throw fail(mode === 'move' ? 'EMPTY_MOVE' : 'EMPTY_PASTE');
+        }
+        const seen = new Set();
+        const entries = [];
+        const skipped = [];
+        const sourceDirCache = new Map();
+        for (const rawPath of inputPaths) {
+          if (typeof rawPath !== 'string' || !path.isAbsolute(rawPath)) continue;
+          const normalized = path.normalize(rawPath);
+          if (seen.has(normalized)) continue;
+          seen.add(normalized);
+          const displayName = path.basename(normalized) || normalized;
+          try {
+            const realFile = await fsApi.realpath(normalized).catch(() => { throw fail('ENOENT'); });
+            const stats = await maybeStat(fsApi, realFile);
+            if (!stats) throw fail('ENOENT');
+            if (stats.isDirectory()) throw fail('DIR_UNSUPPORTED');
+            if (!stats.isFile()) throw fail('NOT_IMAGE');
+            const name = path.basename(realFile);
+            if (!isImage(name)) throw fail('NOT_IMAGE');
+            const dirAbsolute = path.dirname(normalized);
+            const dirReal = path.dirname(realFile);
+            const cacheKey = `${dirReal}::${mode}`;
+            let from = sourceDirCache.get(cacheKey);
+            if (!from) {
+              from = await resolveSourceDirectory(dirAbsolute, { allowManaged: mode === 'copy' });
+              sourceDirCache.set(cacheKey, from);
+            }
+            const sameDirectory = sameObject(from.stats, to.stats) || from.real === to.real;
+            if (mode === 'move' && sameDirectory) throw fail('SAME_CLIPBOARD');
+            entries.push({ name, stats, from, sameDirectory });
+          } catch (error) {
+            skipped.push({ name: displayName, ...problem(error) });
+          }
+        }
+        if (!entries.length) {
+          const firstCode = skipped[0]?.code;
+          if (firstCode && skipped.every(item => item.code === firstCode)
+            && ['COS_CLIPBOARD', 'SAME_CLIPBOARD'].includes(firstCode)) {
+            return { ...problem({ code: firstCode }), mode, skipped };
+          }
+          const empty = problem({ code: mode === 'move' ? 'EMPTY_MOVE' : 'EMPTY_PASTE' });
+          return { ...empty, mode, skipped };
+        }
+        let keep = false;
+        const crossDirEntries = entries.filter(entry => !entry.sameDirectory);
+        if (chooseConflict && crossDirEntries.length) {
+          const conflicts = [];
+          for (const entry of crossDirEntries) {
+            if (await maybeStat(fsApi, path.join(to.real, entry.name))) conflicts.push(entry.name);
+          }
+          if (conflicts.length) {
+            const choice = await chooseConflict(conflicts, publicDirectory(to), { mode });
+            if (choice === 'cancel') throw fail('CANCELLED');
+            keep = choice === 'keep';
+          }
+        }
+        let crossConsent;
+        const confirm = async (fromDir) => {
+          crossConsent ??= Boolean(await confirmCross?.(publicDirectory(fromDir), publicDirectory(to)));
+          if (!crossConsent) throw fail('CANCELLED');
+        };
+        if (mode === 'move') {
+          const crossEntry = entries.find(entry => entry.from.stats.dev !== to.stats.dev);
+          if (crossEntry) await confirm(crossEntry.from);
+        }
+        const moved = [];
+        const pending = [];
+        const fromMap = new Map();
+        for (const entry of entries) {
+          try {
+            const result = mode === 'move'
+              ? await moveFile(entry.from, to, entry, keep, () => confirm(entry.from))
+              : await copyFile(entry.from, to, entry, entry.sameDirectory || keep);
+            moved.push(result);
+            fromMap.set(entry.from.real, entry.from);
+            try { invalidate(mode === 'move' ? entry.from : null, to); } catch (error) {
+              console.warn('未能使图片目录缓存失效:', error.code);
+            }
+            if (mode === 'move') {
+              try { await syncFavorites(result); } catch { pending.push(result); }
+            }
+          } catch (error) {
+            skipped.push({
+              name: entry.name, ...problem(error),
+              ...(error.copyLeft ? { copyLeft: true } : {}),
+              ...(error.recoveryPath ? { recoveryPath: error.recoveryPath } : {})
+            });
+          }
+        }
+        const uniqueFroms = [...fromMap.values()];
+        const primaryFrom = uniqueFroms[0] || entries[0]?.from || null;
+        let operation = null;
+        if (mode === 'move' && moved.length) {
+          const state = clientState(client);
+          operation = randomUUID();
+          state.operations.set(operation, { from: primaryFrom, to, moved, skipped, pending, multiSource: true });
+          for (const [id, record] of state.operations) {
+            if (state.operations.size <= 32) break;
+            if (id !== operation && !record.pending.length) state.operations.delete(id);
+          }
+        }
+        return {
+          operation,
+          mode,
+          ...describe(primaryFrom, to, moved, skipped, pending, {
+            froms: uniqueFroms.map(publicDirectory)
+          })
+        };
+      } catch (error) {
+        return { ...problem(error), mode };
+      }
     });
   }
 
@@ -442,18 +654,71 @@ function createImageMoveService({
       try {
         if (!record?.moved.length) throw fail('EXPIRED');
         const { from, to } = record;
-        const entries = record.moved.map(entry => ({
-          name: entry.toName,
-          toName: entry.fromName,
-          stats: entry.stats,
-          pendingFavorites: record.pending.includes(entry) ? entry.favorites : null
-        }));
-        const result = await run(to, from, entries, [], options, true);
-        const restored = new Set(result.moved.map(entry => entry.fromName));
+        if (!record.multiSource) {
+          const entries = record.moved.map(entry => ({
+            name: entry.toName,
+            toName: entry.fromName,
+            stats: entry.stats,
+            pendingFavorites: record.pending.includes(entry) ? entry.favorites : null
+          }));
+          const result = await run(to, from, entries, [], options, true);
+          const restored = new Set(result.moved.map(entry => entry.fromName));
+          record.moved = record.moved.filter(entry => !restored.has(entry.toName));
+          record.pending = record.pending.filter(entry => !restored.has(entry.toName)).concat(result.pending);
+          return { operation, canUndo: record.moved.length > 0,
+            ...describe(to, from, result.moved, result.skipped, record.pending) };
+        }
+        await verifyDirectory(to);
+        let crossConsent;
+        const confirm = async (targetDir) => {
+          crossConsent ??= Boolean(await options.confirmCross?.(publicDirectory(to), publicDirectory(targetDir)));
+          if (!crossConsent) throw fail('CANCELLED');
+        };
+        const crossEntry = record.moved.find(entry => entry.from && entry.from.stats.dev !== to.stats.dev);
+        if (crossEntry) await confirm(crossEntry.from);
+        const moved = [];
+        const skipped = [];
+        const pending = [];
+        const targetMap = new Map();
+        for (const entry of record.moved) {
+          const targetDir = entry.from;
+          const undoEntry = {
+            name: entry.toName,
+            toName: entry.fromName,
+            stats: entry.stats,
+            pendingFavorites: record.pending.includes(entry) ? entry.favorites : null
+          };
+          try {
+            await verifyDirectory(targetDir);
+            checkPair(to, targetDir);
+            const result = await moveFile(to, targetDir, undoEntry, false, () => confirm(targetDir));
+            moved.push(result);
+            targetMap.set(targetDir.real, targetDir);
+            try { invalidate(to, targetDir); } catch (error) {
+              console.warn('未能使图片目录缓存失效:', error.code);
+            }
+            if (undoEntry.pendingFavorites) result.favorites.push(...undoEntry.pendingFavorites);
+            try { await syncFavorites(result); } catch { pending.push(result); }
+          } catch (error) {
+            skipped.push({
+              name: undoEntry.name, ...problem(error),
+              ...(error.copyLeft ? { copyLeft: true } : {}),
+              ...(error.recoveryPath ? { recoveryPath: error.recoveryPath } : {})
+            });
+          }
+        }
+        const restored = new Set(moved.map(entry => entry.fromName));
         record.moved = record.moved.filter(entry => !restored.has(entry.toName));
-        record.pending = record.pending.filter(entry => !restored.has(entry.toName)).concat(result.pending);
-        return { operation, canUndo: record.moved.length > 0,
-          ...describe(to, from, result.moved, result.skipped, record.pending) };
+        record.pending = record.pending.filter(entry => !restored.has(entry.toName)).concat(pending);
+        const uniqueTargets = [...targetMap.values()];
+        const primaryTarget = uniqueTargets[0] || from;
+        return {
+          operation,
+          canUndo: record.moved.length > 0,
+          ...describe(to, primaryTarget, moved, skipped, record.pending, {
+            tos: uniqueTargets.map(publicDirectory)
+          })
+        };
       } catch (error) {
         return problem(error);
       }
@@ -473,7 +738,7 @@ function createImageMoveService({
     });
   }
 
-  return { begin, preview, commit, undo, retryFavorites };
+  return { begin, preview, commit, transferPaths, undo, retryFavorites };
 }
 
 module.exports = { createImageMoveService, isCosMoveDirectory, isImageMoveStagingName };

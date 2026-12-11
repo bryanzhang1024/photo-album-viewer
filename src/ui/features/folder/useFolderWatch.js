@@ -31,14 +31,25 @@ export default function useFolderWatch({
   }, [subscription, paneId, sourceId, relativePath, reloadAll]);
 
   useLayoutEffect(() => subscribeImageMoves(payload => {
-    if (!payload?.from || !payload?.to || !payload.moved?.length) return;
-    const paths = [payload.from.absolute, payload.from.real, payload.to.absolute, payload.to.real].filter(Boolean);
+    if (!payload?.moved?.length) return;
+    const isCopy = payload.mode === 'copy';
+    const fromEntries = [
+      ...(Array.isArray(payload.froms) ? payload.froms : []),
+      ...(payload.from ? [payload.from] : [])
+    ].filter(Boolean);
+    const toEntries = [
+      ...(Array.isArray(payload.tos) ? payload.tos : []),
+      ...(payload.to ? [payload.to] : [])
+    ].filter(Boolean);
+    if (!toEntries.length && !fromEntries.length) return;
+    const affectedEntries = isCopy ? toEntries : [...fromEntries, ...toEntries];
+    const paths = affectedEntries.flatMap(entry => [entry.absolute, entry.real]).filter(Boolean);
     invalidateMovedFolderCovers(paths);
     const current = resolvePortableRelativePath(rootPath, relativePath);
-    const sameVisit = entry => (entry.sourceId === sourceId && entry.relativePath === relativePath)
-      || current === entry.absolute || current === entry.real;
-    if (sameVisit(payload.from)) clearMovedSelection(payload.moved);
-    if (sameVisit(payload.from) || sameVisit(payload.to)
+    const sameVisit = entry => Boolean(entry) && ((entry.sourceId === sourceId && entry.relativePath === relativePath)
+      || current === entry.absolute || current === entry.real);
+    if (!isCopy && fromEntries.some(sameVisit)) clearMovedSelection(payload.moved);
+    if (affectedEntries.some(sameVisit)
       || paths.some(candidate => getPortableRelativePath(current, candidate) !== null)) {
       // The main process already invalidated these exact locations. Don't
       // flush the global cover cache just to reread the affected panes.

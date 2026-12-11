@@ -270,3 +270,47 @@ test('实时发布当前页、选择与非查看器模态框的菜单状态', as
   await userEvent.click(within(modal).getByRole('button', { name: '关闭' }));
   await waitFor(() => expect(snapshot()).toMatchObject({ viewer: false, overlay: false }));
 });
+
+test('普通文件夹响应 paste / move-paste 菜单命令，搜索框聚焦时 paste 走原生文本粘贴', async () => {
+  window.localStorage.clear();
+  installMock();
+  const baseInvoke = window.electronAPI.invoke.getMockImplementation();
+  window.electronAPI.invoke.mockImplementation(async (channel, ...args) => {
+    if (channel === 'move-images') {
+      const req = args[0];
+      if (req.action === 'paste') {
+        return { mode: 'copy', operation: null, moved: [{ fromName: 'a.jpg', toName: 'a.jpg' }], skipped: [], favoritesPending: 0 };
+      }
+      if (req.action === 'move-paste') {
+        return { mode: 'move', operation: 'op-1', moved: [{ fromName: 'b.jpg', toName: 'b.jpg' }], skipped: [], favoritesPending: 0 };
+      }
+    }
+    return baseInvoke(channel, ...args);
+  });
+
+  render(<App />);
+  const sidebar = within(screen.getByLabelText('侧栏'));
+  await userEvent.click((await sidebar.findByText('A-库')).closest('button'));
+  await screen.findByLabelText('文件网格');
+
+  await act(async () => send('paste'));
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith('move-images', {
+    action: 'paste',
+    directory: { sourceId: SOURCE.sourceId, relativePath: '' }
+  });
+  expect(await screen.findByText(/已粘贴 1 张/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '撤销' })).not.toBeInTheDocument();
+
+  await act(async () => send('move-paste'));
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith('move-images', {
+    action: 'move-paste',
+    directory: { sourceId: SOURCE.sourceId, relativePath: '' }
+  });
+  expect(await screen.findByText(/已移动 1 张/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '撤销' })).toBeInTheDocument();
+
+  const search = screen.getByPlaceholderText('搜索这个文件夹');
+  search.focus();
+  await act(async () => send('paste'));
+  expect(window.electronAPI.invoke).toHaveBeenCalledWith('paste-text');
+});
