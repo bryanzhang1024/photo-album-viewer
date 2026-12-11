@@ -27,7 +27,10 @@ export const SHORTCUTS = {
   preview: { keys: 'Space', label: '预览选中的照片' },
   adjacentSet: { keys: '⌥← / ⌥→、A / D', label: '上一个 / 下一个文件夹（Cos 套内为上一套 / 下一套）' },
   random: { keys: 'R', label: '随机打开照片' },
+  copyFiles: { keys: '⌘C', label: '复制原图' },
   copyPath: { keys: '⌥⌘C', label: '复制路径' },
+  pasteFiles: { keys: '⌘V', label: '粘贴图片到当前文件夹' },
+  movePasteFiles: { keys: '⌥⌘V', label: '移动图片到当前文件夹' },
   favorite: { keys: 'C', label: '收藏（文件夹列表）' },
   reveal: { keys: 'O', label: '在 Finder 显示（文件夹列表）' },
   trash: { keys: 'Del / ⌘⌫', label: '移到废纸篓' },
@@ -57,7 +60,7 @@ export const HELP_GROUPS = [
   },
   {
     title: '文件夹与 Cos 套内',
-    ids: ['moveSelection', 'jumpEnds', 'openSelected', 'preview', 'adjacentSet', 'random', 'copyPath', 'favorite', 'reveal', 'trash']
+    ids: ['moveSelection', 'jumpEnds', 'openSelected', 'preview', 'adjacentSet', 'random', 'copyFiles', 'copyPath', 'pasteFiles', 'movePasteFiles', 'favorite', 'reveal', 'trash']
   },
   {
     title: '大图查看器',

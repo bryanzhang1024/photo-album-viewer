@@ -53,10 +53,11 @@ function buildAppMenu({ send, toggleFullscreen }) {
         { role: 'redo', label: '重做' },
         { type: 'separator' },
         { role: 'cut', label: '剪切' },
-        // 自定义复制：查看器里复制当前图片文件，其它地方走系统复制
+        // 自定义复制/粘贴：按上下文操作原图文件，输入框内回退系统文本剪贴板
         command('复制', 'CmdOrCtrl+C', 'copy'),
         command('复制路径', 'Alt+CmdOrCtrl+C', 'copy-path'),
-        { role: 'paste', label: '粘贴' },
+        command('粘贴', 'CmdOrCtrl+V', 'paste'),
+        command('将项目移动到这里', 'Alt+CmdOrCtrl+V', 'move-paste'),
         command('全选', 'CmdOrCtrl+A', 'select-all'),
         { type: 'separator' },
         command('查找…', 'CmdOrCtrl+F', 'focus-search')
@@ -144,6 +145,8 @@ function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = fal
   apply('refresh', { enabled: browse && snapshot.refresh === true, label: refreshLabel });
   apply('close-tab', { label: viewer ? '关闭大图' : snapshot.layer === 'dialog' ? '关闭对话框' : snapshot.layer === 'menu' ? '关闭菜单' : singleTab || kind === 'settings' ? '关闭当前窗口' : '关闭标签页' });
   enable('copy-path', hasWindow && (browse || viewer) && snapshot.copyPath === true);
+  enable('paste', hasWindow && (snapshot.editable === true || kind === 'settings' || (browse && snapshot.paste === true)));
+  enable('move-paste', hasWindow && browse && snapshot.paste === true);
   apply('fullscreen', { enabled: hasWindow, label: fullscreen ? '退出全屏' : '进入全屏' });
 }
 

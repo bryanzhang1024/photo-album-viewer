@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { fileURLToPath } = require('url');
 const CHANNELS = require('../../common/ipc-channels');
 
 function escapePlistString(value) {
@@ -9,6 +10,90 @@ function escapePlistString(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function decodeXmlEntities(value) {
+  return String(value).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (match, entity) => {
+    if (entity === 'amp') return '&';
+    if (entity === 'lt') return '<';
+    if (entity === 'gt') return '>';
+    if (entity === 'quot') return '"';
+    if (entity === 'apos') return '\'';
+    if (entity.startsWith('#x') || entity.startsWith('#X')) {
+      const codePoint = Number.parseInt(entity.slice(2), 16);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+    }
+    if (entity.startsWith('#')) {
+      const codePoint = Number.parseInt(entity.slice(1), 10);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+    }
+    return match;
+  });
+}
+
+function parsePlistStringArray(xml) {
+  if (typeof xml !== 'string' || !xml.includes('<string>')) return [];
+  const results = [];
+  const regex = /<string>([\s\S]*?)<\/string>/g;
+  let match;
+  while ((match = regex.exec(xml)) !== null) {
+    const decoded = decodeXmlEntities(match[1]);
+    if (decoded) results.push(decoded);
+  }
+  return results;
+}
+
+function parseFileUrlList(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  const results = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('file://')) continue;
+    // Ignore macOS opaque file-id reference URLs when standard path is unavailable.
+    if (trimmed.startsWith('file:///.file/id=')) continue;
+    try {
+      const filePath = fileURLToPath(trimmed);
+      if (filePath) results.push(filePath);
+    } catch {
+      // Ignore malformed URL entries.
+    }
+  }
+  return results;
+}
+
+function readClipboardFilePaths({
+  clipboard = require('electron').clipboard,
+  platform = process.platform,
+  normalizeAbsolutePath = (input) => (typeof input === 'string' && path.isAbsolute(input) ? path.normalize(input) : null)
+} = {}) {
+  if (!clipboard) return [];
+  let candidates = [];
+  if (platform === 'darwin') {
+    if (typeof clipboard.readBuffer === 'function') {
+      try {
+        const buffer = clipboard.readBuffer('NSFilenamesPboardType');
+        if (buffer && buffer.length > 0) {
+          candidates = parsePlistStringArray(buffer.toString('utf8'));
+        }
+      } catch {
+        candidates = [];
+      }
+    }
+    if (!candidates.length && typeof clipboard.read === 'function') {
+      try {
+        const rawUrl = clipboard.read('public.file-url');
+        candidates = parseFileUrlList(rawUrl);
+      } catch {
+        candidates = [];
+      }
+    }
+  }
+  const seen = new Set();
+  for (const item of candidates) {
+    const normalized = normalizeAbsolutePath(item);
+    if (normalized) seen.add(normalized);
+  }
+  return [...seen];
 }
 
 function createPlistArray(values) {
@@ -157,4 +242,11 @@ function registerClipboardIpc({ ipcMain, assertApprovedPath, normalizeAbsolutePa
   });
 }
 
-module.exports = { registerClipboardIpc };
+module.exports = {
+  registerClipboardIpc,
+  createPlistArray,
+  decodeXmlEntities,
+  parsePlistStringArray,
+  parseFileUrlList,
+  readClipboardFilePaths
+};

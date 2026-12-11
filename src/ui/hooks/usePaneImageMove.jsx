@@ -19,6 +19,7 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
   const [hint, setHint] = useState(null);
   const [notices, setNotices] = useState({});
   const [workingPane, setWorkingPane] = useState(null);
+  const [workingAction, setWorkingAction] = useState(null);
 
   useEffect(() => {
     const clear = () => {
@@ -97,11 +98,16 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
     if (busy.current) return;
     busy.current = true;
     setWorkingPane(id);
+    setWorkingAction(action);
     const result = await ask({ action, ...fields });
     busy.current = false;
     setWorkingPane(null);
+    setWorkingAction(null);
     if (result.error) {
-      update(id, { error: result.error });
+      setNotices(previous => ({
+        ...previous,
+        [id]: { error: result.error, result: result.skipped?.length ? { skipped: result.skipped } : null, action, undo: false }
+      }));
       return;
     }
     if (action === 'retry-favorites') {
@@ -117,9 +123,16 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
       ...previous,
       [id]: {
         error: '', result, action, filtered,
-        undo: result.canUndo ?? Boolean(result.operation && result.moved?.length)
+        undo: action !== 'paste' && (result.canUndo ?? Boolean(result.operation && result.moved?.length))
       }
     }));
+  };
+
+  const pasteFromClipboard = async (id, mode = 'copy') => {
+    const target = panes[id];
+    const directory = target?.location?.kind === 'folder' ? folderRef(target) : null;
+    if (!directory || hasOverlay() || busy.current) return;
+    await complete(id, mode === 'move' ? 'move-paste' : 'paste', { directory }, target.searchQuery);
   };
 
   const dropProps = id => ({
@@ -165,12 +178,13 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
   return {
     context: split ? { start } : null,
     dropProps,
+    pasteFromClipboard,
     feedback(id) {
       const visibleHint = hint?.id === id && hint.key === visitKey(panes[id]) ? hint : null;
       const notice = notices[id];
       const operation = notice?.result?.operation;
       return <MoveFeedback hint={split ? visibleHint : null} notice={notice}
-        working={workingPane === id} busy={workingPane !== null}
+        working={workingPane === id} workingAction={workingAction} busy={workingPane !== null}
         undo={() => complete(id, 'undo', { operation })}
         retry={() => complete(id, 'retry-favorites', { operation })}
         dismiss={() => setNotices(previous => ({ ...previous, [id]: null }))} />;
@@ -178,20 +192,26 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
   };
 }
 
-function MoveFeedback({ hint, notice, working, busy, undo, retry, dismiss }) {
+function MoveFeedback({ hint, notice, working, workingAction, busy, undo, retry, dismiss }) {
   if (hint) {
     return <div className="pane-move-hint" data-valid={Boolean(hint.plan)} role="status">
       <span>{hint.error || (hint.pending ? '正在检查投放位置…' : `移动 ${hint.count} 张到「${hint.title}」`)}</span>
     </div>;
   }
-  if (working) return <div className="pane-move-notice" role="status">正在处理图片移动…</div>;
+  if (working) {
+    return <div className="pane-move-notice" role="status">
+      {workingAction === 'paste' ? '正在粘贴图片…' : '正在处理图片移动…'}
+    </div>;
+  }
   if (!notice) return null;
   const { error, result, action, filtered } = notice;
   const count = result?.moved?.length || 0;
   const skipped = result?.skipped || [];
   const pending = result?.favoritesPending || 0;
+  const hasMoved = Boolean(result?.moved);
+  const verb = action === 'undo' ? '已撤销' : action === 'paste' ? '已粘贴' : '已移动';
   const summary = result && [
-    action === 'undo' ? `已撤销 ${count} 张` : `已移动 ${count} 张`,
+    hasMoved ? `${verb} ${count} 张` : '',
     skipped.length ? `跳过 ${skipped.length} 张` : '',
     pending ? `${pending} 张收藏待同步` : '',
     filtered ? '有图片已到达，但不符合当前搜索' : ''

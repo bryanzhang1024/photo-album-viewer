@@ -20,7 +20,7 @@ const { createDirectoryWatchService, createDirectoryWatchHandler } = require('./
 const { CosLibraryService } = require('./services/CosLibraryService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
-const { registerClipboardIpc } = require('./services/ClipboardIpc');
+const { registerClipboardIpc, readClipboardFilePaths } = require('./services/ClipboardIpc');
 const { createImageMoveService, isCosMoveDirectory } = require('./services/ImageMoveService');
 const {
   createFolderLaunchTarget: resolveFolderLaunchTarget
@@ -391,7 +391,16 @@ app.whenReady().then(async () => {
         void openSettingsWindow(command === 'open-shortcuts' ? 'shortcuts' : undefined);
         return;
       }
-      BrowserWindow.getFocusedWindow()?.webContents.send(CHANNELS.MENU_COMMAND, { command });
+      const focused = BrowserWindow.getFocusedWindow();
+      if (!focused || focused.isDestroyed()) return;
+      if (command === 'paste') {
+        const snapshot = windowMenuSnapshots.get(focused);
+        if (!snapshot || snapshot.editable === true || snapshot.kind === 'settings') {
+          focused.webContents.paste();
+          return;
+        }
+      }
+      focused.webContents.send(CHANNELS.MENU_COMMAND, { command });
     },
     toggleFullscreen: () => toggleFullscreen(BrowserWindow.getFocusedWindow())
   });
@@ -1172,8 +1181,24 @@ registerClipboardIpc({
   localImageExtensions: LOCAL_IMAGE_EXTENSIONS
 });
 
+ipcMain.handle(CHANNELS.PASTE_TEXT, (event) => {
+  if (!event.sender.isDestroyed()) event.sender.paste();
+  return true;
+});
+
 const imageMoves = createImageMoveService({
   getSourceRoot: id => sourceRootService.getSourceRoot(id),
+  async findDirectoryRef(dirReal, dirAbsolute) {
+    const sources = await sourceRootService.listSourceRoots();
+    for (const candidate of [dirAbsolute, dirReal]) {
+      if (!candidate) continue;
+      const match = findUniqueLongestSourceRoot(sources, candidate);
+      if (match.status === 'resolved') {
+        return { sourceId: match.source.sourceId, relativePath: match.relativePath };
+      }
+    }
+    return null;
+  },
   isApproved: assertApprovedPath,
   isImage: name => LOCAL_IMAGE_EXTENSIONS.has(path.extname(name).toLowerCase()),
   async isManaged(real, absolute) {
@@ -1209,7 +1234,7 @@ const imageMoves = createImageMoveService({
   captureFavorites: (file, stats) => FavoritesService.captureTrashedImageFavorites(file, stats, { includeAliases: true }),
   rebindFavorites: FavoritesService.rebindMovedImages,
   invalidate(from, to) {
-    const paths = new Set([from.absolute, from.real, to.absolute, to.real]);
+    const paths = new Set([from?.absolute, from?.real, to?.absolute, to?.real].filter(Boolean));
     for (const directory of paths) {
       DirectorySnapshotService.invalidateDirectory(directory);
       folderCoverService.invalidateDirectory(directory);
@@ -1224,7 +1249,7 @@ ipcMain.handle(CHANNELS.MOVE_IMAGES, async (event, request) => {
   if (action === 'begin') return imageMoves.begin(sender, directory, images);
   if (action === 'preview') return imageMoves.preview(sender, ticket, directory);
   if (action === 'retry-favorites') return imageMoves.retryFavorites(sender, operation);
-  if (action !== 'commit' && action !== 'undo') return { error: '无效的移动请求' };
+  if (!['commit', 'undo', 'paste', 'move-paste'].includes(action)) return { error: '无效的移动请求' };
   const window = BrowserWindow.fromWebContents(sender);
   if (!window || window.isDestroyed()) return { error: '窗口已关闭，未移动图片' };
   const options = {
@@ -1237,25 +1262,35 @@ ipcMain.handle(CHANNELS.MOVE_IMAGES, async (event, request) => {
       });
       return response === 1;
     },
-    async chooseConflict(names, to) {
+    async chooseConflict(names, to, { mode } = {}) {
       if (window.isDestroyed()) return 'cancel';
+      const cancelLabel = mode === 'copy' ? '取消粘贴' : '取消移动';
       const { response } = await dialog.showMessageBox(window, {
         type: 'warning', message: `${names.length} 张图片与目标同名`,
         detail: `${to.absolute}\n不会覆盖已有文件。`,
-        buttons: ['跳过同名', '保留两份（自动改名）', '取消移动'],
+        buttons: ['跳过同名', '保留两份（自动改名）', cancelLabel],
         defaultId: 0, cancelId: 2, noLink: true
       });
       return ['skip', 'keep', 'cancel'][response];
     }
   };
-  const result = action === 'undo'
-    ? await imageMoves.undo(sender, operation, options)
-    : await imageMoves.commit(sender, ticket, plan, options);
+  let result;
+  if (action === 'undo') {
+    result = await imageMoves.undo(sender, operation, options);
+  } else if (action === 'paste' || action === 'move-paste') {
+    const inputPaths = readClipboardFilePaths({ normalizeAbsolutePath });
+    result = await imageMoves.transferPaths(sender, directory, inputPaths, {
+      ...options,
+      mode: action === 'move-paste' ? 'move' : 'copy'
+    });
+  } else {
+    result = await imageMoves.commit(sender, ticket, plan, options);
+  }
   if (result.moved?.length) {
-    const { from, to, moved } = result;
+    const { mode, from, froms, to, tos, moved } = result;
     for (const target of windows) {
       if (!target.isDestroyed() && !target.webContents.isDestroyed()) {
-        target.webContents.send(CHANNELS.IMAGES_MOVED, { from, to, moved });
+        target.webContents.send(CHANNELS.IMAGES_MOVED, { mode, from, froms, to, tos, moved });
       }
     }
   }

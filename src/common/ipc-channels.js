@@ -31,6 +31,7 @@ module.exports = {
     COPY_IMAGE_TO_CLIPBOARD: 'copy-image-to-clipboard',
     COPY_IMAGES_TO_CLIPBOARD: 'copy-images-to-clipboard',
     COPY_PATHS_TO_CLIPBOARD: 'copy-paths-to-clipboard',
+    PASTE_TEXT: 'paste-text',
     DRAG_IMAGES: 'drag-images',
     TRASH_IMAGE: 'trash-image',
     MOVE_IMAGES: 'move-images',

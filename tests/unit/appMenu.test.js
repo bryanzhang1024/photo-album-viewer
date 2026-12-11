@@ -52,6 +52,8 @@ describe('应用菜单', () => {
     expect(copy.role).toBeUndefined();
     expect(copy.label).toBe('复制');
     expect(items[items.indexOf(copy) + 1]).toMatchObject({ label: '复制路径', accelerator: 'Alt+CmdOrCtrl+C' });
+    expect(items[items.indexOf(copy) + 2]).toMatchObject({ label: '粘贴', accelerator: 'CmdOrCtrl+V', id: 'paste' });
+    expect(items[items.indexOf(copy) + 3]).toMatchObject({ label: '将项目移动到这里', accelerator: 'Alt+CmdOrCtrl+V', id: 'move-paste' });
   });
 
   test('点击菜单项会发出对应命令', () => {
@@ -79,19 +81,30 @@ test('聚焦窗口的能力驱动菜单可用性、勾选及刷新名称', () =>
   expect(item('forward').enabled).toBe(false);
   expect(item('previous-set').enabled).toBe(true);
   expect(item('copy-path').enabled).toBe(false);
-  updateAppMenu(menu, { kind: 'folder', viewMode: 'list', copyPath: true });
+  updateAppMenu(menu, { kind: 'folder', viewMode: 'list', copyPath: true, paste: true });
   expect(item('previous-set')).toMatchObject({ label: '上一个文件夹', enabled: false });
   expect(item('next-set')).toMatchObject({ label: '下一个文件夹', enabled: false });
   expect(item('view-list')).toMatchObject({ enabled: true, checked: true });
   expect(item('view-grid').checked).toBe(false);
-  updateAppMenu(menu, { kind: 'folder', viewer: true, viewMode: 'list', copyPath: true });
+  expect(item('paste').enabled).toBe(true);
+  expect(item('move-paste').enabled).toBe(true);
+  updateAppMenu(menu, { kind: 'folder', editable: true, paste: false });
+  expect(item('paste').enabled).toBe(true);
+  expect(item('move-paste').enabled).toBe(false);
+  updateAppMenu(menu, { kind: 'folder', viewer: true, viewMode: 'list', copyPath: true, paste: false });
   expect(item('view-list').enabled).toBe(false);
   expect(item('copy-path').enabled).toBe(true);
+  expect(item('paste').enabled).toBe(false);
+  expect(item('move-paste').enabled).toBe(false);
   expect(item('close-tab').label).toBe('关闭大图');
   updateAppMenu(menu, { kind: 'cos-set', nextSet: true });
   expect(item('previous-set')).toMatchObject({ label: '上一套', enabled: false });
   expect(item('next-set')).toMatchObject({ label: '下一套', enabled: true });
+  expect(item('paste').enabled).toBe(false);
+  expect(item('move-paste').enabled).toBe(false);
   updateAppMenu(menu, { kind: 'settings' });
   expect(item('copy-path').enabled).toBe(false);
+  expect(item('paste').enabled).toBe(true);
+  expect(item('move-paste').enabled).toBe(false);
   expect(item('refresh').enabled).toBe(false);
 });

@@ -511,6 +511,9 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       const viewerCommands = ['copy', 'copy-path', 'zoom-in', 'zoom-out', 'zoom-reset'];
       if (!(hasViewer && viewerCommands.includes(command))) {
         if (command === 'copy' && isEditable(document.activeElement)) document.execCommand?.('copy');
+        if (command === 'paste' && isEditable(document.activeElement)) {
+          invoke(CHANNELS.PASTE_TEXT).catch(() => document.execCommand?.('paste'));
+        }
         return;
       }
     }
@@ -587,6 +590,18 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           window.dispatchEvent(new CustomEvent('pav:copy-selection-path', { cancelable: true }));
         }
         break;
+      case 'paste':
+        if (isEditable(document.activeElement)) {
+          invoke(CHANNELS.PASTE_TEXT).catch(() => document.execCommand?.('paste'));
+        } else if (location.kind === 'folder' && source) {
+          void imageMove.pasteFromClipboard(layout.focus, 'copy');
+        }
+        break;
+      case 'move-paste':
+        if (!isEditable(document.activeElement) && location.kind === 'folder' && source) {
+          void imageMove.pasteFromClipboard(layout.focus, 'move');
+        }
+        break;
       default:
         break;
     }
@@ -640,6 +655,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         viewMode: hasViewToggle ? toolbarViewMode : null,
         search: searchable,
         refresh: refreshable,
+        editable,
+        paste: !editable && location.kind === 'folder' && Boolean(source),
         copyPath: viewer || (!editable && !!pageCapabilities?.copyPath),
         previousSet: !editable && !!pageCapabilities?.previousSet,
         nextSet: !editable && !!pageCapabilities?.nextSet
@@ -656,7 +673,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       document.removeEventListener('focusin', publish);
       document.removeEventListener('focusout', publish);
     };
-  }, [location.kind, layout.split, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
+  }, [location.kind, Boolean(source), layout.split, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
     hasViewToggle, toolbarViewMode, searchable, refreshable, pageCapabilities, topLayer]);
 
   const menuItems = useMemo(() => {
