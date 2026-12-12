@@ -308,6 +308,131 @@ test('single-pane native drag stays intact, while split body drag and original h
   expect(requests.mock.calls.filter(([request]) => request.action === 'begin')).toHaveLength(1);
 });
 
+test('move feedback names destination, pauses while hovered, then auto-dismisses', async () => {
+  jest.useFakeTimers();
+  try {
+    const request = jest.fn(async ({ action }) => {
+      if (action === 'begin') return { ticket: 'ticket' };
+      if (action === 'preview') return { plan: 'plan', title: 'beta', count: 1 };
+      if (action === 'commit') return {
+        operation: 'operation', to: { absolute: '/beta' }, moved: [{ fromName: 'alpha.jpg', toName: 'alpha.jpg' }], skipped: []
+      };
+      return { moved: [], skipped: [] };
+    });
+    setup(undefined, request);
+    await screen.findByText('alpha.jpg');
+    toggle();
+    await screen.findByText('beta.jpg');
+    const left = screen.getByRole('region', { name: '主窗格' });
+    const right = screen.getByRole('region', { name: '副窗格' });
+    const transfer = photoTransfer();
+    fireEvent.dragStart(within(left).getByText('alpha.jpg').closest('.grid-card').querySelector('.grid-card-cover'), { dataTransfer: transfer });
+    fireEvent.drop(right.querySelector('.folder-body'), { dataTransfer: transfer });
+    const notice = await within(right).findByText('已移动 1 张到「beta」');
+    const bar = notice.closest('.pane-move-notice');
+    fireEvent.mouseEnter(bar);
+    act(() => jest.advanceTimersByTime(10000));
+    expect(within(right).getByText('已移动 1 张到「beta」')).toBeVisible();
+    fireEvent.mouseLeave(bar);
+    act(() => jest.advanceTimersByTime(10000));
+    expect(within(right).queryByText('已移动 1 张到「beta」')).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('move feedback clears when switching folder and auto-dismisses undo after 4.5s', async () => {
+  jest.useFakeTimers();
+  try {
+    const request = jest.fn(async ({ action }) => {
+      if (action === 'begin') return { ticket: 'ticket' };
+      if (action === 'preview') return { plan: 'plan', title: 'beta', count: 1 };
+      if (action === 'commit') return {
+        operation: 'op-1', to: { absolute: '/beta' }, moved: [{ fromName: 'alpha.jpg', toName: 'alpha.jpg' }], skipped: []
+      };
+      if (action === 'undo') return {
+        operation: 'op-1', canUndo: false, to: { absolute: '/alpha' }, moved: [{ fromName: 'alpha.jpg', toName: 'alpha.jpg' }], skipped: []
+      };
+      return { moved: [], skipped: [] };
+    });
+    setup([folder('alpha'), folder('beta'), folder('gamma')], request);
+    await screen.findByText('alpha.jpg');
+    toggle();
+    await screen.findByText('beta.jpg');
+    const left = screen.getByRole('region', { name: '主窗格' });
+    const right = screen.getByRole('region', { name: '副窗格' });
+    const transfer = photoTransfer();
+    fireEvent.dragStart(within(left).getByText('alpha.jpg').closest('.grid-card').querySelector('.grid-card-cover'), { dataTransfer: transfer });
+    fireEvent.drop(right.querySelector('.folder-body'), { dataTransfer: transfer });
+    await within(right).findByText('已移动 1 张到「beta」');
+
+    fireEvent.click(within(right).getByRole('button', { name: '撤销' }));
+    await within(right).findByText('已撤销 1 张');
+    act(() => jest.advanceTimersByTime(4400));
+    expect(within(right).getByText('已撤销 1 张')).toBeVisible();
+    act(() => jest.advanceTimersByTime(200));
+    expect(within(right).queryByText('已撤销 1 张')).toBeNull();
+
+    // Drag again, then switch the right pane to another tab: notice clears immediately.
+    const transfer2 = photoTransfer();
+    fireEvent.dragStart(within(left).getByText('alpha.jpg').closest('.grid-card').querySelector('.grid-card-cover'), { dataTransfer: transfer2 });
+    fireEvent.drop(right.querySelector('.folder-body'), { dataTransfer: transfer2 });
+    await within(right).findByText('已移动 1 张到「beta」');
+    fireEvent.mouseDown(right);
+    clickTab('gamma');
+    await waitFor(() => expect(within(right).queryByText('已移动 1 张到「beta」')).toBeNull());
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('exceptional move feedback keeps notice but expires undo after 10s, then auto-dismisses after favorite retry', async () => {
+  jest.useFakeTimers();
+  try {
+    const request = jest.fn(async ({ action }) => {
+      if (action === 'begin') return { ticket: 'ticket' };
+      if (action === 'preview') return { plan: 'plan', title: 'beta', count: 1 };
+      if (action === 'commit') return {
+        operation: 'op-fav', to: { absolute: '/beta' }, moved: [{ fromName: 'alpha.jpg', toName: 'alpha.jpg' }],
+        skipped: [], favoritesPending: 1
+      };
+      if (action === 'retry-favorites') return { favoritesPending: 0 };
+      return { moved: [], skipped: [] };
+    });
+    setup(undefined, request);
+    await screen.findByText('alpha.jpg');
+    toggle();
+    await screen.findByText('beta.jpg');
+    const left = screen.getByRole('region', { name: '主窗格' });
+    const right = screen.getByRole('region', { name: '副窗格' });
+    const transfer = photoTransfer();
+    fireEvent.dragStart(within(left).getByText('alpha.jpg').closest('.grid-card').querySelector('.grid-card-cover'), { dataTransfer: transfer });
+    fireEvent.drop(right.querySelector('.folder-body'), { dataTransfer: transfer });
+
+    const status = await within(right).findByText('已移动 1 张到「beta」 · 1 张收藏待同步');
+    expect(within(right).getByRole('button', { name: '撤销' })).toBeVisible();
+    expect(within(right).getByRole('button', { name: '重试同步' })).toBeVisible();
+
+    const bar = status.closest('.pane-move-notice');
+    fireEvent.mouseEnter(bar);
+    act(() => jest.advanceTimersByTime(10000));
+    expect(within(right).getByRole('button', { name: '撤销' })).toBeVisible();
+    fireEvent.mouseLeave(bar);
+    act(() => jest.advanceTimersByTime(10000));
+
+    // Undo button expired, but notice and retry button stay visible.
+    expect(within(right).queryByRole('button', { name: '撤销' })).toBeNull();
+    expect(within(right).getByRole('button', { name: '重试同步' })).toBeVisible();
+
+    fireEvent.click(within(right).getByRole('button', { name: '重试同步' }));
+    await waitFor(() => expect(within(right).queryByRole('button', { name: '重试同步' })).toBeNull());
+    act(() => jest.advanceTimersByTime(4500));
+    expect(within(right).queryByText(/已移动 1 张到「beta」/)).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 
 test('list drag carries the selection, refreshes both panes and leaves failed items selected', async () => {
   const photos = { alpha: ['a.jpg', 'b.jpg', 'c.jpg'], beta: ['beta.jpg'] };

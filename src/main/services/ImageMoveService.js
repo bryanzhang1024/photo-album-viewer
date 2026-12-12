@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { getPortableRelativePath, isPortableRelativePath, resolvePortableRelativePath } = require('../../common/path-codec');
 
 const DRAG_LIFETIME = 2 * 60_000;
+const UNDO_LIFETIME = 2 * 60_000;
 const STAGING_PREFIX = '.pav-move-';
 const REASONS = {
   EEXIST: '目标已有同名文件',
@@ -30,6 +31,7 @@ const REASONS = {
   OFFLINE: '位置未连接或来源已移除',
   DENIED: '目录不在已登记来源的授权范围内',
   EXPIRED: '这次拖拽已过期，请重新拖拽',
+  UNDO_EXPIRED: '这次移动的撤销已过期',
   INVALID: '只能移到对侧当前打开的普通文件夹'
 };
 
@@ -557,10 +559,11 @@ function createImageMoveService({
         if (mode === 'move' && moved.length) {
           const state = clientState(client);
           operation = randomUUID();
-          state.operations.set(operation, { from: primaryFrom, to, moved, skipped, pending, multiSource: true });
+          state.operations.set(operation, { from: primaryFrom, to, moved, skipped, pending, multiSource: true,
+            undoExpires: now() + UNDO_LIFETIME });
           for (const [id, record] of state.operations) {
-            if (state.operations.size <= 32) break;
-            if (id !== operation && !record.pending.length) state.operations.delete(id);
+            if (id === operation || record.pending.length) continue;
+            if (now() >= record.undoExpires || state.operations.size > 32) state.operations.delete(id);
           }
         }
         return {
@@ -635,10 +638,10 @@ function createImageMoveService({
         const result = await run(from, to, drag.entries, drag.skipped, options);
         const operation = result.moved.length ? randomUUID() : null;
         if (operation) {
-          state.operations.set(operation, { from, to, ...result });
+          state.operations.set(operation, { from, to, ...result, undoExpires: now() + UNDO_LIFETIME });
           for (const [id, record] of state.operations) {
-            if (state.operations.size <= 32) break;
-            if (id !== operation && !record.pending.length) state.operations.delete(id);
+            if (id === operation || record.pending.length) continue;
+            if (now() >= record.undoExpires || state.operations.size > 32) state.operations.delete(id);
           }
         }
         return { operation, ...describe(from, to, result.moved, result.skipped, result.pending) };
@@ -653,6 +656,7 @@ function createImageMoveService({
       const record = clientState(client).operations.get(operation);
       try {
         if (!record?.moved.length) throw fail('EXPIRED');
+        if (record.undoExpires !== undefined && now() >= record.undoExpires) throw fail('UNDO_EXPIRED');
         const { from, to } = record;
         if (!record.multiSource) {
           const entries = record.moved.map(entry => ({

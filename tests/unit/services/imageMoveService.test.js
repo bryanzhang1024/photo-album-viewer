@@ -188,6 +188,19 @@ test('a favorite write failure does not undo the filesystem move and retry reuse
   }));
 });
 
+test('move undo expires after two minutes while favorite retry remains available', async () => {
+  let time = 0;
+  const favorite = { id: 'liked' };
+  const rebindFavorites = jest.fn().mockRejectedValue(failure('EACCES'));
+  const move = service({ now: () => time, captureFavorites: async () => [favorite], rebindFavorites });
+  const { ticket, plan } = await prepare(move, [await photo(from, 'a.jpg')]);
+  const result = await move.commit(client, ticket, plan);
+  expect(result.operation).toBeTruthy();
+  time = 120_000;
+  expect(await move.undo(client, result.operation)).toMatchObject({ code: 'UNDO_EXPIRED', error: '这次移动的撤销已过期' });
+  expect(await move.retryFavorites(client, result.operation)).toEqual({ favoritesPending: 1 });
+});
+
 
 test('does not delete an external replacement that arrives immediately before source removal', async () => {
   const original = path.join(from, 'a.jpg');
