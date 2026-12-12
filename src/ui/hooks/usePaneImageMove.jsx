@@ -21,6 +21,22 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
   const [workingPane, setWorkingPane] = useState(null);
   const [workingAction, setWorkingAction] = useState(null);
 
+  const paneVisits = Object.entries(panes).map(([id, pane]) => `${id}:${visitKey(pane)}`).join('|');
+
+  useEffect(() => {
+    setNotices(previous => {
+      let changed = false;
+      const next = { ...previous };
+      for (const [id, pane] of Object.entries(panes)) {
+        if (next[id] && next[id].visit && next[id].visit !== visitKey(pane)) {
+          next[id] = null;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [paneVisits]);
+
   useEffect(() => {
     const clear = () => {
       drag.current = null;
@@ -56,7 +72,7 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
   };
 
   const update = (id, fields) => setNotices(previous => ({
-    ...previous, [id]: { ...previous[id], ...fields }
+    ...previous, [id]: { ...previous[id], ...fields, visit: visitKey(panes[id]) }
   }));
 
   const resolveHover = (id, event) => {
@@ -106,14 +122,17 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
     if (result.error) {
       setNotices(previous => ({
         ...previous,
-        [id]: { error: result.error, result: result.skipped?.length ? { skipped: result.skipped } : null, action, undo: false }
+        [id]: { error: result.error, result: result.skipped?.length ? { skipped: result.skipped } : null, action, undo: false,
+          visit: visitKey(panes[id]) }
       }));
       return;
     }
     if (action === 'retry-favorites') {
       setNotices(previous => ({
         ...previous,
-        [id]: { ...previous[id], error: '', result: { ...previous[id].result, ...result } }
+        [id]: { ...previous[id], error: '', result: { ...previous[id].result, ...result },
+          undo: result.favoritesPending > 0 ? previous[id]?.undo : false,
+          action: result.favoritesPending > 0 ? previous[id]?.action : 'retry-favorites', visit: visitKey(panes[id]) }
       }));
       return;
     }
@@ -124,6 +143,7 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
       [id]: {
         error: '', result, action, filtered,
         undo: action !== 'paste' && (result.canUndo ?? Boolean(result.operation && result.moved?.length))
+        , visit: visitKey(panes[id])
       }
     }));
   };
@@ -187,12 +207,82 @@ export default function usePaneImageMove(split, panes, hasOverlay) {
         working={workingPane === id} workingAction={workingAction} busy={workingPane !== null}
         undo={() => complete(id, 'undo', { operation })}
         retry={() => complete(id, 'retry-favorites', { operation })}
-        dismiss={() => setNotices(previous => ({ ...previous, [id]: null }))} />;
+        dismiss={() => setNotices(previous => ({ ...previous, [id]: null }))}
+        expireUndo={() => setNotices(previous => ({ ...previous, [id]: previous[id] ? { ...previous[id], undo: false } : previous[id] }))}
+        autoDismiss={() => setNotices(previous => ({ ...previous, [id]: null }))} />;
     }
   };
 }
 
-function MoveFeedback({ hint, notice, working, workingAction, busy, undo, retry, dismiss }) {
+function targetDirectoryName(to) {
+  const value = to?.relativePath || to?.absolute || '';
+  const pieces = String(value).split(/[\\/]/).filter(Boolean);
+  return pieces.at(-1) || '';
+}
+
+function MoveFeedback({ hint, notice, working, workingAction, busy, undo, retry, dismiss, expireUndo, autoDismiss }) {
+  const paused = useRef(false);
+  const timer = useRef(null);
+  const remaining = useRef(null);
+  const started = useRef(0);
+  const autoDismissRef = useRef(autoDismiss);
+  const expireUndoRef = useRef(expireUndo);
+  const exceptional = Boolean(notice?.error || notice?.result?.skipped?.length || notice?.result?.favoritesPending);
+  const timerMode = !notice
+    ? null
+    : (exceptional ? (notice.undo ? 'expireUndo' : null) : 'autoDismiss');
+  const timerDuration = !timerMode
+    ? null
+    : (timerMode === 'expireUndo'
+      ? 10000
+      : (notice.undo ? 10000 : 4500));
+
+  useEffect(() => {
+    autoDismissRef.current = autoDismiss;
+    expireUndoRef.current = expireUndo;
+  }, [autoDismiss, expireUndo]);
+
+  const schedule = (delay, mode) => {
+    clearTimeout(timer.current);
+    timer.current = null;
+    if (delay === null || !mode) return;
+    started.current = Date.now();
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      remaining.current = null;
+      if (mode === 'expireUndo') expireUndoRef.current();
+      else autoDismissRef.current();
+    }, delay);
+  };
+
+  useEffect(() => {
+    clearTimeout(timer.current);
+    timer.current = null;
+    paused.current = false;
+    remaining.current = timerDuration;
+    if (timerDuration === null) return undefined;
+    schedule(timerDuration, timerMode);
+    return () => {
+      clearTimeout(timer.current);
+      timer.current = null;
+    };
+  }, [notice, timerMode, timerDuration]);
+
+  const pause = () => {
+    if (paused.current || !timer.current || timerDuration === null) return;
+    clearTimeout(timer.current);
+    timer.current = null;
+    const base = remaining.current ?? timerDuration;
+    remaining.current = Math.max(0, base - (Date.now() - started.current));
+    paused.current = true;
+  };
+  const resume = () => {
+    if (!paused.current) return;
+    paused.current = false;
+    if (timerMode && remaining.current !== null) {
+      schedule(remaining.current, timerMode);
+    }
+  };
   if (hint) {
     return <div className="pane-move-hint" data-valid={Boolean(hint.plan)} role="status">
       <span>{hint.error || (hint.pending ? '正在检查投放位置…' : `移动 ${hint.count} 张到「${hint.title}」`)}</span>
@@ -210,13 +300,16 @@ function MoveFeedback({ hint, notice, working, workingAction, busy, undo, retry,
   const pending = result?.favoritesPending || 0;
   const hasMoved = Boolean(result?.moved);
   const verb = action === 'undo' ? '已撤销' : action === 'paste' ? '已粘贴' : '已移动';
+  const destination = targetDirectoryName(result?.to);
   const summary = result && [
-    hasMoved ? `${verb} ${count} 张` : '',
+    hasMoved ? `${verb} ${count} 张${action !== 'undo' ? (destination ? `到「${destination}」` : '') : ''}` : '',
     skipped.length ? `跳过 ${skipped.length} 张` : '',
     pending ? `${pending} 张收藏待同步` : '',
     filtered ? '有图片已到达，但不符合当前搜索' : ''
   ].filter(Boolean).join(' · ');
-  return <div className="pane-move-notice">
+  return <div className="pane-move-notice" onMouseEnter={pause} onMouseLeave={resume} onFocus={pause} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) resume();
+  }}>
     <span role="status">{[error, summary].filter(Boolean).join(' · ')}</span>
     {notice.undo ? <button type="button" disabled={busy} onClick={undo}>撤销</button> : null}
     {pending ? <button type="button" disabled={busy} onClick={retry}>重试同步</button> : null}
