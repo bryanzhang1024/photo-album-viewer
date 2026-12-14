@@ -534,7 +534,7 @@ describe('查看器 · Esc 分层与输入', () => {
   });
 });
 
-describe('查看器 · 单击逐级放大与双击实际像素', () => {
+describe('查看器 · 单击逐级放大', () => {
   const viewerOf = () => screen.getByRole('dialog', { name: '大图查看器' });
   const stageOf = () => viewerOf().querySelector('.viewer-stage');
   const zoomText = () => viewerOf().querySelector('.viewer-zoom').textContent;
@@ -562,36 +562,29 @@ describe('查看器 · 单击逐级放大与双击实际像素', () => {
     await act(async () => fireEvent.load(image));
   };
 
-  test('单击一次放大一档：适应 → 120%', async () => {
+  test('单击一次立即放大一档：适应 → 120%', async () => {
     await renderSettled();
     expect(zoomText()).toBe('适应');
     clickStage();
-    expect(zoomText()).toBe('适应');
-    advance();
     expect(zoomText()).toBe('120%');
   });
 
-  test('连续单击继续变大：三下到 173%', async () => {
+  test('连续快速单击逐级变大：三下到 173%', async () => {
     await renderSettled();
-    for (let count = 0; count < 3; count += 1) {
-      clickStage();
-      advance();
-    }
+    clickStage(1);
+    clickStage(2);
+    clickStage(3);
     expect(zoomText()).toBe('173%');
   });
 
-  test('双击不会额外单击放大，并可回到适应窗口', async () => {
+  test('快速双击大图按两下单击逐级放大，不再跳到 100% 实际像素', async () => {
     await renderSettled(1200, 800);
     const image = viewerOf().querySelector('.viewer-image');
-    clickStage();
+    clickStage(1);
     clickStage(2);
     fireEvent.doubleClick(image, { clientX: 300, clientY: 200 });
-    advance();
-    expect(zoomText()).toBe('100%');
-    expect(image.style.width).toBe('1200px');
-    fireEvent.doubleClick(image, { clientX: 300, clientY: 200 });
-    expect(zoomText()).toBe('适应');
-    expect(image.style.width).toBe('600px');
+    expect(zoomText()).toBe('72%');
+    expect(image.style.width).toBe('864px');
   });
 
   test('适应窗口时拖动不会把图片拖出中心，也不放大', async () => {
