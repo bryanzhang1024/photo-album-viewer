@@ -33,7 +33,6 @@ function formatDate(value) {
 // 才算单击，位移更大按拖动处理，避免想拖图时误放大。
 const CLICK_MAX_MS = 200;
 const CLICK_MAX_DISTANCE = 5;
-const DOUBLE_CLICK_WAIT_MS = 280;
 const NAV_HOTZONE_WIDTH = 96;
 const EXIF_ORIENTATIONS = {
   1: '正常', 2: '水平镜像', 3: '旋转 180°', 4: '垂直镜像',
@@ -66,8 +65,6 @@ export default function ImageViewer({
   const stageRef = useRef(null);
   const infoRef = useRef(null);
   const pointer = useRef(null);
-  const clickTimer = useRef(null);
-  const clickSequence = useRef(null);
   const lastFrame = useRef(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const settings = useSettings();
@@ -195,9 +192,6 @@ export default function ImageViewer({
     pointer.current = null;
     dragRef.current = null;
     clickRef.current = null;
-    clickSequence.current = null;
-    clearTimeout(clickTimer.current);
-    return () => clearTimeout(clickTimer.current);
   }, [first?.path, dual]);
 
   useEffect(() => {
@@ -446,10 +440,8 @@ export default function ImageViewer({
     pointer.current = point;
     const pose = poses[image.path] || POSE_FIT;
     const geometry = geometryOf(image, pose);
-    if (event.detail === 1) clickSequence.current = { path: image.path, mode: pose.mode, geometry };
     clickRef.current = { time: performance.now(), ...point, active: image.path === current.path };
     dragRef.current = { image, ...point, px: geometry.x, py: geometry.y, moved: false };
-    if (event.detail > 1) clearTimeout(clickTimer.current);
   };
   const syncNavFromStagePointer = (event) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -479,7 +471,6 @@ export default function ImageViewer({
     const dy = event.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < CLICK_MAX_DISTANCE) return;
     drag.moved = true;
-    clearTimeout(clickTimer.current);
     setActivePath(drag.image.path);
     setNavSide(null);
     updatePose(drag.image, pose => {
@@ -489,34 +480,17 @@ export default function ImageViewer({
     });
   };
 
-  // A short click zooms one step; give dblclick the chance to claim the gesture.
+  // 左键短按立即放大一档；取消双击缩放后，连续快速点击也不再有等待延迟或冲突。
   const endDrag = (event) => {
     const drag = dragRef.current;
     const start = clickRef.current;
     dragRef.current = null;
     clickRef.current = null;
-    if (!start || drag?.moved || event.button !== 0 || isControlTarget(event) || event.detail > 1) return;
+    if (!start || drag?.moved || event.button !== 0 || isControlTarget(event)) return;
     if (performance.now() - start.time >= CLICK_MAX_MS
       || Math.hypot(event.clientX - start.x, event.clientY - start.y) >= CLICK_MAX_DISTANCE) return;
     if (!start.active) return;
-    const point = { x: start.x, y: start.y };
-    clearTimeout(clickTimer.current);
-    clickTimer.current = setTimeout(() => anchoredZoom(drag.image, 1 + settings.zoomStep, point), DOUBLE_CLICK_WAIT_MS);
-  };
-
-  const toggleActualAtPointer = (event, image) => {
-    if (isControlTarget(event)) return;
-    clearTimeout(clickTimer.current);
-    setActivePath(image.path);
-    const start = clickSequence.current?.path === image.path ? clickSequence.current : null;
-    clickSequence.current = null;
-    const mode = start?.mode || poses[image.path]?.mode;
-    if (mode === 'actual') {
-      fitWindow(image);
-    } else {
-      const point = pointInPage({ x: event.clientX, y: event.clientY }, image);
-      updatePose(image, (_pose, geometry) => zoomAt(start?.geometry || geometry, 1, point, 'actual'));
-    }
+    anchoredZoom(drag.image, 1 + settings.zoomStep, { x: start.x, y: start.y });
   };
 
   const hasSelectedInfoText = () => {
@@ -814,8 +788,7 @@ export default function ImageViewer({
               className={`viewer-pane${next && current === image ? ' active' : ''}`}
               onClick={event => {
                 if (!isControlTarget(event)) setActivePath(image.path);
-              }}
-              onDoubleClick={event => toggleActualAtPointer(event, image)}>
+              }}>
               {entry?.failed ? (
                 <div className="viewer-broken" role="status">
                   <div>这张图片无法解码。</div>
@@ -887,7 +860,7 @@ export default function ImageViewer({
         <button className="icon-button" type="button" aria-label="适应窗口" title="适应窗口（⌘0）"
           onClick={() => fitWindow()}><FitIcon /></button>
         <button className="icon-button" type="button" aria-label="实际像素"
-          title="实际像素 1:1（⌘1 或双击图片）" onClick={() => actualPixels()}>1:1</button>
+          title="实际像素 1:1（⌘1）" onClick={() => actualPixels()}>1:1</button>
         <button className="icon-button" type="button" aria-label="全屏" title="进入 / 退出全屏（F）" aria-pressed={fullscreen} onClick={toggleWindowFullscreen}><FullscreenIcon /></button>
         <span className="viewer-sep" />
         <button className="icon-button" type="button" aria-label="复制文件" title="复制原始文件，可粘贴到 Finder（⌘C）" disabled={loading} onClick={() => copyCurrent('file')}><CopyIcon /></button>
