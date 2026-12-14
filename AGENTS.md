@@ -33,7 +33,8 @@ Photo Album Viewer 是维护者在宿舍 Mac（Mac Studio）上长期日用的�
 
 - **真实图库与用户数据保护**：测试、性能压测与实验必须使用隔离 profile、合成照片或真实索引只读副本，禁止修改或删除日用图库、用户媒体、正式 Cos 索引与收藏数据；兼容既有存档与会话，不靠截断用户历史止血。
 - **构建验证**：
-  - 用户可见的 Electron/前端改动（功能、修复、导航、排序、交互、UI）：交付前必须运行相关测试、`npm run check:unwired` 与完整 `npm run build`（生成 `.app`，不能只跑 `npm run build:webpack`）。
+  - 常规开发与每次提交前统一运行快检 `npm run verify:fast`（`npm test && npm run check:unwired`）；用户可见的 Electron/前端改动合回 `main` 或发版前运行全检 `npm run verify:full`（含完整 `npm run build` 生成 `.app` 与 `npm run test:e2e`，不能只跑 `npm run build:webpack`）。
+  - **禁止往 `scripts/` 新增一次性 `evidence-*.mjs/cjs` 脚本**：临时排查或截图探针跑完即删，不入库；值得长期防回归的用例直接补进 `tests/` 或 `scripts/click-smoke.mjs`。
   - 仅 webpack 配置调整或用户明确要求时，可只跑 `npm run build:webpack`。
   - 仅当用户明确要求 DMG/ZIP 分发产物，或合并到 `main` 且需要安装包交付时，运行 `npm run build:release`。
   - `dist/` 为本地构建输出，默认不入库；缺少 macOS Developer ID 证书导致跳过签名时记为分发风险，不视为构建失败。
@@ -48,3 +49,8 @@ Photo Album Viewer 是维护者在宿舍 Mac（Mac Studio）上长期日用的�
   - 验证通过、`git diff --check` 无异常、且仅暂存本轮任务文件时，自动创建本地 commit；任务收尾后使用本地 `git merge --no-ff <branch>` 合回 `main`。
   - 验证通过并合回 `main` 后，**默认自动 `git push` 推送到远端**并确认远端包含最新提交（无需每次再询问）；默认不自动创建 PR 或发布 GitHub Release，发版需用户明确指示。
 - **文档原则**：以代码、Git 历史和 `CHANGELOG.md` 为真源，不再维护每轮重写的 `.3things/project.md` 进度卡、不再每轮追加原话清单、不再记录三阶段审批日志。`.3things/` 下的历史规格、设计样张（`design/`）与性能/验收证据（`acceptance/`）保留为只读参考档案。
+
+## 定了不做的事
+
+- **不再恢复双击放大**：查看器已改为左键单击逐级放大，避免与双击事件冲突（见 `ed79dcb`）。
+- **不再保留或新增一次性 `scripts/evidence-*` 交差脚本**：回归防线统一收口到 `tests/`、`scripts/click-smoke.mjs` 与 `verify:fast` / `verify:full`。
