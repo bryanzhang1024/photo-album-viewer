@@ -25,9 +25,8 @@
     "test:e2e": "node scripts/click-smoke.mjs",
     "check:unwired": "node scripts/check-unwired.mjs",
     "evidence:responsive": "node scripts/responsive-shots.mjs",
-    "evidence:cos-grid": "node scripts/evidence-cos-grid.mjs",
-    "evidence:viewer-click-zoom": "node scripts/evidence-viewer-click-zoom.mjs",
-    "evidence:new-badge": "node scripts/evidence-new-badge.mjs"
+    "verify:fast": "npm test && npm run check:unwired",
+    "verify:full": "npm run verify:fast && npm run build && npm run test:e2e"
   },
   "build": {
     "appId": "com.photoalbum.viewer",
