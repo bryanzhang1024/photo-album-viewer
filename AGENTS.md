@@ -46,5 +46,5 @@ Photo Album Viewer 是维护者在宿舍 Mac（Mac Studio）上长期日用的�
 - **分支与提交**：
   - `main` 保持为已完成、已验证的稳定基线；日常开发使用独立分支或 worktree（命名 `codex/<scope>-<short-action>`）。
   - 验证通过、`git diff --check` 无异常、且仅暂存本轮任务文件时，自动创建本地 commit；任务收尾后使用本地 `git merge --no-ff <branch>` 合回 `main`。
-  - **默认不自动 `push` 或创建 PR**，远端推送需用户明确指示。
+  - 验证通过并合回 `main` 后，**默认自动 `git push` 推送到远端**并确认远端包含最新提交（无需每次再询问）；默认不自动创建 PR 或发布 GitHub Release，发版需用户明确指示。
 - **文档原则**：以代码、Git 历史和 `CHANGELOG.md` 为真源，不再维护每轮重写的 `.3things/project.md` 进度卡、不再每轮追加原话清单、不再记录三阶段审批日志。`.3things/` 下的历史规格、设计样张（`design/`）与性能/验收证据（`acceptance/`）保留为只读参考档案。
