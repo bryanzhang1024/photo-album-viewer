@@ -5,11 +5,15 @@ import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 import { CHANNELS } from '../../src/ui/data/ipc';
 import { PagePreferencesContext, ScrollMemoryContext } from '../../src/ui/hooks/useScrollMemory';
 
-const miku = { id: 'character:初音未来', name: '初音未来', setCount: 1 };
+const miku = { id: 'character:初音未来', name: '初音未来', setCount: 2 };
 const rin = { id: 'character:镜音铃', name: '镜音铃', setCount: 1 };
 const pinState = (revision, pinnedIds = [], extra = {}) => ({ revision, pinnedIds, loaded: true, error: null, ...extra });
 const filter = () => within(screen.getByLabelText('角色筛选'));
 const star = (entity, label) => within(screen.getByText(entity.name).closest('article')).getByRole('button', { name: label });
+const characterSortKey = 'pav.cos.sort.v1:entities:characters';
+
+beforeEach(() => window.localStorage.clear());
+afterEach(() => jest.restoreAllMocks());
 
 function installApi({ initial = pinState(1), overrides = {} } = {}) {
   const listeners = new Map();
@@ -30,12 +34,14 @@ function installApi({ initial = pinState(1), overrides = {} } = {}) {
       return state;
     }
     if (channel === CHANNELS.COS_LIST_CHARACTERS) {
-      const [{ pinnedOnly, query }] = args;
+      const [{ pinnedOnly, query, sortBy, sortDirection }] = args;
       const items = [miku, rin].map(entity => ({ ...entity, pinned: state.pinnedIds.includes(entity.id) }))
         .filter(entity => (!pinnedOnly || entity.pinned) && (!query || entity.name.includes(query)))
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned)
+          || (sortBy === 'setCount' ? (a.setCount - b.setCount) * (sortDirection === 'asc' ? 1 : -1) : 0));
       return { items, total: items.length, snapshotRevision: `1:${state.revision}`, pinnedCount: state.pinnedIds.length };
     }
+    if (channel === CHANNELS.COS_LIST_COSERS) return { items: [], total: 0, likedCount: 0 };
     if (channel === CHANNELS.COS_LIST_SETS) return { items: [{ id: 'set-one', displayName: '兔子洞套图' }], total: 1 };
     return null;
   });
@@ -88,6 +94,7 @@ test('置顶内搜索无结果时保词切回全部；保留页头的全部作�
   </PagePreferencesContext.Provider>);
   expect(await screen.findByText('已置顶角色中没有找到「初音」')).toBeVisible();
   expect(screen.getByRole('button', { name: '在全部作品中搜索' })).toBeVisible();
+  preferences.onChange.mockClear();
   fireEvent.click(screen.getByRole('button', { name: '在全部角色中搜索' }));
   expect(await screen.findByText(miku.name)).toBeVisible();
   expect(screen.queryByRole('button', { name: '在全部角色中搜索' })).not.toBeInTheDocument();
@@ -177,7 +184,7 @@ test('新标签默认全部，旧 people:false 滚动记忆照用，置顶拥有
       <ScrollMemoryContext.Provider value={memory}><CosEntityPage kind="characters" /></ScrollMemoryContext.Provider>
     </PagePreferencesContext.Provider>
   );
-  const view = render(tab('new', {}));
+  const view = render(tab('new', { onChange: jest.fn() }));
   await screen.findByText(miku.name);
   expect(filter().getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
   expect(invoke).toHaveBeenCalledWith(CHANNELS.COS_LIST_CHARACTERS, expect.objectContaining({ pinnedOnly: false, limit: 75 }));
@@ -186,6 +193,60 @@ test('新标签默认全部，旧 people:false 滚动记忆照用，置顶拥有
   expect(filter().getByRole('button', { name: '已置顶 1' })).toHaveAttribute('aria-pressed', 'true');
   expect(invoke).toHaveBeenCalledWith(CHANNELS.COS_LIST_CHARACTERS, expect.objectContaining({ pinnedOnly: true, limit: 60 }));
   expect(memory.variants['people:false'].grid).toEqual(grid);
+});
+
+test('角色排序默认名称升序，套数默认降序且可切换，偏好不影响署名页', async () => {
+  const { invoke } = installApi({ initial: pinState(1, [rin.id]) });
+  const preferences = { onChange: jest.fn() };
+  const view = render(<PagePreferencesContext.Provider value={preferences}>
+    <CosEntityPage kind="characters" />
+  </PagePreferencesContext.Provider>);
+  await screen.findByText(miku.name);
+  const sort = screen.getByRole('combobox', { name: '排序' });
+  expect(within(sort).getAllByRole('option').map(option => option.textContent)).toEqual(['名称', '套数']);
+  expect(sort).toHaveValue('name');
+  expect(screen.getByRole('button', { name: '升序，点击改为降序' })).toBeVisible();
+  const expectSort = async (sortBy, sortDirection) => {
+    await screen.findByText(miku.name);
+    const requests = invoke.mock.calls.filter(([channel]) => channel === CHANNELS.COS_LIST_CHARACTERS);
+    expect(requests.at(-1)[1]).toMatchObject({ sortBy, sortDirection });
+    expect(screen.getAllByRole('article')[0]).toHaveTextContent(rin.name);
+  };
+  await expectSort('name', 'asc');
+
+  const capture = jest.fn(() => preferences.cosSort);
+  window.addEventListener('pav:capture-scroll', capture, { once: true });
+  fireEvent.change(sort, { target: { value: 'setCount' } });
+  expect(capture).toHaveReturnedWith({ field: 'name', direction: 'asc' });
+  await expectSort('setCount', 'desc');
+  fireEvent.click(screen.getByRole('button', { name: '降序，点击改为升序' }));
+  await expectSort('setCount', 'asc');
+  expect(preferences.cosSort).toEqual({ field: 'setCount', direction: 'asc' });
+  const savedSort = window.localStorage.getItem(characterSortKey);
+  expect(JSON.parse(savedSort)).toEqual(preferences.cosSort);
+  view.unmount();
+
+  const restored = render(<CosEntityPage kind="characters" />);
+  await expectSort('setCount', 'asc');
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('setCount');
+  restored.unmount();
+
+  const coserPreferences = { likedOnly: true, onChange: jest.fn() };
+  const read = jest.spyOn(Storage.prototype, 'getItem');
+  const write = jest.spyOn(Storage.prototype, 'setItem');
+  render(<PagePreferencesContext.Provider value={coserPreferences}>
+    <CosEntityPage kind="cosers" />
+  </PagePreferencesContext.Provider>);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.COS_LIST_COSERS,
+    expect.objectContaining({ sortBy: 'name', likedOnly: true })));
+  const [, coserOptions] = invoke.mock.calls.find(([channel]) => channel === CHANNELS.COS_LIST_COSERS);
+  expect(coserOptions).not.toHaveProperty('sortDirection');
+  expect(screen.queryByRole('combobox', { name: '排序' })).not.toBeInTheDocument();
+  expect(coserPreferences).not.toHaveProperty('cosSort');
+  expect(coserPreferences.onChange).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalledWith(characterSortKey);
+  expect(write).not.toHaveBeenCalled();
+  expect(window.localStorage.getItem(characterSortKey)).toBe(savedSort);
 });
 
 test.each([

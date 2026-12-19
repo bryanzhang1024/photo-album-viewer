@@ -601,6 +601,9 @@ class CosCatalogService {
   isCharacterPinned(id) { return this.pinnedCharacterIds.has(id); }
 
   listCharacters(options = {}) {
+    const sortBy = options.sortBy === 'setCount' ? 'setCount' : 'name';
+    const sortDirection = options.sortDirection === 'desc' ? 'desc'
+      : options.sortDirection === 'asc' ? 'asc' : (sortBy === 'setCount' ? 'desc' : 'asc');
     const query = interpretQuery(options.query);
     let pinnedCount = 0;
     const items = [];
@@ -611,9 +614,17 @@ class CosCatalogService {
       if (!matchesQuery(query, [name, ...(this.characterAliases.get(name) || [])])) continue;
       items.push({ ...this.makeEntityCard('character', name, setIds), pinned });
     }
-    items.sort((a, b) => Number(b.pinned) - Number(a.pinned)
-      || naturalCompare(a.name, b.name) || naturalCompare(a.id, b.id)
-      || (a.id < b.id ? -1 : Number(a.id > b.id)));
+    items.sort((a, b) => {
+      const pinnedOrder = Number(b.pinned) - Number(a.pinned);
+      if (pinnedOrder) return pinnedOrder;
+      if (sortBy === 'setCount') {
+        const countOrder = sortDirection === 'desc' ? b.setCount - a.setCount : a.setCount - b.setCount;
+        if (countOrder) return countOrder;
+      }
+      const nameOrder = naturalCompare(a.name, b.name) || naturalCompare(a.id, b.id)
+        || (a.id < b.id ? -1 : Number(a.id > b.id));
+      return sortBy === 'name' && sortDirection === 'desc' ? -nameOrder : nameOrder;
+    });
     return { ...paginate(items, options), pinnedCount };
   }
 

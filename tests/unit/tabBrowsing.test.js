@@ -171,6 +171,27 @@ test.each(['intakeAt', 'mediaDate'])('标签会话保存并恢复显式选择的
   expect(restored.tabs[0].history[1]).toEqual(album);
 });
 
+test('按套数排序只在按角色页保存和恢复', () => {
+  const characters = { kind: 'cos-characters' };
+  const history = [characters, { kind: 'cos-cosers' }, { kind: 'cos-sets', viewKind: 'all' },
+    { kind: 'cos-sets', viewKind: 'characters', entity: { id: 'character:a', name: 'A' } },
+    { kind: 'cos-set', setId: 'set-a' }, location];
+  const tabs = [{ id: 'old', history, historyIndex: 0 }];
+  const value = { cosSort: { field: 'setCount', direction: 'desc' } };
+  const preferences = new Map(history.map(page => [JSON.stringify(['old', pageIdentity(page)]), value]));
+  const raw = createSessionSerializer()(tabs, 0, {}, new Map(), new Set(), preferences);
+  const snapshot = JSON.parse(raw);
+  expect(snapshot.tabs[0].browsing.preferences).toEqual([[characters, value]]);
+
+  // 即使外部存档混入了其它页面的套数排序，恢复时也会丢弃。
+  snapshot.tabs[0].browsing.preferences = history.map(page => [pageIdentity(page), value]);
+  const restored = decodeTabSnapshot(JSON.stringify(snapshot), () => 'new');
+  expect(restored.preferences.get(JSON.stringify(['new', characters]))).toEqual(value);
+  for (const page of history.slice(1)) {
+    expect(restored.preferences.get(JSON.stringify(['new', pageIdentity(page)]))).not.toHaveProperty('cosSort');
+  }
+});
+
 test('旧首页迁移不覆盖全部作品，且保留历史光标和最近添加来源', () => {
   const home = { kind: 'cos-home' };
   const all = { kind: 'cos-sets', viewKind: 'all' };

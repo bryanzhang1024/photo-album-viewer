@@ -127,6 +127,30 @@ describe('CosCatalogService', () => {
     });
   });
 
+  test('角色按套数分组排序，平手按自然名称升序，分页无重无漏', () => {
+    const setIds = ['set-single', 'set-multi-coser', 'set-ambiguous', 'set-no-look'];
+    const counts = [
+      ['Hero 20', 2], ['Hero 10', 1], ['Hero 2', 1],
+      ['Hero 30', 3], ['Hero 40', 4], ['Hero 5', 3]
+    ];
+    service.characterSets = new Map(counts.map(([name, count]) => [name, new Set(setIds.slice(0, count))]));
+    service.setCharacterPinData({ pinnedIds: ['character:Hero 20', 'character:Hero 10', 'character:Hero 2'] });
+
+    const desc = ['Hero 20', 'Hero 2', 'Hero 10', 'Hero 40', 'Hero 5', 'Hero 30'];
+    const asc = ['Hero 2', 'Hero 10', 'Hero 20', 'Hero 5', 'Hero 30', 'Hero 40'];
+    const options = { sortBy: 'setCount' };
+    expect(service.listCharacters(options).items.map(item => item.name)).toEqual(desc);
+    expect(service.listCharacters({ ...options, sortDirection: 'invalid' }).items.map(item => item.name)).toEqual(desc);
+    for (const [sortDirection, expected] of [['desc', desc], ['asc', asc]]) {
+      const pages = [0, 2, 4, 6].map(offset => service.listCharacters({ ...options, sortDirection, offset, limit: 2 }));
+      expect(pages.every(page => page.total === 6 && page.pinnedCount === 3)).toBe(true);
+      expect(pages.flatMap(page => page.items.map(({ name, pinned }) => [name, pinned])))
+        .toEqual(expected.map((name, index) => [name, index < 3]));
+    }
+    expect(service.listCharacters({ sortBy: 'name', sortDirection: 'desc' }).items.map(({ name, pinned }) => [name, pinned]))
+      .toEqual([['Hero 20', true], ['Hero 10', true], ['Hero 2', true], ['Hero 40', false], ['Hero 30', false], ['Hero 5', false]]);
+  });
+
   test('sorts the complete filtered set list before pagination and uses that order for navigation', () => {
     const options = { coserId: 'coser:Alice', sortBy: 'imageCount', sortDirection: 'desc' };
     expect(service.listSets({ ...options, limit: 1 }).items.map(item => item.id)).toEqual(['set-single']);
