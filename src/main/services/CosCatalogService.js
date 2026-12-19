@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { intakeTimestamp, RECENT_COS_SORT, RECENT_SET_LIMIT } = require('../../common/cosFirstIntake');
 const { COS_STYLE_BY_ID, getStyleLabel, normalizeStyleTags } = require('../../common/cosStyles');
+const { SINGLETON_WORKS_ID, SINGLETON_WORKS_LABEL } = require('../../common/cosWorks');
 const { interpretQuery, matchesQuery } = require('../../common/search-query');
 const { SUPPORTED_FORMATS } = require('./FileSystemService');
 
@@ -10,6 +11,7 @@ const MIXED_LOOK_ID = 'look:__mixed__';
 const UNSPECIFIED_LOOK_ID = 'look:__unspecified__';
 const UNKNOWN_COSER_ID = 'coser:__unknown__';
 const SINGLETON_COSERS_ID = 'coser:__singletons__';
+const UNCLASSIFIED_WORK_NAMES = new Set(['其他', '未归类', '未分类']);
 const DEFAULT_PAGE_SIZE = 100;
 const SET_LIST_CACHE_LIMIT = 32;
 const INDEX_CONCURRENCY = 16;
@@ -812,6 +814,10 @@ class CosCatalogService {
 
   listUnpinnedEntities(kind, index, options) {
     const query = interpretQuery(options.query);
+    const singletonWorksOnly = kind === 'work' && options.singletonWorksOnly === true;
+    const groupSingletons = kind === 'work' && options.groupSingletons === true && !query.key && !singletonWorksOnly;
+    const singletonSetIds = new Set();
+    let workCount = 0;
     const byName = options.sortBy === 'name';
     const direction = options.sortDirection === 'asc' ? 1 : -1;
     const items = [];
@@ -819,6 +825,14 @@ class CosCatalogService {
       const style = kind === 'style' ? COS_STYLE_BY_ID[key] : null;
       const name = style?.label || key;
       if (!matchesQuery(query, [name, ...(style?.aliases || [])])) continue;
+      const singleton = (groupSingletons || singletonWorksOnly)
+        && setIds.size === 1 && key.trim() && !UNCLASSIFIED_WORK_NAMES.has(key);
+      if (singletonWorksOnly && !singleton) continue;
+      if (groupSingletons && singleton) {
+        workCount += 1;
+        for (const id of setIds) singletonSetIds.add(id);
+        continue;
+      }
       items.push(this.makeEntityCard(kind, name, setIds, makeEntityId(kind, key)));
     }
     items.sort((a, b) => {
@@ -826,6 +840,12 @@ class CosCatalogService {
         : direction * (a.setCount - b.setCount) || naturalCompare(a.name, b.name);
       return order || naturalCompare(a.id, b.id) || (a.id < b.id ? -1 : Number(a.id > b.id));
     });
+    if (workCount) {
+      items.push({
+        ...this.makeEntityCard('work', SINGLETON_WORKS_LABEL, singletonSetIds, SINGLETON_WORKS_ID),
+        workCount
+      });
+    }
     return paginate(items, options);
   }
 

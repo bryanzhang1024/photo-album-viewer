@@ -1,3 +1,5 @@
+import { SINGLETON_WORKS_LABEL } from '../../common/cosWorks';
+
 /**
  * 父级按实际来路，不是浏览历史。面包屑、Esc 和 ⌘↑ 共用这份层级。
  */
@@ -8,7 +10,7 @@ const ENTRANCE_KIND = {
   styles: 'cos-styles'
 };
 
-export const COS_ENTITY_PAGE_KINDS = Object.values(ENTRANCE_KIND);
+export const COS_ENTITY_PAGE_KINDS = [...Object.values(ENTRANCE_KIND), 'cos-other-works'];
 
 function cosSetParent({ origin = {} }) {
   if (origin?.viewKind === 'favorites') return { kind: 'favorites' };
@@ -37,7 +39,10 @@ export default function parentLocation(location) {
     }
     case 'cos-set':
       return cosSetParent(location);
+    case 'cos-other-works':
+      return { kind: 'cos-works' };
     case 'cos-sets': {
+      if (location.fromOtherWorks) return { kind: 'cos-other-works' };
       const kind = ENTRANCE_KIND[location.viewKind];
       return kind ? { kind } : null;
     }
@@ -52,6 +57,7 @@ export function cosLocationLabel(location) {
     case 'cos-characters': return '按角色';
     case 'cos-cosers': return '按署名';
     case 'cos-works': return '按原作';
+    case 'cos-other-works': return SINGLETON_WORKS_LABEL;
     case 'cos-styles': return '按风格';
     case 'cos-sets': return location.entity?.name || '全部作品';
     default: return '';

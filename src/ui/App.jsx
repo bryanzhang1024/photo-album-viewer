@@ -624,6 +624,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     'cos-characters': '搜索角色名称或别名',
     'cos-cosers': '搜索署名或别名',
     'cos-works': '搜索原作名称',
+    'cos-other-works': '搜索原作名称',
     'cos-styles': '搜索风格名称或别名',
     'cos-sets': location.entity ? '搜索此处的作品'
       : location.recentOnly ? '搜索最近添加的作品' : '搜索全部作品'
@@ -730,12 +731,13 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   const sidebarLocation = location.kind === 'cos-set' ? up : location;
   const activeKey = (() => {
+    if (sidebarLocation?.kind === 'cos-other-works') return 'cos-works';
     if (COS_ENTITY_PAGE_KINDS.includes(sidebarLocation?.kind)) return sidebarLocation.kind;
     switch (sidebarLocation?.kind) {
       case 'roots': return 'folder';
       case 'favorites': return 'favorites';
       case 'folder': return sidebarLocation.sourceId;
-      case 'cos-sets': return parentLocation(sidebarLocation)?.kind || 'cos-all';
+      case 'cos-sets': return sidebarLocation.fromOtherWorks ? 'cos-works' : parentLocation(sidebarLocation)?.kind || 'cos-all';
       default: return undefined;
     }
   })();

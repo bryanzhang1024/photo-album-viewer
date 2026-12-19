@@ -1,5 +1,6 @@
 import { RECENT_COS_OPTIONS } from '../../common/cosFirstIntake';
 import { defaultSortDirection, isCosPersonPage, normalizeCosPersonSetType } from './prefs';
+import { COS_ENTITY_PAGE_KINDS } from './hierarchy';
 
 export function pageIdentity(location) {
   const { kind } = location;
@@ -39,7 +40,7 @@ const MAX_SCROLL_VARIANTS = 16;
 function cleanPreferences(value, identity) {
   const clean = {};
   const sort = value?.cosSort;
-  const sortFields = ['cos-characters', 'cos-cosers', 'cos-works', 'cos-styles'].includes(identity?.kind)
+  const sortFields = COS_ENTITY_PAGE_KINDS.includes(identity?.kind)
     ? ['name', 'setCount']
     : ['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified', 'size'];
   if (sort?.field === 'sourceOrder') {
