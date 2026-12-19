@@ -13,6 +13,11 @@ export const COS_ALBUM_SORT_FIELDS = [
   { key: 'lastModified', label: '修改日期' }
 ];
 const ALBUM_SORT_KEYS = COS_ALBUM_SORT_FIELDS.map(({ key }) => key);
+export const COS_CHARACTER_SORT_FIELDS = [
+  { key: 'name', label: '名称' },
+  { key: 'setCount', label: '套数' }
+];
+const CHARACTER_SORT_KEYS = COS_CHARACTER_SORT_FIELDS.map(({ key }) => key);
 
 function readNumber(key, fallback) {
   try {
@@ -59,11 +64,13 @@ export function minWidthForDensity(density, windowWidth = Number.POSITIVE_INFINI
 }
 
 /** 排序偏好：每类页面各记一份（全部作品 / 某个署名下的套图 / 某套照片）。 */
-export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null) {
+export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null, { enabled = true } = {}) {
   const memory = useContext(PagePreferencesContext);
   const readSort = () => {
-    const fields = pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
     const fallback = { field: defaultField, direction: defaultSortDirection(defaultField) };
+    if (!enabled) return fallback;
+    const fields = pageKey === 'entities:characters' ? CHARACTER_SORT_KEYS
+      : pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
     if (memory?.cosSort) return fields.includes(memory.cosSort.field) ? memory.cosSort : fallback;
     try {
       const raw = window.localStorage.getItem(SORT_KEY(pageKey)) || (legacyPageKey ? window.localStorage.getItem(SORT_KEY(legacyPageKey)) : null);
@@ -76,24 +83,26 @@ export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null)
     }
     return fallback;
   };
-  const [stored, setStored] = useState(() => ({ pageKey, sort: readSort() }));
-  const sort = stored.pageKey === pageKey ? stored.sort : readSort();
-  if (stored.pageKey !== pageKey) setStored({ pageKey, sort });
+  const [stored, setStored] = useState(() => ({ pageKey, enabled, sort: readSort() }));
+  const needsRead = stored.pageKey !== pageKey || stored.enabled !== enabled;
+  const sort = needsRead ? readSort() : stored.sort;
+  if (needsRead) setStored({ pageKey, enabled, sort });
   const setSort = useCallback((next) => {
-    setStored({ pageKey, sort: next });
+    if (!enabled) return;
+    setStored({ pageKey, enabled, sort: next });
     if (memory) { memory.cosSort = next; memory.onChange?.(); }
     try {
       window.localStorage.setItem(SORT_KEY(pageKey), JSON.stringify(next));
     } catch (_error) {
       // 存储不可用时只在本页生效
     }
-  }, [pageKey, memory]);
+  }, [pageKey, enabled, memory]);
   useEffect(() => {
-    if (memory && memory.cosSort !== sort) {
+    if (enabled && memory && memory.cosSort !== sort) {
       memory.cosSort = sort;
       memory.onChange();
     }
-  }, [memory, sort]);
+  }, [enabled, memory, sort]);
   return [sort, setSort];
 }
 

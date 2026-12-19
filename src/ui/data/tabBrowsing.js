@@ -37,11 +37,14 @@ const MAX_SCROLL_VARIANTS = 16;
 function cleanPreferences(value, identity) {
   const clean = {};
   const sort = value?.cosSort;
+  const sortFields = identity?.kind === 'cos-characters'
+    ? ['name', 'setCount']
+    : ['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified', 'size'];
   if (sort?.field === 'sourceOrder') {
     const field = identity?.kind === 'cos-sets' && isCosPersonPage(identity.viewKind, identity.entityId)
       ? 'intakeAt' : 'name';
     clean.cosSort = { field, direction: defaultSortDirection(field) };
-  } else if (['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified', 'size'].includes(sort?.field)
+  } else if (sortFields.includes(sort?.field)
     && ['asc', 'desc'].includes(sort.direction)) {
     clean.cosSort = { field: sort.field, direction: sort.direction };
   }

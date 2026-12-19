@@ -5,6 +5,7 @@ const SORT_DEFAULT_DIRECTION = {
   intakeAt: 'desc',
   mediaDate: 'desc',
   name: 'asc',
+  setCount: 'desc',
   imageCount: 'desc',
   childCount: 'desc',
   size: 'desc',

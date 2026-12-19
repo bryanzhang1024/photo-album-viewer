@@ -13,7 +13,7 @@ import useGridSelection from './useGridSelection';
 import useCosLibrary from './useCosLibrary';
 import { cosLocationLabel } from '../../data/hierarchy';
 import useWindowWidth from '../../hooks/useWindowWidth';
-import { minWidthForDensity, useCosDensity } from './useCosPrefs';
+import { COS_CHARACTER_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
@@ -42,6 +42,12 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   };
   const people = usePersonLikes(kind === 'cosers');
   const characterPage = kind === 'characters';
+  const [characterSort, setCharacterSort] = useCosSort('entities:characters', 'name', null, { enabled: characterPage });
+  const changeCharacterSort = (next) => {
+    if (next.field === characterSort.field && next.direction === characterSort.direction) return;
+    window.dispatchEvent(new Event('pav:capture-scroll'));
+    setCharacterSort(next);
+  };
   const characterPins = useCharacterPins(characterPage);
   const [characterPinnedOnly, setCharacterPinnedOnly] = useState(() => preferences?.characterPinnedOnly === true);
   const changeCharacterFilter = (next) => {
@@ -53,7 +59,13 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
       preferences.onChange();
     }
   };
-  const scopeKey = characterPage && characterPinnedOnly ? 'characters:pinned' : `people:${Boolean(kind === 'cosers' && likedOnly)}`;
+  let scopeKey = `people:${Boolean(kind === 'cosers' && likedOnly)}`;
+  if (characterPage) {
+    const defaultSort = characterSort.field === 'name' && characterSort.direction === 'asc';
+    scopeKey = defaultSort
+      ? (characterPinnedOnly ? 'characters:pinned' : 'people:false')
+      : `characters:${characterPinnedOnly ? 'pinned' : 'all'}:${characterSort.field}:${characterSort.direction}`;
+  }
   const listMemory = useCosListMemory(scopeKey);
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
@@ -63,7 +75,11 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   const options = {
     sortBy: 'name',
     ...(kind === 'cosers' ? { likedOnly } : {}),
-    ...(characterPage ? { pinnedOnly: characterPinnedOnly } : {})
+    ...(characterPage ? {
+      sortBy: characterSort.field,
+      sortDirection: characterSort.direction,
+      pinnedOnly: characterPinnedOnly
+    } : {})
   };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
@@ -120,6 +136,9 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
       </button>
     </div> : null}
     <CosHeaderControls
+      sortFields={characterPage ? COS_CHARACTER_SORT_FIELDS : []}
+      sort={characterPage ? characterSort : null}
+      onSortChange={characterPage ? changeCharacterSort : undefined}
       density={density}
       onDensityChange={setDensity}
       extra={<>
