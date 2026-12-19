@@ -14,6 +14,31 @@ function createIpcMain() {
 }
 
 describe('CosLibraryIpc', () => {
+  test('accepts only set and location IDs and emits deletion updates on both channels', async () => {
+    const ipcMain = createIpcMain();
+    const shell = { trashItem: jest.fn() };
+    const favorites = {};
+    const broadcast = jest.fn();
+    const service = { initialized: true, subscribe: jest.fn(), trashSet: jest.fn() };
+    registerCosLibraryIpcHandlers({ ipcMain, service, shell, favorites, broadcast });
+
+    const request = { setId: 'CS-one', locationId: 'location:one', path: '/untrusted', exclude: false };
+    await ipcMain.handlers.get(CHANNELS.COS_TRASH_SET)(null, request);
+    const [[id, options, dependencies]] = service.trashSet.mock.calls;
+    expect(id).toBe(request.setId);
+    expect(options).toEqual({ locationId: request.locationId });
+    expect(dependencies.favorites).toBe(favorites);
+    expect(shell.trashItem).not.toHaveBeenCalled();
+    await dependencies.trashItem('/service-resolved');
+    expect(shell.trashItem).toHaveBeenCalledWith('/service-resolved');
+
+    const [[publish]] = service.subscribe.mock.calls;
+    const payload = { setId: id, removedSetId: id, locationId: request.locationId, trashed: true };
+    publish({ type: 'set', payload });
+    publish({ type: 'status', payload });
+    expect(broadcast).toHaveBeenCalledWith(CHANNELS.COS_SET_UPDATED, payload);
+    expect(broadcast).toHaveBeenCalledWith(CHANNELS.COS_LIBRARY_UPDATED, { ...payload, type: 'index-ready' });
+  });
   test('serves full random candidate ids with the same semantic filters', async () => {
     const ipcMain = createIpcMain();
     const service = new CosLibraryService({ configPath: '/unused/config.json', cachePath: '/unused/cache.json' });

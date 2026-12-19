@@ -176,7 +176,9 @@ npm run build:app      # 同 build（别名）
 ## 数据与安全边界
 
 - 默认只读照片目录
-- Cos 图库只读取根目录、`cosset.json` 和图片文件；不会移动、重命名、删除或回写源图库
+- Cos 图库浏览和索引默认只读。单图可在查看时移到系统废纸篓；整套只能从明确批准的正式 `300-Cos套图库` 根目录移到废纸篓，其他来源不会因添加到图库而取得整套删除权限。
+- 在套图列表右键选择「移到废纸篓…」，或选中卡片后按 `Delete`（Mac 也可按 `⌘Backspace`）。确认后先写共享的 `不保留清单.json`，让增量入库跳过该套，配对的 301 视频不动。清单缺失、损坏、不可写或无法取得共享锁时，不移动套图。默认锁适配器需要可用的 `python3`，与 AgentConfig 共用同一 `.cos-exclusion.lock` 上的 POSIX `flock`。
+- 本机默认只批准实体路径 `/Volumes/1TB-2/Collection/300-Cos套图库`；如正式根目录迁移，可由主进程环境变量 `PAV_COS_TRASH_ROOT` 指定新的绝对实体路径。该目录仍需配置为在线的 Cos 套图库根。
 - Cos 根目录配置：Electron `userData` 目录下的 `cos-library-roots-v1.json`
 - Cos 索引缓存：Electron `userData` 目录下的 `cos-library-catalog-v1.json`；缓存按根目录分别保存，媒体清单使用包内路径；兼容旧缓存，迁移前保留 `.pre-3.4.json` 副本。磁盘离线时仍可浏览分类和收藏摘要
 - 收藏数据：Electron `userData` 目录下的 `favorites.json`

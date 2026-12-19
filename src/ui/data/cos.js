@@ -20,6 +20,8 @@ export const removeRoot = (rootId) => invoke(CHANNELS.COS_REMOVE_ROOT, rootId);
 export const listCharacters = (options) => invoke(CHANNELS.COS_LIST_CHARACTERS, options);
 export const listCosers = (options) => invoke(CHANNELS.COS_LIST_COSERS, options);
 export const listLooks = (options) => invoke(CHANNELS.COS_LIST_LOOKS, options);
+export const trashSet = (setId, locationId) => invoke(CHANNELS.COS_TRASH_SET, { setId, locationId });
+
 export const listSets = (options) => invoke(CHANNELS.COS_LIST_SETS, options);
 export const listSetIds = (options) => invoke(CHANNELS.COS_LIST_SET_IDS, options);
 export const listRandomSetIds = (options) => invoke(CHANNELS.COS_LIST_RANDOM_SET_IDS, options);

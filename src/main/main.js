@@ -18,6 +18,7 @@ const { createPathApprovalService, isFilesystemRootPath } = require('./services/
 const { buildAppMenu, updateAppMenu } = require('./services/AppMenu');
 const { createDirectoryWatchService, createDirectoryWatchHandler } = require('./services/DirectoryWatchService');
 const { CosLibraryService } = require('./services/CosLibraryService');
+const { CosExclusionService } = require('./services/CosExclusionService');
 const { CosCharacterPreferencesService } = require('./services/CosCharacterPreferencesService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
@@ -115,6 +116,9 @@ function scheduleCosPrewarm() {
 
 const cosMetadataDir = process.env.PAV_COS_METADATA_DIR || '/Volumes/1TB/99-管理/任务/cos-library-data';
 const cosLibraryService = new CosLibraryService({
+  exclusionService: new CosExclusionService({ metadataDir: cosMetadataDir }),
+  // Canonical, explicit write permission; browsing approval never grants whole-set deletion.
+  approvedTrashRoots: [process.env.PAV_COS_TRASH_ROOT || '/Volumes/1TB-2/Collection/300-Cos套图库'],
   intakePath: path.join(cosMetadataDir, '首次入库.json'),
   autoIntakePath: path.join(app.getPath('userData'), 'cos-auto-intake-v1.json'),
   characterPreferences: new CosCharacterPreferencesService({
@@ -178,6 +182,7 @@ FavoritesService.registerIpcHandlers({
 registerCosLibraryIpcHandlers({
   ipcMain,
   service: cosLibraryService,
+  favorites: FavoritesService,
   dialog,
   shell,
   thumbnailService: ThumbnailService,
