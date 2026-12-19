@@ -1,5 +1,6 @@
 import { describeSet } from '../../data/cos';
 import { imageMeta } from '../../components/cardModel';
+import { SINGLETON_WORKS_ID } from '../../../common/cosWorks';
 
 export const NEW_BADGE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -38,7 +39,9 @@ export function entityCardItems(entities) {
     name: entity.name,
     meta: entity.id === 'coser:__singletons__'
       ? `${entity.coserCount || 0} 位 · ${entity.setCount} 套`
-      : `${entity.setCount} 套`,
+      : entity.id === SINGLETON_WORKS_ID
+        ? `${entity.workCount} 部 · ${entity.setCount} 套`
+        : `${entity.setCount} 套`,
     coverMediaId: entity.coverMediaId || null,
     payload: entity
   }));

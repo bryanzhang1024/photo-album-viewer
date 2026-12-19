@@ -24,14 +24,15 @@ import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScro
 const FETCHERS = {
   characters: listCharacters,
   cosers: (options) => listCosers({ ...options, groupSingletons: true }),
-  works: listWorks,
+  works: (options) => listWorks({ ...options, groupSingletons: true }),
+  'other-works': (options) => listWorks({ ...options, singletonWorksOnly: true }),
   styles: listStyles
 };
 
-const COUNT_UNITS = { characters: '个角色', cosers: '个署名', works: '部原作', styles: '种风格' };
+const COUNT_UNITS = { characters: '个角色', cosers: '个署名', works: '部原作', 'other-works': '部原作', styles: '种风格' };
 
 /** Cos 实体总览：与套图列表共用页头与键盘操作。 */
-export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', onSearchAllWorks }) {
+export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQuery = '', onSearchAllWorks }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
   const [menu, setMenu] = useState(null);
@@ -178,6 +179,8 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
       <PageHeader
         variant={compactHeader ? 'compact' : 'inline'}
         title={title}
+        crumbs={kind === 'other-works' ? [{ label: '按原作', clickable: true }] : []}
+        onCrumbClick={onNavigate}
         count={countText}
         controls={controls}
       />

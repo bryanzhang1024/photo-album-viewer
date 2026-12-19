@@ -16,6 +16,7 @@ import parentLocation, { COS_ENTITY_PAGE_KINDS } from '../data/hierarchy';
 import { cosListVariant } from '../data/tabBrowsing';
 import { openFavoriteFolder } from '../data/favorites';
 import { MenuCapabilitiesContext } from '../hooks/useMenuCapabilities';
+import { SINGLETON_WORKS_ID } from '../../common/cosWorks';
 
 const ROOTS = { kind: 'roots' };
 
@@ -27,6 +28,7 @@ function sameLocation(previous, target) {
   if (target.kind === 'cos-sets') {
     return (previous.viewKind || 'all') === (target.viewKind || 'all')
       && (previous.entity?.id || null) === (target.entity?.id || null)
+      && Boolean(previous.fromOtherWorks) === Boolean(target.fromOtherWorks)
       && Boolean(previous.recentOnly) === Boolean(target.recentOnly);
   }
   return true;
@@ -249,8 +251,9 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
   const openCosSet = (set, options, navigateOptions) => {
     const anchor = { cardId: set.id, paneId };
     window.dispatchEvent(new CustomEvent('pav:capture-scroll', { detail: anchor }));
-    const { viewKind = 'all', entity, recentOnly } = location;
-    const list = { kind: 'cos-sets', viewKind, ...(entity ? { entity } : {}), ...(recentOnly ? { recentOnly } : {}) };
+    const { viewKind = 'all', entity, recentOnly, fromOtherWorks } = location;
+    const list = { kind: 'cos-sets', viewKind, ...(entity ? { entity } : {}),
+      ...(recentOnly ? { recentOnly } : {}), ...(fromOtherWorks ? { fromOtherWorks } : {}) };
     navigate({
       kind: 'cos-set',
       setId: set.id,
@@ -288,16 +291,21 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
         kind={entityViewKind}
         searchQuery={searchQuery}
         onSearchAllWorks={searchAllWorks}
-        onOpenEntity={(entity, navigateOptions) => navigate({
+        onNavigate={goUp}
+        onOpenEntity={(entity, navigateOptions) => navigate(entity.id === SINGLETON_WORKS_ID ? {
+          kind: 'cos-other-works'
+        } : {
           kind: 'cos-sets',
-          viewKind: entityViewKind,
-          entity
+          viewKind: entityViewKind === 'other-works' ? 'works' : entityViewKind,
+          entity,
+          ...(entityViewKind === 'other-works' ? { fromOtherWorks: true } : {})
         }, navigateOptions || {})}
       />
     ) : location.kind === 'cos-sets' ? (
       <CosSetListPage
         viewKind={location.viewKind}
         recentOnly={location.recentOnly}
+        fromOtherWorks={location.fromOtherWorks}
         entity={location.entity}
         onNavigate={navigateAncestor}
         searchQuery={searchQuery}

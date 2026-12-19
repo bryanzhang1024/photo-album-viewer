@@ -39,7 +39,8 @@ const SORT_FIELDS = [
 
 /** 全部作品与各分类共用的套图列表。 */
 export default function CosSetListPage({
-  viewKind = 'all', recentOnly = false, entity, onOpenSet, onOpenEntity, onNavigate, searchQuery = '', onSearchAllWorks
+  viewKind = 'all', recentOnly = false, fromOtherWorks = false, entity, onOpenSet, onOpenEntity, onNavigate,
+  searchQuery = '', onSearchAllWorks
 }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
@@ -142,7 +143,7 @@ export default function CosSetListPage({
     onOpen: (card) => openSet(card)
   });
 
-  const ancestors = cosAncestors({ kind: 'cos-sets', viewKind });
+  const ancestors = cosAncestors({ kind: 'cos-sets', viewKind, fromOtherWorks });
   const crumbs = ancestors.map(parent => ({ label: cosLocationLabel(parent), clickable: true }));
   const countText = cards.length ? `${Number(total).toLocaleString('zh-CN')} 套` : null;
 

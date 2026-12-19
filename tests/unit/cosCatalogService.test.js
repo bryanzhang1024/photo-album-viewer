@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { SINGLETON_WORKS_ID } = require('../../src/common/cosWorks');
 const {
   CosCatalogService,
   MIXED_LOOK_ID,
@@ -502,6 +503,39 @@ describe('CosCatalogService', () => {
     expect(service.workSets.has('Series 10')).toBe(false);
     expect(service.styleSets.has('maid')).toBe(false);
     expect(service.styleSets.get('bunny')).toEqual(new Set(['work-2']));
+  });
+
+  test('groups singleton works only in the unsearched overview and lists the same works inside the group', async () => {
+    writeSet(rootA, 'work-1', metadata({
+      id: 'work-1', works: ['Long Series', 'Rare A', 'Rare B', '其他'], style_tags: ['bunny'], is_selfie: true
+    }));
+    writeSet(rootA, 'work-2', metadata({ id: 'work-2', works: ['Long Series', 'Rare C', '未归类', '  '] }));
+    await service.buildIndex([{ id: 'root-a', path: rootA }]);
+
+    const overview = { groupSingletons: true };
+    const directIds = ['work:Long Series', 'work:其他', 'work:未归类'];
+    for (const sortBy of ['name', 'setCount']) {
+      for (const sortDirection of ['asc', 'desc']) {
+        const page = service.listWorks({ ...overview, sortBy, sortDirection, limit: 3 });
+        expect(page.total).toBe(4);
+        expect(page.items.map(item => item.id).sort()).toEqual(directIds);
+        expect(service.listWorks({ ...overview, sortBy, sortDirection, offset: 3 }).items).toEqual([
+          expect.objectContaining({ id: SINGLETON_WORKS_ID, name: '其他原作', workCount: 4, setCount: 3 })
+        ]);
+      }
+    }
+    expect(service.listWorks({ ...overview, query: '  ' }).items.at(-1).id).toBe(SINGLETON_WORKS_ID);
+    expect(service.listWorks({ ...overview, query: ' rare ' }).items.map(item => item.id))
+      .toEqual(['work:Rare A', 'work:Rare B', 'work:Rare C']);
+    expect(service.listWorks({ singletonWorksOnly: true }).items.map(item => item.id))
+      .toEqual(['work:Rare A', 'work:Rare B', 'work:Rare C', 'work:VOCALOID']);
+    expect(service.listWorks({ singletonWorksOnly: true, query: 'rare b' }).items)
+      .toMatchObject([{ id: 'work:Rare B', setCount: 1 }]);
+    expect(service.listSetIds({ workId: 'work:Rare B' })).toEqual(['work-1']);
+    expect(service.listSetIds({ workId: 'work:Rare B', hideSelfies: true })).toEqual([]);
+    expect(service.listStyles().items).toMatchObject([{ id: 'style:bunny', setCount: 1 }]);
+    expect(service.listCosers({ groupSingletons: true }).items.map(item => item.id))
+      .toEqual([UNKNOWN_COSER_ID, 'coser:Alice', 'coser:Bob']);
   });
 
   test('keeps work, style and strict selfie filters in separate LRU entries, with no fallback for invalid IDs', async () => {

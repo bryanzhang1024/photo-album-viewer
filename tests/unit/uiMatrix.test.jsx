@@ -8,6 +8,7 @@ import ImageViewer from '../../src/ui/components/ImageViewer';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 import RootsPage from '../../src/ui/features/roots/RootsPage';
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
+import { SINGLETON_WORKS_ID } from '../../src/common/cosWorks';
 
 const SOURCE = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
 
@@ -284,6 +285,40 @@ describe('能力矩阵收尾', () => {
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     await waitFor(() => expect(attempts).toBeGreaterThan(1));
     await waitFor(() => expect(screen.queryByText('1 个位置读不到')).not.toBeInTheDocument());
+  });
+
+  test('按原作的其他原作卡片打开单套原作分组，并沿原路径打开与返回套图列表', async () => {
+    const rareWorks = [
+      { id: 'work:冷门原作 A', name: '冷门原作 A', setCount: 1 },
+      { id: 'work:冷门原作 B', name: '冷门原作 B', setCount: 1 }
+    ];
+    const calls = installMock((channel, [options]) => {
+      if (channel === 'cos-get-status') return { summary: { setCount: 1 }, roots: [{ id: 'root', status: 'online' }] };
+      if (channel === 'cos-list-works') {
+        const items = options.singletonWorksOnly ? rareWorks : [
+          { id: SINGLETON_WORKS_ID, name: '其他原作', workCount: 2, setCount: 1 }
+        ];
+        return { items, total: items.length };
+      }
+      if (channel === 'cos-list-sets') return { items: [{ id: 'rare-set', displayName: '冷门套图' }], total: 1 };
+      return baseHandler(channel);
+    });
+
+    render(<App />);
+    const sidebar = within(screen.getByLabelText('侧栏'));
+    await userEvent.click(await sidebar.findByRole('button', { name: '按原作' }));
+    expect(await screen.findByText('2 部 · 1 套')).toBeInTheDocument();
+    expect(calls).toContainEqual(['cos-list-works', expect.objectContaining({ groupSingletons: true })]);
+    await userEvent.click(screen.getByText('其他原作'));
+    await userEvent.click(await screen.findByText('冷门原作 A'));
+    expect(await screen.findByText('冷门套图')).toBeInTheDocument();
+    expect(calls).toContainEqual(['cos-list-sets', expect.objectContaining({ workId: 'work:冷门原作 A' })]);
+    await userEvent.click(screen.getByRole('button', { name: '其他原作' }));
+    expect(await screen.findByText('冷门原作 B')).toBeInTheDocument();
+    expect(calls).toContainEqual(['cos-list-works', expect.objectContaining({ singletonWorksOnly: true })]);
+    const breadcrumbs = within(screen.getByRole('navigation', { name: '面包屑' }));
+    await userEvent.click(breadcrumbs.getByRole('button', { name: '按原作' }));
+    expect(await screen.findByText('2 部 · 1 套')).toBeInTheDocument();
   });
 
   test('最近添加的封面进入视口才请求，失败后仍可打开套图', async () => {
