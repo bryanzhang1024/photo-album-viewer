@@ -99,6 +99,60 @@ test('从署名类型列表进入时，相邻套图和随机套图使用同一�
   expect(api.invoke).toHaveBeenCalledWith('cos-list-random-set-ids', options);
 });
 
+test('另一窗口开启隐藏自拍时保留已打开的自拍，只跳转到筛选后仍可见的套图', async () => {
+  const options = { workId: 'work:原作', query: '春', sortBy: 'name', sortDirection: 'asc' };
+  const onNavigateSet = jest.fn();
+  const api = setup(makeImages(3), {
+    'cos-list-set-ids': query => query.hideSelfies
+      ? ['visible-prev', 'visible-next']
+      : ['visible-prev', 'selfie-prev', 'set-a', 'selfie-next', 'visible-next'],
+    'cos-list-random-set-ids': query => query.hideSelfies ? ['visible-next'] : ['selfie-next']
+  }, { options, onNavigateSet });
+  await screen.findByText('1.jpg');
+  await waitFor(() => expect(screen.getByText('3 / 5')).toBeInTheDocument());
+
+  fireEvent(window, new StorageEvent('storage', { key: 'pav.cos.hideSelfies.v1', newValue: '1' }));
+  const filtered = { ...options, hideSelfies: true };
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('cos-list-set-ids', filtered));
+  await waitFor(() => expect(screen.getByRole('button', { name: '下一套' })).toBeEnabled());
+  expect(screen.getByText('1.jpg')).toBeInTheDocument();
+  expect(onNavigateSet).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '下一套' }));
+  await waitFor(() => expect(onNavigateSet).toHaveBeenLastCalledWith(expect.objectContaining({ setId: 'visible-next' })));
+  fireEvent.click(screen.getByRole('button', { name: '上一套' }));
+  await waitFor(() => expect(onNavigateSet).toHaveBeenLastCalledWith(expect.objectContaining({ setId: 'visible-prev' })));
+  fireEvent.click(screen.getByRole('button', { name: '随机一套' }));
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('cos-list-random-set-ids', filtered));
+  await waitFor(() => expect(onNavigateSet).toHaveBeenLastCalledWith(expect.objectContaining({ setId: 'visible-next' })));
+});
+
+test('从收藏打开的套图不查询普通队列，也不受隐藏自拍影响', async () => {
+  const favoriteNavigation = { index: 0, count: 2, move: jest.fn() };
+  const api = setup(makeImages(3), {}, { origin: { viewKind: 'favorites' }, favoriteNavigation });
+  await screen.findByText('1.jpg');
+  fireEvent(window, new StorageEvent('storage', { key: 'pav.cos.hideSelfies.v1', newValue: '1' }));
+  fireEvent.click(screen.getByRole('button', { name: '下一套' }));
+  expect(favoriteNavigation.move).toHaveBeenCalledWith(1);
+  expect(api.invoke.mock.calls.map(([channel]) => channel)).not.toContain('cos-list-set-ids');
+  expect(screen.queryByRole('button', { name: '随机一套' })).not.toBeInTheDocument();
+});
+
+test('隐藏自拍切换使尚未完成的旧随机查询失效', async () => {
+  let resolveRandom;
+  const onNavigateSet = jest.fn();
+  const api = setup(makeImages(3), {
+    'cos-list-set-ids': () => ['set-a'],
+    'cos-list-random-set-ids': () => new Promise(resolve => { resolveRandom = resolve; })
+  }, { onNavigateSet });
+  await screen.findByText('1.jpg');
+  fireEvent.click(screen.getByRole('button', { name: '随机一套' }));
+  fireEvent(window, new StorageEvent('storage', { key: 'pav.cos.hideSelfies.v1', newValue: '1' }));
+  await waitFor(() => expect(api.invoke).toHaveBeenCalledWith('cos-list-set-ids', { hideSelfies: true }));
+  await act(async () => { resolveRandom(['hidden-selfie']); });
+  expect(onNavigateSet).not.toHaveBeenCalled();
+  expect(api.invoke).not.toHaveBeenCalledWith('cos-get-set', 'hidden-selfie');
+});
+
 test.each([
   [['set-a', 'set-b'], 'Home', 'ArrowRight', 'ArrowLeft', 'ArrowRight', '1.jpg', '上一套'],
   [['set-b', 'set-a'], 'End', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', '3.jpg', '下一套']

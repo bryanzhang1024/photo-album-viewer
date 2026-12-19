@@ -28,7 +28,7 @@ import useCosFavorites from './useCosFavorites';
 import useCosAutoRefresh, { isCosIndexReady } from './useCosAutoRefresh';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
-import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosSort } from './useCosPrefs';
+import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosHideSelfies, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import { cosAncestors, cosLocationLabel } from '../../data/hierarchy';
 import './cos.css';
@@ -52,11 +52,21 @@ export default function CosSetAlbumPage({
   const [error, setError] = useState('');
   const [viewerIndex, setViewerIndex] = useState(null);
   const [resolvedQueue, setResolvedQueue] = useState(null);
-  const queueOptions = options || {};
+  const [hideSelfies] = useCosHideSelfies();
+  const { hideSelfies: _savedFilter, ...scopeOptions } = options || {};
+  const queueOptions = hideSelfies ? { ...scopeOptions, hideSelfies: true } : scopeOptions;
   const queueKey = origin?.viewKind === 'favorites' ? null : JSON.stringify(queueOptions);
-  const setIds = resolvedQueue?.key === queueKey ? resolvedQueue.ids : [];
+  const activeQueueKey = useRef(null);
+  useLayoutEffect(() => {
+    activeQueueKey.current = queueKey;
+    return () => { activeQueueKey.current = null; };
+  }, [queueKey]);
+  const queue = resolvedQueue?.key === queueKey && resolvedQueue.setId === setId ? resolvedQueue : null;
+  const setIds = queue?.ids || [];
   const position = favoriteNavigation?.index ?? setIds.indexOf(setId);
   const queueLength = favoriteNavigation?.count ?? setIds.length;
+  const previousId = position < 0 ? queue?.previousId : setIds[position - 1];
+  const nextId = position < 0 ? queue?.nextId : setIds[position + 1];
   const [menu, setMenu] = useState(null);
   const [entityMenu, setEntityMenu] = useState(null);
   const [batchMessage, setBatchMessage] = useState('');
@@ -226,8 +236,24 @@ export default function CosSetAlbumPage({
     const reloadQueue = async () => {
       const current = ++request;
       try {
-        const ids = await listSetIds(query);
-        if (current === request) setResolvedQueue({ key: queueKey, ids: Array.isArray(ids) ? ids : [] });
+        const result = await listSetIds(query);
+        if (current !== request) return;
+        const ids = Array.isArray(result) ? result : [];
+        let previousId;
+        let nextId;
+        if (query.hideSelfies && ids.length && !ids.includes(setId)) {
+          // A selfie already open stays visible. Use its original position only
+          // as an anchor; the actual destinations must be in the filtered queue.
+          const { hideSelfies: _filter, ...unfilteredQuery } = query;
+          const unfiltered = await listSetIds(unfilteredQuery).catch(() => []);
+          const anchor = Array.isArray(unfiltered) ? unfiltered.indexOf(setId) : -1;
+          if (anchor >= 0) {
+            const visible = new Set(ids);
+            previousId = unfiltered.slice(0, anchor).reverse().find(id => visible.has(id));
+            nextId = unfiltered.slice(anchor + 1).find(id => visible.has(id));
+          }
+        }
+        if (current === request) setResolvedQueue({ key: queueKey, setId, ids, previousId, nextId });
       } catch {
         // Retain the last usable queue if the index is temporarily unavailable.
       }
@@ -239,7 +265,10 @@ export default function CosSetAlbumPage({
     const offSet = subscribe(CHANNELS.COS_SET_UPDATED, (update) => {
       if (update?.removedSetId) {
         setResolvedQueue(previous => previous?.key === queueKey ? {
-          ...previous, ids: previous.ids.filter(id => id !== update.removedSetId)
+          ...previous,
+          ids: previous.ids.filter(id => id !== update.removedSetId),
+          previousId: previous.previousId === update.removedSetId ? undefined : previous.previousId,
+          nextId: previous.nextId === update.removedSetId ? undefined : previous.nextId
         } : previous);
       }
       reloadQueue();
@@ -249,13 +278,14 @@ export default function CosSetAlbumPage({
       offIndex();
       offSet();
     };
-  }, [queueKey]);
+  }, [queueKey, setId]);
 
   const navigateTo = useCallback(async (resolveId, targetOrigin = origin) => {
     const resolve = async () => {
       const targetId = await resolveId();
-      if (!targetId) return null;
+      if (!targetId || activeQueueKey.current !== queueKey) return null;
       const record = await getSet(targetId).catch(() => null);
+      if (activeQueueKey.current !== queueKey) return null;
       return { setId: targetId, name: record?.displayName || '', options, origin: targetOrigin };
     };
     if (requestNavigation) await requestNavigation(resolve, onNavigateSet);
@@ -263,12 +293,13 @@ export default function CosSetAlbumPage({
       const target = await resolve();
       if (target) onNavigateSet?.(target);
     }
-  }, [requestNavigation, onNavigateSet, options, origin]);
+  }, [requestNavigation, onNavigateSet, options, origin, queueKey]);
 
   const goRelative = useCallback((offset) => {
     if (favoriteNavigation) return favoriteNavigation.move(offset);
-    if (position >= 0) navigateTo(() => setIds[position + offset]);
-  }, [favoriteNavigation, position, setIds, navigateTo]);
+    const targetId = offset < 0 ? previousId : nextId;
+    if (targetId) navigateTo(() => targetId);
+  }, [favoriteNavigation, previousId, nextId, navigateTo]);
 
   const openRandom = () => {
     navigateTo(async () => {
@@ -354,8 +385,8 @@ export default function CosSetAlbumPage({
     lastModified: image.lastModified,
     mtimeMs: image.mtimeMs
   })), [images, setId]);
-  const canPrev = position > 0;
-  const canNext = position >= 0 && position < queueLength - 1;
+  const canPrev = favoriteNavigation ? position > 0 : Boolean(previousId);
+  const canNext = favoriteNavigation ? position >= 0 && position < queueLength - 1 : Boolean(nextId);
   const albumEntry = setFavoriteEntry(set);
   const albumFavorited = albumEntry ? isAlbumFavorited(albumEntry.path, albumEntry.cosSetId) : false;
   const albumPath = albumEntry?.path || '';

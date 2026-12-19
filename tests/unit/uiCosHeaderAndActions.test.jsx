@@ -51,6 +51,48 @@ describe('Cos 页头与操作（S2/S3）', () => {
     window.sessionStorage.clear();
   });
 
+  test('隐藏自拍在分类与最近添加之间同步，空态可恢复并记住开关', async () => {
+    const capture = jest.fn();
+    window.addEventListener('pav:capture-scroll', capture);
+    try {
+      const { calls } = installMock((channel, options) => {
+        if (channel === 'cos-get-status') return { roots: [{ id: 'test', status: 'online' }] };
+        if (channel === 'cos-list-sets') {
+          return options.hideSelfies ? { items: [], total: 0 } : { items: [SET], total: 1 };
+        }
+        return base(channel);
+      });
+      const first = render(<CosSetListPage viewKind="styles" entity={{ id: 'style:bunny', name: '兔女郎' }} />);
+      render(<CosSetListPage recentOnly />);
+      const toggle = within(first.container).getByRole('button', { name: '隐藏自拍' });
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      await waitFor(() => expect(calls).toContainEqual(['cos-list-sets', expect.objectContaining({ styleId: 'style:bunny' })]));
+
+      fireEvent.click(toggle);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(window.localStorage.getItem('pav.cos.hideSelfies.v1')).toBe('1');
+      for (const button of screen.getAllByRole('button', { name: '隐藏自拍' })) {
+        expect(button).toHaveAttribute('aria-pressed', 'true');
+      }
+      await waitFor(() => expect(screen.getAllByText('此处仅有已隐藏的自拍')).toHaveLength(2));
+      expect(calls).toContainEqual(['cos-list-sets', expect.objectContaining({ styleId: 'style:bunny', hideSelfies: true })]);
+      expect(calls).toContainEqual(['cos-list-sets', expect.objectContaining({ viewKind: 'recent', hideSelfies: true })]);
+
+      first.unmount();
+      const reopened = render(<CosSetListPage viewKind="works" entity={{ id: 'work:作品A', name: '作品A' }} />);
+      expect(within(reopened.container).getByRole('button', { name: '隐藏自拍' })).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(await within(reopened.container).findByRole('button', { name: '显示自拍' }));
+      await waitFor(() => {
+        const workCalls = calls.filter(([channel, options]) => channel === 'cos-list-sets' && options.workId === 'work:作品A');
+        expect(workCalls.at(-1)?.[1]).toEqual(expect.objectContaining({ workId: 'work:作品A' }));
+        expect(workCalls.at(-1)[1]).not.toHaveProperty('hideSelfies');
+      });
+      expect(window.localStorage.getItem('pav.cos.hideSelfies.v1')).toBe('0');
+    } finally {
+      window.removeEventListener('pav:capture-scroll', capture);
+    }
+  });
+
   test('全部作品是顶层，最近添加在原排序区，图库管理不占额外层级', async () => {
     installMock((channel) => {
       if (channel === 'cos-list-sets') return { items: [SET], total: 1 };

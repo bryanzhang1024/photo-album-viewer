@@ -9,6 +9,9 @@ test('类型变体兼容旧的全部键，具名署名类型随标签和稳定 I
   const all = cosListVariant(sort);
   expect(all).toBe('[{"field":"intakeAt","direction":"desc"},""]');
   expect(cosListVariant({ ...sort, type: '' })).toBe(all);
+  expect(cosListVariant({ ...sort, hideSelfies: false })).toBe(all);
+  expect(cosListVariant({ ...sort, hideSelfies: 'true' })).toBe(all);
+  expect(cosListVariant({ ...sort, hideSelfies: true })).not.toBe(all);
   const typed = cosListVariant({ ...sort, type: '原创写真' });
   expect(typed).not.toBe(all);
   expect(typed).not.toBe(cosListVariant({ ...sort, type: '写真合集' }));
@@ -209,10 +212,9 @@ test.each(['intakeAt', 'mediaDate'])('标签会话保存并恢复显式选择的
   expect(restored.tabs[0].history[1]).toEqual(album);
 });
 
-test('按套数排序只在按角色和按署名总览保存和恢复', () => {
-  const characters = { kind: 'cos-characters' };
-  const cosers = { kind: 'cos-cosers' };
-  const history = [characters, cosers, { kind: 'cos-sets', viewKind: 'all' },
+test('按套数排序只在分类总览保存和恢复', () => {
+  const overviews = ['cos-characters', 'cos-cosers', 'cos-works', 'cos-styles'].map(kind => ({ kind }));
+  const history = [...overviews, { kind: 'cos-sets', viewKind: 'all' },
     { kind: 'cos-sets', viewKind: 'characters', entity: { id: 'character:a', name: 'A' } },
     { kind: 'cos-set', setId: 'set-a' }, location];
   const tabs = [{ id: 'old', history, historyIndex: 0 }];
@@ -220,14 +222,15 @@ test('按套数排序只在按角色和按署名总览保存和恢复', () => {
   const preferences = new Map(history.map(page => [JSON.stringify(['old', pageIdentity(page)]), value]));
   const raw = createSessionSerializer()(tabs, 0, {}, new Map(), new Set(), preferences);
   const snapshot = JSON.parse(raw);
-  expect(snapshot.tabs[0].browsing.preferences).toEqual([[characters, value], [cosers, value]]);
+  expect(snapshot.tabs[0].browsing.preferences).toEqual(overviews.map(page => [page, value]));
 
   // 即使外部存档混入了其它页面的套数排序，恢复时也会丢弃。
   snapshot.tabs[0].browsing.preferences = history.map(page => [pageIdentity(page), value]);
   const restored = decodeTabSnapshot(JSON.stringify(snapshot), () => 'new');
-  expect(restored.preferences.get(JSON.stringify(['new', characters]))).toEqual(value);
-  expect(restored.preferences.get(JSON.stringify(['new', cosers]))).toEqual(value);
-  for (const page of history.slice(2)) {
+  for (const page of overviews) {
+    expect(restored.preferences.get(JSON.stringify(['new', page]))).toEqual(value);
+  }
+  for (const page of history.slice(overviews.length)) {
     expect(restored.preferences.get(JSON.stringify(['new', pageIdentity(page)]))).not.toHaveProperty('cosSort');
   }
 });

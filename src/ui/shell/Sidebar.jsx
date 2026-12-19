@@ -16,7 +16,9 @@ const NAV_GROUPS = [
     items: [
       { key: 'cos-all', label: '全部作品', icon: GridIcon },
       { key: 'cos-characters', label: '按角色', icon: PersonIcon },
-      { key: 'cos-cosers', label: '按署名', icon: PersonIcon }
+      { key: 'cos-cosers', label: '按署名', icon: PersonIcon },
+      { key: 'cos-works', label: '按原作', icon: FolderIcon },
+      { key: 'cos-styles', label: '按风格', icon: GridIcon }
     ]
   }
 ];

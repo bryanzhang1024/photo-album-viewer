@@ -6,7 +6,7 @@ import GridCard from '../../components/GridCard';
 import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import PersonSyncStatus, { CharacterPinSyncStatus } from './PersonSyncStatus';
-import { listCharacters, listCosers } from '../../data/cos';
+import { listCharacters, listCosers, listWorks, listStyles } from '../../data/cos';
 import { entityCardItems } from './cardItems';
 import useCosPagedList from './useCosPagedList';
 import useGridSelection from './useGridSelection';
@@ -23,10 +23,14 @@ import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScro
 
 const FETCHERS = {
   characters: listCharacters,
-  cosers: (options) => listCosers({ ...options, groupSingletons: true })
+  cosers: (options) => listCosers({ ...options, groupSingletons: true }),
+  works: listWorks,
+  styles: listStyles
 };
 
-/** 角色 / 署名总览：与套图列表同一套页头（面包屑、密度）与键盘操作。 */
+const COUNT_UNITS = { characters: '个角色', cosers: '个署名', works: '部原作', styles: '种风格' };
+
+/** Cos 实体总览：与套图列表共用页头与键盘操作。 */
 export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', onSearchAllWorks }) {
   const breakpoint = useBreakpoint();
   const compactHeader = breakpoint === 'medium' || breakpoint === 'small';
@@ -45,8 +49,8 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   const coserPage = kind === 'cosers';
   const people = usePersonLikes(coserPage);
   const characterPage = kind === 'characters';
-  const sortable = characterPage || coserPage;
-  const [sort, setSort] = useCosSort(`entities:${kind}`, 'name', null, { enabled: sortable });
+  const defaultSortField = characterPage || coserPage ? 'name' : 'setCount';
+  const [sort, setSort] = useCosSort(`entities:${kind}`, defaultSortField);
   const changeSort = (next) => {
     if (next.field === sort.field && next.direction === sort.direction) return;
     window.dispatchEvent(new Event('pav:capture-scroll'));
@@ -65,8 +69,10 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   };
   const defaultSort = sort.field === 'name' && sort.direction === 'asc';
   const peopleScope = `people:${coserPage && likedOnly}`;
-  let scopeKey = defaultSort ? peopleScope : `${peopleScope}:${sort.field}:${sort.direction}`;
-  if (characterPage) {
+  let scopeKey = `${kind}:${sort.field}:${sort.direction}`;
+  if (coserPage) {
+    scopeKey = defaultSort ? peopleScope : `${peopleScope}:${sort.field}:${sort.direction}`;
+  } else if (characterPage) {
     scopeKey = defaultSort
       ? (characterPinnedOnly ? 'characters:pinned' : 'people:false')
       : `characters:${characterPinnedOnly ? 'pinned' : 'all'}:${sort.field}:${sort.direction}`;
@@ -121,7 +127,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   });
 
   const title = cosLocationLabel({ kind: `cos-${kind}` });
-  const countText = cards.length ? `${Number(total).toLocaleString('zh-CN')} ${kind === 'cosers' ? '个署名' : '个角色'}` : null;
+  const countText = cards.length ? `${Number(total).toLocaleString('zh-CN')} ${COUNT_UNITS[kind]}` : null;
 
   const pinnedCount = !firstPinReadFailed && (characterPins.loaded || typeof metadata?.pinnedCount === 'number')
     ? metadata?.pinnedCount ?? characterPins.count ?? 0 : null;
@@ -139,7 +145,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
     </div> : null}
     <CosHeaderControls
       sortFields={COS_CHARACTER_SORT_FIELDS}
-      sort={sortable ? sort : null}
+      sort={sort}
       onSortChange={changeSort}
       density={density}
       onDensityChange={setDensity}
@@ -182,7 +188,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
             onColumnsChange={setColumns}
             scrollToIndex={scrollRequest}
             items={cards}
-            preservePositionScope={sortable ? scopeKey : null}
+            preservePositionScope={scopeKey}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
             loadingMore={loading}
@@ -217,7 +223,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
       <Menu
         open={Boolean(menu)}
         point={menu?.point}
-        label="角色菜单"
+        label={`${title}菜单`}
         items={menuItems}
         onClose={() => setMenu(null)}
       />

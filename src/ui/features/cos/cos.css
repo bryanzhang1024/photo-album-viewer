@@ -39,7 +39,8 @@
 .cos-person-filter button { color: var(--text-dim); background: transparent; border: 0; border-radius: 4px; font: inherit; padding: 4px 10px; cursor: pointer; }
 .cos-person-filter button[aria-pressed='true'] { background: var(--selection); color: var(--text); }
 
-.cos-recent-toggle[aria-pressed='true'] { background: var(--selection); color: var(--text); }
+.cos-recent-toggle[aria-pressed='true'],
+.cos-selfies-toggle[aria-pressed='true'] { background: var(--selection); color: var(--text); }
 
 .cos-library-action { position: relative; flex-shrink: 0; }
 .cos-library-action > button { white-space: nowrap; }

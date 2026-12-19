@@ -49,6 +49,8 @@ module.exports = {
     COS_LIST_CHARACTERS: 'cos-list-characters',
     COS_LIST_LOOKS: 'cos-list-looks',
     COS_LIST_COSERS: 'cos-list-cosers',
+    COS_LIST_WORKS: 'cos-list-works',
+    COS_LIST_STYLES: 'cos-list-styles',
     COS_LIST_SETS: 'cos-list-sets',
     COS_LIST_SET_IDS: 'cos-list-set-ids',
     COS_LIST_RANDOM_SET_IDS: 'cos-list-random-set-ids',
