@@ -103,17 +103,67 @@ export async function loadMediaThumbnail(mediaId, retainPath = () => true, retry
   return url || '';
 }
 
-/** 卡片主行：去掉当前署名前缀与末尾作品括号。次行给作品与张数。 */
-export function describeSet(set, context = {}) {
-  let name = String(set.displayName || set.originalName || '');
-  const coser = context.coserName;
-  if (coser && name.startsWith(coser)) {
-    name = name.slice(coser.length).replace(/^[\s｜|·-]+/, '');
+const SET_TITLE_CATEGORIES = ['原创写真', '角色Cos', '写真合集', '原创短集'];
+const CREDIT_SEPARATOR = /^[\s｜|·\-–—]+/;
+
+function stripCreditPrefix(text, credits, otherCredits) {
+  const startsWithCredit = credit => {
+    if (!text.startsWith(credit)) return false;
+    const rest = text.slice(credit.length);
+    return !rest || CREDIT_SEPARATOR.test(rest) || /^[（(]/.test(rest);
+  };
+  const credit = credits.find(startsWithCredit);
+  // A shorter name can be a token prefix of a different collaborator's name.
+  if (!credit || otherCredits.some(other => other.length >= credit.length && startsWithCredit(other))) return text;
+  return text.slice(credit.length).replace(CREDIT_SEPARATOR, '');
+}
+
+function stripTitleLabels(title, labels) {
+  const kept = [];
+  let body = title;
+  let suffix;
+  while ((suffix = body.match(/\s*(?:（([^（）()]*)）|\(([^（）()]*)\))$/))) {
+    if (!labels.has((suffix[1] ?? suffix[2]).trim())) kept.unshift(suffix[0]);
+    body = body.slice(0, suffix.index);
   }
-  name = name.replace(/[（(][^（）()]*[）)]\s*$/, '').trim();
-  if (!name) name = set.displayName || '';
+  return (body + kept.join('')).trim();
+}
+
+/** 卡片主行去掉重复署名与分类，但保留版本、期号等区分信息。 */
+export function describeSet(set, context = {}) {
+  const original = set.displayName || set.originalName || '';
+  const title = String(original).trim();
+  // Only the last formatted separator introduces a disambiguation suffix.
+  const separator = [...title.matchAll(/\s+—\s+|(?<=[）)])—\s*/g)].at(-1);
+  const body = separator ? title.slice(0, separator.index) : title;
+  let tail = separator ? title.slice(separator.index + separator[0].length).trim() : '';
+  const works = Array.isArray(set.works) ? set.works : [];
+  const labels = new Set([...SET_TITLE_CATEGORIES, set.type, ...works]);
+  let name = stripTitleLabels(body, labels);
+
+  if (context.coserName) {
+    const entities = Array.isArray(set.coserEntities) ? set.coserEntities : [];
+    const entityNames = entity => [entity.name, ...(Array.isArray(entity.aliases) ? entity.aliases : [])]
+      .filter(name => typeof name === 'string' && name.length);
+    const person = entities.find(entity => entity.name === context.coserName)
+      || entities.find(entity => entity.aliases?.includes(context.coserName));
+    const credits = (person ? entityNames(person) : [context.coserName]).sort((a, b) => b.length - a.length);
+    const otherCredits = entities.filter(entity => entity !== person).flatMap(entityNames);
+    name = stripCreditPrefix(name, credits, otherCredits);
+    tail = stripCreditPrefix(tail, credits, otherCredits);
+    const issue = tail.match(/^(\d+)\s*-\s*/);
+    if (issue) {
+      const detail = tail.slice(issue[0].length);
+      const cleaned = stripCreditPrefix(detail, credits, otherCredits);
+      if (detail !== cleaned) tail = [issue[1], cleaned].filter(Boolean).join(' - ');
+    }
+  }
+  // A formatted dash can also be part of the title itself. Leave its text in
+  // place, but don't let it hide a redundant tag at the very end of the card.
+  tail = (stripTitleLabels(tail, labels) || tail).replace(/\s+/g, ' ');
+  name = [name, tail].filter(Boolean).join(' — ') || original;
   const secondaryParts = [];
-  const work = Array.isArray(set.works) && set.works.length > 0 ? set.works[0] : '';
+  const work = works[0];
   if (work) secondaryParts.push(work);
   else if (set.type) secondaryParts.push(set.type);
   if (Number.isFinite(set.imageCount)) secondaryParts.push(`${set.imageCount} 张`);

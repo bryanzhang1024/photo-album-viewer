@@ -34,19 +34,23 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   const preferences = useContext(PagePreferencesContext);
   const [likedOnly, setLikedOnly] = useState(() => Boolean(preferences?.likedOnly));
   const changeFilter = (next) => {
+    if (next === likedOnly) return;
+    window.dispatchEvent(new Event('pav:capture-scroll'));
     setLikedOnly(next);
     if (preferences) {
       preferences.likedOnly = next;
       preferences.onChange();
     }
   };
-  const people = usePersonLikes(kind === 'cosers');
+  const coserPage = kind === 'cosers';
+  const people = usePersonLikes(coserPage);
   const characterPage = kind === 'characters';
-  const [characterSort, setCharacterSort] = useCosSort('entities:characters', 'name', null, { enabled: characterPage });
-  const changeCharacterSort = (next) => {
-    if (next.field === characterSort.field && next.direction === characterSort.direction) return;
+  const sortable = characterPage || coserPage;
+  const [sort, setSort] = useCosSort(`entities:${kind}`, 'name', null, { enabled: sortable });
+  const changeSort = (next) => {
+    if (next.field === sort.field && next.direction === sort.direction) return;
     window.dispatchEvent(new Event('pav:capture-scroll'));
-    setCharacterSort(next);
+    setSort(next);
   };
   const characterPins = useCharacterPins(characterPage);
   const [characterPinnedOnly, setCharacterPinnedOnly] = useState(() => preferences?.characterPinnedOnly === true);
@@ -59,12 +63,13 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
       preferences.onChange();
     }
   };
-  let scopeKey = `people:${Boolean(kind === 'cosers' && likedOnly)}`;
+  const defaultSort = sort.field === 'name' && sort.direction === 'asc';
+  const peopleScope = `people:${coserPage && likedOnly}`;
+  let scopeKey = defaultSort ? peopleScope : `${peopleScope}:${sort.field}:${sort.direction}`;
   if (characterPage) {
-    const defaultSort = characterSort.field === 'name' && characterSort.direction === 'asc';
     scopeKey = defaultSort
       ? (characterPinnedOnly ? 'characters:pinned' : 'people:false')
-      : `characters:${characterPinnedOnly ? 'pinned' : 'all'}:${characterSort.field}:${characterSort.direction}`;
+      : `characters:${characterPinnedOnly ? 'pinned' : 'all'}:${sort.field}:${sort.direction}`;
   }
   const listMemory = useCosListMemory(scopeKey);
   const [density, setDensity] = useCosDensity();
@@ -73,13 +78,10 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
 
   const fetcher = FETCHERS[kind] || listCharacters;
   const options = {
-    sortBy: 'name',
-    ...(kind === 'cosers' ? { likedOnly } : {}),
-    ...(characterPage ? {
-      sortBy: characterSort.field,
-      sortDirection: characterSort.direction,
-      pinnedOnly: characterPinnedOnly
-    } : {})
+    sortBy: sort.field,
+    sortDirection: sort.direction,
+    ...(coserPage ? { likedOnly } : {}),
+    ...(characterPage ? { pinnedOnly: characterPinnedOnly } : {})
   };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
@@ -136,9 +138,9 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
       </button>
     </div> : null}
     <CosHeaderControls
-      sortFields={characterPage ? COS_CHARACTER_SORT_FIELDS : []}
-      sort={characterPage ? characterSort : null}
-      onSortChange={characterPage ? changeCharacterSort : undefined}
+      sortFields={COS_CHARACTER_SORT_FIELDS}
+      sort={sortable ? sort : null}
+      onSortChange={changeSort}
       density={density}
       onDensityChange={setDensity}
       extra={<>
@@ -180,7 +182,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
             onColumnsChange={setColumns}
             scrollToIndex={scrollRequest}
             items={cards}
-            preservePositionScope={characterPage ? scopeKey : null}
+            preservePositionScope={sortable ? scopeKey : null}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
             loadingMore={loading}

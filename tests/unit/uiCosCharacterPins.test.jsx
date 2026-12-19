@@ -238,12 +238,9 @@ test('角色排序默认名称升序，套数默认降序且可切换，偏好�
     <CosEntityPage kind="cosers" />
   </PagePreferencesContext.Provider>);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.COS_LIST_COSERS,
-    expect.objectContaining({ sortBy: 'name', likedOnly: true })));
-  const [, coserOptions] = invoke.mock.calls.find(([channel]) => channel === CHANNELS.COS_LIST_COSERS);
-  expect(coserOptions).not.toHaveProperty('sortDirection');
-  expect(screen.queryByRole('combobox', { name: '排序' })).not.toBeInTheDocument();
-  expect(coserPreferences).not.toHaveProperty('cosSort');
-  expect(coserPreferences.onChange).not.toHaveBeenCalled();
+    expect.objectContaining({ sortBy: 'name', sortDirection: 'asc', likedOnly: true })));
+  expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('name');
+  expect(coserPreferences.cosSort).toEqual({ field: 'name', direction: 'asc' });
   expect(read).not.toHaveBeenCalledWith(characterSortKey);
   expect(write).not.toHaveBeenCalled();
   expect(window.localStorage.getItem(characterSortKey)).toBe(savedSort);

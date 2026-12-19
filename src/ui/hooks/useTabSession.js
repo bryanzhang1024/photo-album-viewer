@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cosListVariant, createSessionSerializer, decodeTabSnapshot, limitScrollMemories, pageIdentity } from '../data/tabBrowsing';
+import { isCosPersonPage, normalizeCosPersonSetType } from '../data/prefs';
 
 let tabSequence = 0;
 
@@ -182,10 +183,13 @@ export function useTabPage({ pageQueries, setPageQueries, scrollMemories, prefer
     const pageKey = JSON.stringify([activeTabId, pageIdentity(list)]);
     const query = visit.query || '';
     rememberQuery(pageKey, query);
-    if (!list.recentOnly && options?.sortBy && options?.sortDirection) {
+    const restoreSort = !list.recentOnly && options?.sortBy && options?.sortDirection;
+    const restoreType = options && isCosPersonPage(list.viewKind, list.entity?.id);
+    if (restoreSort || restoreType) {
       preferences.current.set(pageKey, {
         ...preferences.current.get(pageKey),
-        cosSort: { field: options.sortBy, direction: options.sortDirection }
+        ...(restoreSort ? { cosSort: { field: options.sortBy, direction: options.sortDirection } } : {}),
+        ...(restoreType ? { type: normalizeCosPersonSetType(options.type) } : {})
       });
     }
     if (options) {

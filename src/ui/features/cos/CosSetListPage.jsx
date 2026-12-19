@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useMemo, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import useBreakpoint from '../../hooks/useBreakpoint';
@@ -9,7 +9,7 @@ import Menu from '../../components/Menu';
 import { StarIcon } from '../../icons';
 import PersonSyncStatus, { CharacterPinSyncStatus } from './PersonSyncStatus';
 import { listSets, showSetInFolder } from '../../data/cos';
-import { isCosPersonPage } from '../../data/prefs';
+import { COS_PERSON_SET_TYPES, isCosPersonPage, normalizeCosPersonSetType } from '../../data/prefs';
 import { setCardItems, setFavoriteEntry } from './cardItems';
 import { buildCardEntityLinks, buildEntityMenuItems } from './entityLinks';
 import useCosPagedList from './useCosPagedList';
@@ -26,7 +26,7 @@ import './cos.css';
 import usePersonLikes from './usePersonLikes';
 import useCharacterPins from './useCharacterPins';
 import useCosListMemory from './useCosListMemory';
-import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
+import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
 const SORT_FIELDS = [
   { key: 'intakeAt', label: '入库时间' },
@@ -45,6 +45,19 @@ export default function CosSetListPage({
   const [menu, setMenu] = useState(null);
 
   const personPage = isCosPersonPage(viewKind, entity?.id);
+  const preferences = useContext(PagePreferencesContext);
+  const [selectedType, setSelectedType] = useState(null);
+  const type = personPage ? normalizeCosPersonSetType(preferences
+    ? preferences.type : selectedType?.entityId === entity.id ? selectedType.type : '') : '';
+  const changeType = (next) => {
+    if (next === type) return;
+    window.dispatchEvent(new Event('pav:capture-scroll'));
+    if (preferences) {
+      preferences.type = next;
+      preferences.onChange();
+    }
+    setSelectedType({ entityId: entity.id, type: next });
+  };
   const characterPage = viewKind === 'characters' && Boolean(entity?.id);
   const legacyPageKey = personPage ? `sets:cosers:coser:${entity.name}` : null;
   const [sort, setSort] = useCosSort(
@@ -59,8 +72,9 @@ export default function CosSetListPage({
     ...(recentOnly ? RECENT_COS_OPTIONS : { sortBy: sort.field, sortDirection: sort.direction }),
     ...(viewKind === 'characters' && entity?.id ? { characterId: entity.id } : {}),
     ...(viewKind === 'cosers' && entity?.id ? { coserId: entity.id } : {}),
+    ...(type ? { type } : {}),
     ...(searchQuery ? { query: searchQuery } : {})
-  }), [recentOnly, sort.field, sort.direction, viewKind, entity?.id, searchQuery]);
+  }), [recentOnly, sort.field, sort.direction, viewKind, entity?.id, type, searchQuery]);
   const scopeKey = cosListVariant(options);
   const listMemory = useCosListMemory(scopeKey);
 
@@ -107,6 +121,13 @@ export default function CosSetListPage({
             aria-pressed={recentOnly} title="只看最近确认入库的最多 200 套，最新优先"
             onClick={() => onNavigate?.({ kind: 'cos-sets', viewKind: 'all', ...(recentOnly ? {} : { recentOnly: true }) })}>最近添加</button> : null}
           {personPage ? <>
+            <div className="cos-person-filter" role="group" aria-label="套图类型">
+              {['', ...COS_PERSON_SET_TYPES].map(value => (
+                <button key={value} type="button" aria-pressed={type === value} onClick={() => changeType(value)}>
+                  {value || '全部'}
+                </button>
+              ))}
+            </div>
             <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} />
             <div className="person-pin-action">
               <button className="icon-button person-like-toggle" type="button" disabled={people.busy}

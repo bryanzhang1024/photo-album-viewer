@@ -1,5 +1,5 @@
 import { RECENT_COS_OPTIONS } from '../../common/cosFirstIntake';
-import { defaultSortDirection, isCosPersonPage } from './prefs';
+import { defaultSortDirection, isCosPersonPage, normalizeCosPersonSetType } from './prefs';
 
 export function pageIdentity(location) {
   const { kind } = location;
@@ -17,8 +17,8 @@ export function pageIdentity(location) {
 }
 
 // Keep the existing sort-variant keys so old list anchors still restore.
-export function cosListVariant({ sortBy, sortDirection }) {
-  return JSON.stringify([{ field: sortBy, direction: sortDirection }, '']);
+export function cosListVariant({ sortBy, sortDirection, type }) {
+  return JSON.stringify([{ field: sortBy, direction: sortDirection }, normalizeCosPersonSetType(type)]);
 }
 
 /** Optional tab-session extension. Keep the old navigation schema readable by older apps. */
@@ -37,7 +37,7 @@ const MAX_SCROLL_VARIANTS = 16;
 function cleanPreferences(value, identity) {
   const clean = {};
   const sort = value?.cosSort;
-  const sortFields = identity?.kind === 'cos-characters'
+  const sortFields = ['cos-characters', 'cos-cosers'].includes(identity?.kind)
     ? ['name', 'setCount']
     : ['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified', 'size'];
   if (sort?.field === 'sourceOrder') {
@@ -51,6 +51,10 @@ function cleanPreferences(value, identity) {
   if (['grid', 'list'].includes(value?.viewMode)) clean.viewMode = value.viewMode;
   if (['folders', 'images'].includes(value?.favoriteCategory)) clean.favoriteCategory = value.favoriteCategory;
   if (identity?.kind === 'cos-cosers' && typeof value?.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
+  if (identity?.kind === 'cos-sets' && isCosPersonPage(identity.viewKind, identity.entityId)) {
+    const type = normalizeCosPersonSetType(value?.type);
+    if (type) clean.type = type;
+  }
   if (identity?.kind === 'cos-characters' && typeof value?.characterPinnedOnly === 'boolean') {
     clean.characterPinnedOnly = value.characterPinnedOnly;
   }
@@ -64,7 +68,7 @@ function cleanMemory(value, identity, includeVariants = true) {
     const saved = snapshot(value[slot]);
     if (saved) clean[slot] = saved;
   }
-  const { characterPinnedOnly, ...legacyPreferences } = cleanPreferences(value, identity);
+  const { characterPinnedOnly, type, ...legacyPreferences } = cleanPreferences(value, identity);
   Object.assign(clean, legacyPreferences);
   if (typeof value.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   if (includeVariants && value.variants && typeof value.variants === 'object') {

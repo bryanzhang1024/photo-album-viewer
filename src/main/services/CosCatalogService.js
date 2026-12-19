@@ -27,6 +27,29 @@ function naturalCompare(left, right) {
   });
 }
 
+function sortCoserCards(items, options) {
+  const byCount = options.sortBy === 'setCount';
+  const direction = options.sortDirection === 'asc' ? 1
+    : options.sortDirection === 'desc' || byCount ? -1 : 1;
+  const legacyNameOrder = !byCount && direction === 1;
+  const rank = (item) => {
+    if (!byCount && item.liked) return 0;
+    if (item.id === SINGLETON_COSERS_ID) return byCount ? 2 : 1;
+    if (item.id === UNKNOWN_COSER_ID) return byCount ? 3 : 2;
+    return item.liked ? 0 : byCount ? 1 : 3;
+  };
+  const nameDirection = byCount ? 1 : direction;
+  items.sort((a, b) => {
+    const order = rank(a) - rank(b)
+      || (byCount ? direction * (a.setCount - b.setCount) : 0)
+      || nameDirection * naturalCompare(a.name, b.name)
+      || naturalCompare(a.id, b.id);
+    // Preserve the legacy insertion order for collator-equivalent IDs in the default view.
+    if (order || legacyNameOrder) return order;
+    return a.id < b.id ? -1 : Number(a.id > b.id);
+  });
+}
+
 function compareSetTitles(a, b) {
   return naturalCompare(a.displayName, b.displayName) || naturalCompare(a.id, b.id);
 }
@@ -588,8 +611,7 @@ class CosCatalogService {
       } else items.push({ id: g.id, name: g.name, liked, setCount: g.setIds.size, coverMediaId: this.firstCover(g.setIds) });
     }
     if (singletonIds.size) items.push({ id: SINGLETON_COSERS_ID, name: '其他', liked: false, coserCount: singletonCount, setCount: singletonIds.size, coverMediaId: this.firstCover(singletonIds) });
-    const rank = item => item.liked ? 0 : item.id === SINGLETON_COSERS_ID ? 1 : item.id === UNKNOWN_COSER_ID ? 2 : 3;
-    items.sort((a, b) => rank(a) - rank(b) || naturalCompare(a.name, b.name) || naturalCompare(a.id, b.id));
+    sortCoserCards(items, options);
     return { ...paginate(items, options), likedCount: [...this.personGroups().keys()].filter(id => this.isPersonLiked(id)).length };
   }
 
@@ -657,13 +679,8 @@ class CosCatalogService {
         setCount: singletonSetIds.size,
         coverMediaId: this.firstCover(singletonSetIds)
       }] : [])
-      .filter((item) => matchesQuery(query, [item.name]))
-      .sort((left, right) => {
-        const rank = (item) => (
-          item.id === SINGLETON_COSERS_ID ? 0 : item.id === UNKNOWN_COSER_ID ? 1 : 2
-        );
-        return rank(left) - rank(right) || naturalCompare(left.name, right.name);
-      });
+      .filter((item) => matchesQuery(query, [item.name]));
+    sortCoserCards(items, options);
     return paginate(items, options);
   }
 
@@ -855,11 +872,15 @@ class CosCatalogService {
     let coserEntities;
     if (this.personData) {
       this.personGroups();
-      coserEntities = [...(this.peopleBySet?.get(record.id) || [])].map(group => ({
-        id: group.id,
-        name: group.name,
-        liked: this.isPersonLiked(group.id)
-      }));
+      coserEntities = [...(this.peopleBySet?.get(record.id) || [])].map(group => {
+        const aliases = [...group.aliases].filter(alias => alias !== group.name);
+        return {
+          id: group.id,
+          name: group.name,
+          liked: this.isPersonLiked(group.id),
+          ...(aliases.length ? { aliases } : {})
+        };
+      });
     } else {
       coserEntities = uniqueStrings(record.cosers)
         .filter(name => name !== UNKNOWN_COSER_ID && name !== SINGLETON_COSERS_ID)

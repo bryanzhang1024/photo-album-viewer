@@ -22,7 +22,7 @@ const COS_SET = {
   originalName: '流萤（作品A）',
   imageCount: 8,
   coverMediaId: null,
-  works: [],
+  works: ['作品A'],
   type: '',
   favoriteTargets: [{
     path: '/300/流萤（作品A）',
@@ -519,18 +519,26 @@ test.each([
   const api = window.electronAPI.invoke;
   const original = api.getMockImplementation();
   const records = [COS_SET, ...['s2', 's3'].map(id => ({ ...COS_SET, id, displayName: id }))];
+  const type = filter === 'coserId' ? '角色Cos' : null;
+  const unfiltered = type ? [{ ...COS_SET, id: 'other', displayName: '另一类型' }, ...records] : records;
   api.mockImplementation(async (name, payload, ...args) => {
     if (name === channel) return { items: [{ id: 'entity', name: entityName, setCount: 3 }], total: 1 };
-    if (name === 'cos-list-sets') return { items: records, total: 3 };
-    if (name === 'cos-list-set-ids') return records.map(record => record.id);
-    if (name === 'cos-list-random-set-ids') return ['s3'];
-    if (name === 'cos-get-set') return records.find(record => record.id === payload);
+    const matching = type && payload?.type !== type ? unfiltered : records;
+    if (name === 'cos-list-sets') return { items: matching, total: matching.length };
+    if (name === 'cos-list-set-ids') return matching.map(record => record.id);
+    if (name === 'cos-list-random-set-ids') return matching === records ? ['s3'] : ['other'];
+    if (name === 'cos-get-set') return unfiltered.find(record => record.id === payload);
     return original(name, payload, ...args);
   });
 
   await renderApp();
   fireEvent.click(sidebar().getByRole('button', { name: entry }));
   fireEvent.click(await screen.findByText(entityName));
+  if (type) {
+    await screen.findByText('另一类型');
+    fireEvent.click(screen.getByRole('button', { name: type }));
+    await waitFor(() => expect(screen.queryByText('另一类型')).not.toBeInTheDocument());
+  }
   fireEvent.click(await screen.findByText('流萤', { exact: true }));
   await screen.findByText('001.jpg');
   expect(sidebar().getByRole('button', { name: entry })).toHaveAttribute('aria-current', 'page');
@@ -540,14 +548,26 @@ test.each([
   await waitFor(() => expect(breadcrumbText()).toContain(COS_SET.displayName));
   fireEvent.click(screen.getByRole('button', { name: '随机一套' }));
   await waitFor(() => expect(breadcrumbText()).toContain('s3'));
-  expect(api).toHaveBeenCalledWith('cos-list-random-set-ids', expect.objectContaining({ [filter]: 'entity' }));
+  expect(api).toHaveBeenCalledWith('cos-list-random-set-ids', expect.objectContaining({
+    [filter]: 'entity', ...(type ? { type } : {})
+  }));
   fireEvent.click(within(screen.getByRole('navigation', { name: '面包屑' })).getByRole('button', { name: entityName }));
   await screen.findByText('流萤', { exact: true });
+  if (type) {
+    expect(screen.getByRole('button', { name: type, pressed: true })).toBeVisible();
+    expect(screen.queryByText('另一类型')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全部', pressed: false }));
+    await screen.findByText('另一类型');
+  }
   fireEvent.keyDown(window, { key: ']', metaKey: true });
   await screen.findByText('001.jpg');
   expect(breadcrumbText()).toContain(COS_SET.displayName);
   fireEvent.keyDown(window, { key: 'Escape' });
   await screen.findByText('流萤', { exact: true });
+  if (type) {
+    expect(screen.getByRole('button', { name: type, pressed: true })).toBeVisible();
+    expect(screen.queryByText('另一类型')).not.toBeInTheDocument();
+  }
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(await screen.findByText(entityName)).toBeVisible();
   expect(breadcrumbText()).toBe(entry);
