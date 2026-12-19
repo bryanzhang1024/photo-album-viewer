@@ -67,6 +67,12 @@ function registerCosLibraryIpcHandlers({
   ipcMain.handle(CHANNELS.COS_LIST_COSERS, withService(async (_event, options) => (
     service.listCosers(options)
   )));
+  ipcMain.handle(CHANNELS.COS_LIST_WORKS, withService(async (_event, options) => (
+    service.listWorks(options)
+  )));
+  ipcMain.handle(CHANNELS.COS_LIST_STYLES, withService(async (_event, options) => (
+    service.listStyles(options)
+  )));
   ipcMain.handle(CHANNELS.COS_LIST_SETS, withService(async (_event, options) => (
     service.listSets(options)
   )));

@@ -52,6 +52,47 @@ describe('App · 标签页与照片来源', () => {
     return within(screen.getByLabelText('侧栏'));
   }
 
+  test.each([
+    ['works', '按原作', '搜索原作名称', 'workId', { id: 'work:原作甲', name: '原作甲', setCount: 1 }],
+    ['styles', '按风格', '搜索风格名称或别名', 'styleId', { id: 'style:bunny', name: '兔女郎', setCount: 1 }]
+  ])('%s 点卡片进入对应套图，面包屑、Esc 和 ⌘↑ 返回总览',
+    async (viewKind, title, placeholder, filter, entity) => {
+      const { invoke } = installElectronMock();
+      const baseInvoke = invoke.getMockImplementation();
+      invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === `cos-list-${viewKind}`) return { items: [entity], total: 1 };
+        if (channel === 'cos-list-sets') return { items: [], total: 0 };
+        return baseInvoke(channel, ...args);
+      });
+      render(<App />);
+      const button = sidebar().getByRole('button', { name: title });
+      const openEntity = async () => {
+        const card = await screen.findByText(entity.name, { selector: '.grid-card-name' });
+        await act(async () => fireEvent.click(card));
+      };
+      const activeTab = () => screen.getByRole('tab', { selected: true });
+      await act(async () => fireEvent.click(button));
+      expect(activeTab()).toHaveTextContent(title);
+      expect(button).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', placeholder);
+
+      await openEntity();
+      expect(activeTab()).toHaveTextContent(entity.name);
+      expect(button).toHaveAttribute('aria-current', 'page');
+      expect(invoke).toHaveBeenCalledWith('cos-list-sets', expect.objectContaining({ [filter]: entity.id }));
+      const crumb = within(screen.getByLabelText('面包屑')).getByRole('button', { name: title });
+      await act(async () => fireEvent.click(crumb));
+      expect(activeTab()).toHaveTextContent(title);
+
+      await openEntity();
+      await act(async () => fireEvent.keyDown(window, { key: 'Escape' }));
+      expect(activeTab()).toHaveTextContent(title);
+
+      await openEntity();
+      await act(async () => fireEvent.keyDown(window, { key: 'ArrowUp', metaKey: true }));
+      expect(activeTab()).toHaveTextContent(title);
+    });
+
   test('署名的已置顶筛选不随搜索词、标签页或会话恢复而重置', async () => {
     const location = { kind: 'cos-cosers' };
     localStorage.setItem('pav.tabs.v1', JSON.stringify({ tabs: [

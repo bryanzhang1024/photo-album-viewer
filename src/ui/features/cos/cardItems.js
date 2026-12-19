@@ -14,7 +14,7 @@ export function isRecentlyAdded(firstIntakeAt, now = Date.now()) {
  * 卡片尺寸、文字层级、封面比例全由 components/GridCard + VirtualGrid 决定；
  * 这里只负责按 Cos 规则填 name / meta / badge / cover 数据：
  * - 套图卡：丙方案文字（清理后的名字；次行作品/题材 · 张数）+ 首次入库未满 7 天的「新」角标
- * - 角色/署名卡：名字 + 套数
+ * - 实体卡：名字 + 套数
  * - 照片卡：文件名 + 大小 · 日期（与文件夹照片层同一个 imageMeta）
  */
 export function setCardItems(sets, context = {}) {
@@ -36,7 +36,7 @@ export function entityCardItems(entities) {
   return entities.map((entity) => ({
     key: entity.id,
     name: entity.name,
-    meta: entity.id && entity.name === '其他'
+    meta: entity.id === 'coser:__singletons__'
       ? `${entity.coserCount || 0} 位 · ${entity.setCount} 套`
       : `${entity.setCount} 套`,
     coverMediaId: entity.coverMediaId || null,

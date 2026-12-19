@@ -3,8 +3,12 @@
  */
 const ENTRANCE_KIND = {
   characters: 'cos-characters',
-  cosers: 'cos-cosers'
+  cosers: 'cos-cosers',
+  works: 'cos-works',
+  styles: 'cos-styles'
 };
+
+export const COS_ENTITY_PAGE_KINDS = Object.values(ENTRANCE_KIND);
 
 function cosSetParent({ origin = {} }) {
   if (origin?.viewKind === 'favorites') return { kind: 'favorites' };
@@ -47,6 +51,8 @@ export function cosLocationLabel(location) {
     case 'favorites': return '我的收藏';
     case 'cos-characters': return '按角色';
     case 'cos-cosers': return '按署名';
+    case 'cos-works': return '按原作';
+    case 'cos-styles': return '按风格';
     case 'cos-sets': return location.entity?.name || '全部作品';
     default: return '';
   }

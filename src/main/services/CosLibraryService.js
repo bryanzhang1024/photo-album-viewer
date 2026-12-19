@@ -727,6 +727,14 @@ class CosLibraryService {
     return { ...this.catalog.listCosers(options), snapshotRevision: this.revision };
   }
 
+  listWorks(options) {
+    return { ...this.catalog.listWorks(options), snapshotRevision: this.revision };
+  }
+
+  listStyles(options) {
+    return { ...this.catalog.listStyles(options), snapshotRevision: this.revision };
+  }
+
   listSets(options) {
     const result = this.catalog.listSets(options);
     return {

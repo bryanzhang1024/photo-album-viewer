@@ -21,7 +21,7 @@ import { cosAncestors, cosLocationLabel } from '../../data/hierarchy';
 import { cosListVariant } from '../../data/tabBrowsing';
 import { RECENT_COS_OPTIONS } from '../../../common/cosFirstIntake';
 import useWindowWidth from '../../hooks/useWindowWidth';
-import { minWidthForDensity, useCosDensity, useCosSort } from './useCosPrefs';
+import { minWidthForDensity, useCosDensity, useCosHideSelfies, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
@@ -37,7 +37,7 @@ const SORT_FIELDS = [
   { key: 'lastModified', label: '修改日期' }
 ];
 
-/** 套图列表：按角色 / 按署名 / 全部作品三种入口共用。 */
+/** 全部作品与各分类共用的套图列表。 */
 export default function CosSetListPage({
   viewKind = 'all', recentOnly = false, entity, onOpenSet, onOpenEntity, onNavigate, searchQuery = '', onSearchAllWorks
 }) {
@@ -67,24 +67,32 @@ export default function CosSetListPage({
   const people = usePersonLikes(personPage);
   const characterPins = useCharacterPins(characterPage);
   const [density, setDensity] = useCosDensity();
+  const [hideSelfies, setHideSelfies] = useCosHideSelfies();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
   const options = useMemo(() => ({
     ...(recentOnly ? RECENT_COS_OPTIONS : { sortBy: sort.field, sortDirection: sort.direction }),
     ...(viewKind === 'characters' && entity?.id ? { characterId: entity.id } : {}),
     ...(viewKind === 'cosers' && entity?.id ? { coserId: entity.id } : {}),
+    ...(viewKind === 'works' ? { workId: entity?.id ?? null } : {}),
+    ...(viewKind === 'styles' ? { styleId: entity?.id ?? null } : {}),
     ...(type ? { type } : {}),
+    ...(hideSelfies ? { hideSelfies: true } : {}),
     ...(searchQuery ? { query: searchQuery } : {})
-  }), [recentOnly, sort.field, sort.direction, viewKind, entity?.id, type, searchQuery]);
+  }), [recentOnly, sort.field, sort.direction, viewKind, entity?.id, type, hideSelfies, searchQuery]);
   const scopeKey = cosListVariant(options);
   const listMemory = useCosListMemory(scopeKey);
 
   const { items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
   const library = useCosLibrary({
     reload, hasContent: items.length > 0, loading, listError: error, includeCharacters: false,
-    emptyAction: recentOnly && searchQuery && onSearchAllWorks
-      ? <button type="button" className="btn-primary" onClick={onSearchAllWorks}>在全部作品中搜索</button> : null,
-    noResults: searchQuery ? `没有找到「${searchQuery}」` : recentOnly ? '暂无添加记录' : '还没有套图'
+    emptyAction: <>
+      {hideSelfies ? <button type="button" className="btn-primary" onClick={() => setHideSelfies(false)}>显示自拍</button> : null}
+      {recentOnly && searchQuery && onSearchAllWorks
+        ? <button type="button" className="btn-primary" onClick={onSearchAllWorks}>在全部作品中搜索</button> : null}
+    </>,
+    noResults: searchQuery ? `没有找到「${searchQuery}」`
+      : hideSelfies ? '此处仅有已隐藏的自拍' : recentOnly ? '暂无添加记录' : '还没有套图'
   });
   const [revealError, setRevealError] = useState('');
   const [trashNotice, setTrashNotice] = useState('');
@@ -148,6 +156,8 @@ export default function CosSetListPage({
       extra={
         <>
           {library.control}
+          <button type="button" className="text-button cos-selfies-toggle" aria-pressed={hideSelfies}
+            onClick={() => setHideSelfies(!hideSelfies)}>隐藏自拍</button>
           {viewKind === 'all' ? <button type="button" className="text-button cos-recent-toggle"
             aria-pressed={recentOnly} title="只看最近确认入库的最多 200 套，最新优先"
             onClick={() => onNavigate?.({ kind: 'cos-sets', viewKind: 'all', ...(recentOnly ? {} : { recentOnly: true }) })}>最近添加</button> : null}

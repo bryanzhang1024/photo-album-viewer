@@ -18,7 +18,7 @@ import {
 } from './data/sources';
 import useAppTheme from './hooks/useAppTheme';
 import { invoke, CHANNELS } from './data/ipc';
-import parentLocation, { cosLocationLabel } from './data/hierarchy';
+import parentLocation, { cosLocationLabel, COS_ENTITY_PAGE_KINDS } from './data/hierarchy';
 import { isPortableRelativePath } from '../common/path-codec';
 import { toggleWindowFullscreen } from './data/window';
 import { UILayersContext, useUILayers } from './hooks/useUILayers';
@@ -352,12 +352,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       navigate({ kind: 'cos-sets', viewKind: 'all' });
       return;
     }
-    if (key === 'cos-characters') {
-      navigate({ kind: 'cos-characters' });
-      return;
-    }
-    if (key === 'cos-cosers') {
-      navigate({ kind: 'cos-cosers' });
+    if (COS_ENTITY_PAGE_KINDS.includes(key)) {
+      navigate({ kind: key });
       return;
     }
     if (key === 'open-folder') {
@@ -618,7 +614,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     };
   }, []);
 
-  const searchableKinds = ['folder', 'cos-sets', 'cos-set', 'cos-characters', 'cos-cosers'];
+  const searchableKinds = ['folder', 'cos-sets', 'cos-set', ...COS_ENTITY_PAGE_KINDS];
   const searchable = searchableKinds.includes(location.kind) && (location.kind !== 'folder' || Boolean(source));
   const refreshable = location.kind === 'roots' || location.kind.startsWith('cos-')
     || (location.kind === 'folder' && Boolean(source));
@@ -627,6 +623,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     'cos-set': '搜索套内照片文件名',
     'cos-characters': '搜索角色名称或别名',
     'cos-cosers': '搜索署名或别名',
+    'cos-works': '搜索原作名称',
+    'cos-styles': '搜索风格名称或别名',
     'cos-sets': location.entity ? '搜索此处的作品'
       : location.recentOnly ? '搜索最近添加的作品' : '搜索全部作品'
   }[location.kind];
@@ -732,12 +730,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   const sidebarLocation = location.kind === 'cos-set' ? up : location;
   const activeKey = (() => {
+    if (COS_ENTITY_PAGE_KINDS.includes(sidebarLocation?.kind)) return sidebarLocation.kind;
     switch (sidebarLocation?.kind) {
       case 'roots': return 'folder';
       case 'favorites': return 'favorites';
       case 'folder': return sidebarLocation.sourceId;
-      case 'cos-characters':
-      case 'cos-cosers': return sidebarLocation.kind;
       case 'cos-sets': return parentLocation(sidebarLocation)?.kind || 'cos-all';
       default: return undefined;
     }

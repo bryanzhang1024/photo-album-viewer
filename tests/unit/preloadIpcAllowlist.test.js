@@ -283,6 +283,23 @@ test('whole-set trash is an invoke-only preload channel', () => {
   expect(() => api.on(CHANNELS.COS_TRASH_SET, () => {})).toThrow(/Blocked IPC/);
 });
 
+test.each([
+  ['listWorks', 'cos-list-works'],
+  ['listStyles', 'cos-list-styles']
+])('%s reaches the matching invoke-only preload channel', async (method, channel) => {
+  const { api, ipcRenderer } = loadPreload();
+  global.window = { electronAPI: api };
+  const cos = require('../../src/ui/data/cos');
+  const options = { query: '搜索', limit: 1, offset: 2 };
+  const page = { items: [], total: 0, snapshotRevision: 7 };
+  ipcRenderer.invoke.mockResolvedValueOnce(page);
+
+  await expect(cos[method](options)).resolves.toEqual(page);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(channel, options);
+  expect(() => api.send(channel, options)).toThrow(/Blocked IPC/);
+  expect(() => api.on(channel, () => {})).toThrow(/Blocked IPC/);
+});
+
 test('preload exposes the runtime platform as bootstrap data', () => {
   const { api } = loadPreload();
   expect(api.platform).toBe(process.platform);

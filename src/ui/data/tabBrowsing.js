@@ -17,8 +17,10 @@ export function pageIdentity(location) {
 }
 
 // Keep the existing sort-variant keys so old list anchors still restore.
-export function cosListVariant({ sortBy, sortDirection, type }) {
-  return JSON.stringify([{ field: sortBy, direction: sortDirection }, normalizeCosPersonSetType(type)]);
+export function cosListVariant({ sortBy, sortDirection, type, hideSelfies }) {
+  const variant = [{ field: sortBy, direction: sortDirection }, normalizeCosPersonSetType(type)];
+  if (hideSelfies === true) variant.push(true);
+  return JSON.stringify(variant);
 }
 
 /** Optional tab-session extension. Keep the old navigation schema readable by older apps. */
@@ -37,7 +39,7 @@ const MAX_SCROLL_VARIANTS = 16;
 function cleanPreferences(value, identity) {
   const clean = {};
   const sort = value?.cosSort;
-  const sortFields = ['cos-characters', 'cos-cosers'].includes(identity?.kind)
+  const sortFields = ['cos-characters', 'cos-cosers', 'cos-works', 'cos-styles'].includes(identity?.kind)
     ? ['name', 'setCount']
     : ['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified', 'size'];
   if (sort?.field === 'sourceOrder') {

@@ -4,6 +4,9 @@ import { DENSITY_LEVELS, defaultSortDirection } from '../../data/prefs';
 import { PagePreferencesContext } from '../../hooks/useScrollMemory';
 
 const DENSITY_KEY = 'pav.cos.density.v1';
+const HIDE_SELFIES_KEY = 'pav.cos.hideSelfies.v1';
+const HIDE_SELFIES_EVENT = 'pav:cos-hide-selfies';
+const capturedStorageEvents = new WeakSet();
 const SORT_KEY = (pageKey) => `pav.cos.sort.v1:${pageKey}`;
 const FIT_KEY = (setId) => `pav.cos.fit.v1:${setId}`;
 const SET_LIST_SORT_KEYS = ['intakeAt', 'mediaDate', 'name', 'imageCount', 'lastModified'];
@@ -69,7 +72,7 @@ export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null,
   const readSort = () => {
     const fallback = { field: defaultField, direction: defaultSortDirection(defaultField) };
     if (!enabled) return fallback;
-    const fields = ['entities:characters', 'entities:cosers'].includes(pageKey) ? CHARACTER_SORT_KEYS
+    const fields = ['entities:characters', 'entities:cosers', 'entities:works', 'entities:styles'].includes(pageKey) ? CHARACTER_SORT_KEYS
       : pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
     if (memory?.cosSort) return fields.includes(memory.cosSort.field) ? memory.cosSort : fallback;
     try {
@@ -104,6 +107,36 @@ export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null,
     }
   }, [enabled, memory, sort]);
   return [sort, setSort];
+}
+
+/** One filter for the whole app, not a tab or page preference. */
+export function useCosHideSelfies() {
+  const [hideSelfies, setHidden] = useState(() => readNumber(HIDE_SELFIES_KEY, 0) === 1);
+  useEffect(() => {
+    const onToggle = (event) => setHidden(event.detail === true);
+    const onStorage = (event) => {
+      if (event.key !== HIDE_SELFIES_KEY && event.key !== null) return;
+      // One capture saves all visible panes before any of them changes variant.
+      if (!capturedStorageEvents.has(event)) {
+        capturedStorageEvents.add(event);
+        window.dispatchEvent(new Event('pav:capture-scroll'));
+      }
+      setHidden(event.key === HIDE_SELFIES_KEY && event.newValue === '1');
+    };
+    window.addEventListener(HIDE_SELFIES_EVENT, onToggle);
+    window.addEventListener('storage', onStorage);
+    setHidden(readNumber(HIDE_SELFIES_KEY, 0) === 1);
+    return () => {
+      window.removeEventListener(HIDE_SELFIES_EVENT, onToggle);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  const setHideSelfies = useCallback((next) => {
+    window.dispatchEvent(new Event('pav:capture-scroll'));
+    write(HIDE_SELFIES_KEY, next === true ? '1' : '0');
+    window.dispatchEvent(new CustomEvent(HIDE_SELFIES_EVENT, { detail: next === true }));
+  }, []);
+  return [hideSelfies, setHideSelfies];
 }
 
 /** 套图照片页的「完整显示」开关：按套图记住，与文件夹页的按目录记忆一致。 */

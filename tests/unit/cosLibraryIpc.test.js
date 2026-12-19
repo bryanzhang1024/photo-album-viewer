@@ -50,6 +50,23 @@ describe('CosLibraryIpc', () => {
     expect(query).toHaveBeenCalledWith(options);
   });
 
+  test.each([
+    [CHANNELS.COS_LIST_WORKS, 'listWorks', 'work:初音', '初音'],
+    [CHANNELS.COS_LIST_STYLES, 'listStyles', 'style:maid', '女仆']
+  ])('passes pagination options and returns the catalog revision for %s', async (channel, method, id, name) => {
+    const ipcMain = createIpcMain();
+    const service = new CosLibraryService({ configPath: '/unused/config.json', cachePath: '/unused/cache.json' });
+    service.initialized = true;
+    service.revision = 7;
+    const page = { items: [{ id, name }], total: 3 };
+    const list = jest.spyOn(service.catalog, method).mockReturnValue(page);
+    registerCosLibraryIpcHandlers({ ipcMain, service });
+
+    const options = { query: name, limit: 1, offset: 2, sortBy: 'name', sortDirection: 'asc' };
+    await expect(ipcMain.handlers.get(channel)(null, options)).resolves.toEqual({ ...page, snapshotRevision: 7 });
+    expect(list).toHaveBeenCalledWith(options);
+  });
+
   test('serves ready covers independently without rebuilding whole-library status for each image', async () => {
     const ipcMain = createIpcMain();
     const service = new CosLibraryService({ configPath: '/unused/config.json', cachePath: '/unused/cache.json' });

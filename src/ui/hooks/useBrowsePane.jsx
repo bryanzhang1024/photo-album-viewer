@@ -12,7 +12,7 @@ import CosEntityPage from '../features/cos/CosEntityPage';
 import CosSetListPage from '../features/cos/CosSetListPage';
 import CosSetAlbumPage from '../features/cos/CosSetAlbumPage';
 import FavoritesPage from '../features/favorites/FavoritesPage';
-import parentLocation from '../data/hierarchy';
+import parentLocation, { COS_ENTITY_PAGE_KINDS } from '../data/hierarchy';
 import { cosListVariant } from '../data/tabBrowsing';
 import { openFavoriteFolder } from '../data/favorites';
 import { MenuCapabilitiesContext } from '../hooks/useMenuCapabilities';
@@ -272,6 +272,7 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
   };
 
 
+  const entityViewKind = COS_ENTITY_PAGE_KINDS.includes(location.kind) ? location.kind.slice(4) : null;
   const content = (
     <MenuCapabilitiesContext.Provider value={setPageCapabilities}>
     <CosLibraryProvider enabled={location.kind.startsWith('cos-')}>
@@ -282,25 +283,14 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
         viewMode={favoritesViewMode}
         onOpenFolder={(_item, _collection, queue, index) => openFavorite(queue, index)}
       />
-    ) : location.kind === 'cos-characters' ? (
+    ) : entityViewKind ? (
       <CosEntityPage
-        kind="characters"
+        kind={entityViewKind}
         searchQuery={searchQuery}
         onSearchAllWorks={searchAllWorks}
         onOpenEntity={(entity, navigateOptions) => navigate({
           kind: 'cos-sets',
-          viewKind: 'characters',
-          entity
-        }, navigateOptions || {})}
-      />
-    ) : location.kind === 'cos-cosers' ? (
-      <CosEntityPage
-        kind="cosers"
-        searchQuery={searchQuery}
-        onSearchAllWorks={searchAllWorks}
-        onOpenEntity={(entity, navigateOptions) => navigate({
-          kind: 'cos-sets',
-          viewKind: 'cosers',
+          viewKind: entityViewKind,
           entity
         }, navigateOptions || {})}
       />

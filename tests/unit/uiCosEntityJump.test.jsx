@@ -2,6 +2,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import CosEntityPage from '../../src/ui/features/cos/CosEntityPage';
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 import CosSetAlbumPage from '../../src/ui/features/cos/CosSetAlbumPage';
 
@@ -21,6 +22,8 @@ jest.mock('../../src/ui/components/Thumb', () => function MockThumb() {
 
 jest.mock('../../src/ui/data/cos', () => ({
   getStatus: jest.fn(() => Promise.resolve({ roots: [{ id: 'r1', label: 'Cos', status: 'online' }], summary: { setCount: 1, imageCount: 10, characterCount: 1, coserCount: 1 } })),
+  listWorks: jest.fn(),
+  listStyles: jest.fn(),
   listSets: jest.fn(),
   getSet: jest.fn(),
   getSetImages: jest.fn(() => Promise.resolve({ items: [], total: 0 })),
@@ -56,6 +59,40 @@ jest.mock('../../src/ui/hooks/useBreakpoint', () => () => 'large');
 jest.mock('../../src/ui/hooks/useWindowWidth', () => () => 1400);
 
 const cosApi = require('../../src/ui/data/cos');
+
+test.each([
+  ['works', 'listWorks', '按原作', '部原作', { id: 'work:其他', name: '其他', setCount: 2 }],
+  ['styles', 'listStyles', '按风格', '种风格', { id: 'style:bunny', name: '兔女郎', setCount: 2 }]
+])('%s 总览按套数降序、传递搜索与卡片且不显示置顶；恢复本地排序',
+  async (kind, fetcher, title, unit, entity) => {
+    const preferenceKey = `pav.cos.sort.v1:entities:${kind}`;
+    localStorage.removeItem(preferenceKey);
+    cosApi[fetcher].mockResolvedValue({ items: [entity], total: 1 });
+    const onOpenEntity = jest.fn();
+    const view = render(<CosEntityPage kind={kind} searchQuery="keyword" onOpenEntity={onOpenEntity} />);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(await screen.findByText(`1 ${unit}`)).toBeInTheDocument();
+    expect(screen.getByText('2 套')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /置顶/ })).not.toBeInTheDocument();
+    expect(cosApi[fetcher]).toHaveBeenLastCalledWith(expect.objectContaining({
+      sortBy: 'setCount', sortDirection: 'desc', query: 'keyword'
+    }));
+    fireEvent.click(screen.getByText(entity.name));
+    expect(onOpenEntity).toHaveBeenCalledWith(entity);
+
+    fireEvent.change(screen.getByRole('combobox', { name: '排序' }), { target: { value: 'name' } });
+    fireEvent.click(screen.getByRole('button', { name: '升序，点击改为降序' }));
+    await waitFor(() => expect(cosApi[fetcher]).toHaveBeenLastCalledWith(expect.objectContaining({
+      sortBy: 'name', sortDirection: 'desc'
+    })));
+    view.unmount();
+    render(<CosEntityPage kind={kind} />);
+    expect(await screen.findByText(entity.name)).toBeInTheDocument();
+    expect(cosApi[fetcher]).toHaveBeenLastCalledWith(expect.objectContaining({
+      sortBy: 'name', sortDirection: 'desc'
+    }));
+    localStorage.removeItem(preferenceKey);
+  });
 
 describe('Cos 署名与角色顺藤摸瓜直点跳转', () => {
   beforeEach(() => {

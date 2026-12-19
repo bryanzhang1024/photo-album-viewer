@@ -466,6 +466,112 @@ describe('CosCatalogService', () => {
     expect(restored.getSet('set-multi-coser')).toMatchObject({ status: 'offline' });
     expect(restored.resolveMediaPath(restored.getSet('set-single').coverMediaId)).toBe(path.join(rootB, 'single-copy', '2.jpg'));
   });
+
+  test('lists exact works and known styles with counts, search aliases and stable pagination', async () => {
+    writeSet(rootA, 'work-10', metadata({
+      id: 'work-10', works: ['Series 10', 'Series 2'], style_tags: ['bunny', 'maid', 'unknown', 'bunny']
+    }));
+    writeSet(rootA, 'work-2', metadata({
+      id: 'work-2', works: ['Series 2'], style_tags: ['bunny', 'jk_uniform']
+    }));
+    writeSet(rootA, 'work-1', metadata({ id: 'work-1', works: ['Series 1'] }));
+    await service.buildIndex([{ id: 'root-a', path: rootA }]);
+
+    expect(service.listWorks({ query: ' SERIES ', limit: 1 })).toMatchObject({
+      total: 3, items: [{ id: 'work:Series 2', name: 'Series 2', setCount: 2 }]
+    });
+    expect(service.listWorks({ query: 'series', offset: 1 }).items.map(item => item.name))
+      .toEqual(['Series 1', 'Series 10']);
+    expect(service.listWorks({ query: 'series', sortDirection: 'asc' }).items.map(item => item.name))
+      .toEqual(['Series 1', 'Series 10', 'Series 2']);
+    expect(service.listWorks({ query: 'series', sortBy: 'name', sortDirection: 'desc' }).items.map(item => item.name))
+      .toEqual(['Series 10', 'Series 2', 'Series 1']);
+    expect(service.listWorks().total).toBe(4);
+    expect(service.listStyles({ limit: 1 })).toMatchObject({
+      total: 3, items: [{ id: 'style:bunny', name: '兔女郎', setCount: 2 }]
+    });
+    expect(service.listStyles({ query: ' JK 水手服' }).items).toMatchObject([
+      { id: 'style:jk_uniform', name: 'JK／校服', setCount: 1 }
+    ]);
+    expect(service.listStyles({ sortBy: 'setCount', sortDirection: 'asc', offset: 2 }).items)
+      .toMatchObject([{ id: 'style:bunny' }]);
+    expect(service.listStyles({ query: '兔耳', pinnedOnly: true }).total).toBe(1);
+    expect(service.listSetIds({ query: '兔女郎' })).toEqual(['work-2', 'work-10']);
+    expect(service.listSetIds({ workId: 'work:Series 10', styleId: 'style:bunny' })).toEqual(['work-10']);
+    service.removeSetLocation('work-10', service.getSet('work-10').locationId);
+    expect(service.workSets.has('Series 10')).toBe(false);
+    expect(service.styleSets.has('maid')).toBe(false);
+    expect(service.styleSets.get('bunny')).toEqual(new Set(['work-2']));
+  });
+
+  test('keeps work, style and strict selfie filters in separate LRU entries, with no fallback for invalid IDs', async () => {
+    writeSet(rootA, 'selfie', metadata({ id: 'selfie', display_name: 'A', works: ['X'],
+      style_tags: ['bunny'], is_selfie: true }));
+    writeSet(rootA, 'ordinary', metadata({ id: 'ordinary', display_name: 'B', works: ['X', 'Y'],
+      style_tags: ['bunny', 'maid'], is_selfie: 'true' }));
+    await service.buildIndex([{ id: 'root-a', path: rootA }]);
+    expect(service.listSetIds({ workId: 'work:X' })).toEqual(['selfie', 'ordinary']);
+    expect(service.listSetIds({ workId: 'work:Y' })).toEqual(['ordinary']);
+    expect(service.listSets({ styleId: 'style:bunny', limit: 1 }).items[0].id).toBe('selfie');
+    expect(service.listSets({ styleId: 'style:bunny', limit: 1, hideSelfies: true }).items[0].id).toBe('ordinary');
+    expect(service.listSetIds({ styleId: 'style:bunny', hideSelfies: 'true' })).toEqual(['selfie', 'ordinary']);
+    expect(service.listSetIds({ styleId: 'style:maid' })).toEqual(['ordinary']);
+    expect(service.setListCache.size).toBe(5);
+    const unfiltered = service.listSetIds();
+    for (const field of ['workId', 'styleId']) {
+      for (const invalid of ['', null, false, 'other:bunny', `${field.slice(0, -2)}:unknown`]) {
+        expect(service.listSetIds({ [field]: invalid })).toEqual([]);
+      }
+    }
+    expect(service.listSetIds()).toEqual(unfiltered);
+  });
+
+  test.each([1, 2, 3])('v%i offline snapshots accept missing fields and discard malformed classification data', version => {
+    const root = { id: 'root-a', path: rootA, status: 'offline' };
+    const record = service.sets.get('set-single');
+    const cached = service.exportSet(record, [record.locations[0]]);
+    const { styleTags, isSelfie, classificationVersion, ...legacy } = cached;
+    const restored = new CosCatalogService();
+    const read = set => restored.importSnapshot({ version, sets: [set] }, [root], { rootId: root.id });
+    read(legacy);
+    expect(restored.getSet(record.id)).toMatchObject({
+      status: 'offline', styleTags: [], isSelfie: false, classificationVersion: null
+    });
+    read({ ...legacy, styleTags: [null, 9, 'unknown'], isSelfie: 'true', classificationVersion: {} });
+    expect(restored.getSet(record.id)).toMatchObject({
+      status: 'offline', styleTags: [], isSelfie: false, classificationVersion: null
+    });
+    expect(() => read({ ...legacy, media: { rootId: root.id, paths: ['wrong-folder/01.jpg'] } }))
+      .toThrow('Invalid Cos cached media');
+  });
+
+  test('keeps the first classified copy, preserves each copy in cache and recomputes after removal', async () => {
+    writeSet(rootA, '00', metadata({ id: 'copies', works: ['A work'] }));
+    writeSet(rootA, '01', metadata({ id: 'copies', works: ['A work'],
+      style_tags: ['bunny'], is_selfie: true, classification_version: 'style-rules/1' }));
+    writeSet(rootA, '02', metadata({ id: 'copies', works: ['A work'], style_tags: ['maid'] }));
+    writeSet(rootA, '03', metadata({ id: 'copies', works: ['A work'] }));
+    const root = { id: 'root-a', path: rootA, status: 'offline' };
+    await service.buildIndex([root]);
+    expect(service.getSet('copies')).toMatchObject({
+      styleTags: ['bunny'], isSelfie: true, classificationVersion: 'style-rules/1'
+    });
+    const [first, classified, secondClassified, last] = service.sets.get('copies').locations;
+    expect(service.exportSet(service.sets.get('copies'), [first]).styleTags).toEqual([]);
+    const restored = new CosCatalogService();
+    restored.importSnapshot(service.exportSnapshot(), [root], { rootId: root.id });
+    restored.removeSetLocation('copies', classified.locationId);
+    expect(restored.getSet('copies')).toMatchObject({ styleTags: ['maid'], isSelfie: false, classificationVersion: null });
+    expect(restored.styleSets.has('bunny')).toBe(false);
+    expect(restored.styleSets.get('maid')).toEqual(new Set(['copies']));
+    restored.removeSetLocation('copies', secondClassified.locationId);
+    expect(restored.styleSets.has('maid')).toBe(false);
+    restored.removeSetLocation('copies', first.locationId);
+    expect(restored.workSets.get('A work')).toEqual(new Set(['copies']));
+    restored.removeSetLocation('copies', last.locationId);
+    expect(restored.workSets.has('A work')).toBe(false);
+    expect(restored.getSet('copies')).toBeNull();
+  });
 });
 
 describe('人物置顶与署名映射', () => {
@@ -592,7 +698,8 @@ describe('人物置顶与署名映射', () => {
 test('最近添加分页和换套共用最新 200 套确认入库记录，普通入库排序保留未知日期', () => {
   const service = new CosCatalogService();
   const dated = Array.from({ length: 205 }, (_, i) => ({
-    id: `set-${i}`, displayName: i === 0 ? '早期独有作品' : `Set ${i}`, status: 'online', imageCount: 1
+    id: `set-${i}`, displayName: i === 0 ? '早期独有作品' : `Set ${i}`, status: 'online', imageCount: 1,
+    isSelfie: i === 204
   }));
   service.sets = new Map([...dated, {
     id: 'undated', displayName: 'Undated', searchText: 'undated', status: 'online', imageCount: 1
@@ -606,6 +713,9 @@ test('最近添加分页和换套共用最新 200 套确认入库记录，普通
   });
   expect(service.listSets({ ...recent, query: '早期独有作品' }).total).toBe(0);
   expect(service.listSetIds({ ...recent, query: 'set 204' })).toEqual(['set-204']);
+  expect(service.listSetIds({ ...recent, query: 'set 204', hideSelfies: true })).toEqual([]);
+  expect(service.listSetIds({ ...recent, hideSelfies: true })).toHaveLength(199);
+  expect(service.listSetIds({ ...recent, hideSelfies: true }).at(-1)).toBe('set-5');
   expect(service.listRandomSetIds({ ...recent, query: 'set 204' })).toEqual(['set-204']);
   expect(service.listSetIds({ sortBy: 'intakeAt', sortDirection: 'desc' }).at(-1)).toBe('undated');
 });

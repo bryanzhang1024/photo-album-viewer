@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { intakeTimestamp, RECENT_COS_SORT, RECENT_SET_LIMIT } = require('../../common/cosFirstIntake');
+const { COS_STYLE_BY_ID, getStyleLabel, normalizeStyleTags } = require('../../common/cosStyles');
 const { interpretQuery, matchesQuery } = require('../../common/search-query');
 const { SUPPORTED_FORMATS } = require('./FileSystemService');
 
@@ -62,6 +63,30 @@ function uniqueStrings(value) {
     .filter(Boolean))];
 }
 
+function normalizeClassification({ styleTags, isSelfie, classificationVersion } = {}) {
+  return {
+    styleTags: normalizeStyleTags(styleTags),
+    isSelfie: isSelfie === true,
+    classificationVersion: typeof classificationVersion === 'string' && classificationVersion.trim()
+      ? classificationVersion : null
+  };
+}
+
+function isClassified(classification) {
+  return classification.classificationVersion || classification.styleTags.length || classification.isSelfie;
+}
+
+function classificationForLocations(locations) {
+  return locations.find(location => isClassified(location.classification))?.classification
+    || locations[0]?.classification;
+}
+
+function removeFromSetMap(map, key, setId) {
+  const ids = map.get(key);
+  ids?.delete(setId);
+  if (ids?.size === 0) map.delete(key);
+}
+
 // Only consume explicit aliases attached to a character named in the metadata.
 function characterAliases(value, names) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -120,6 +145,7 @@ function validateCachedSet(record, rootId) {
     throw new TypeError('Invalid Cos cached set');
   }
   const textFields = [record.displayName, record.originalName, record.type];
+  // Classification extensions are normalized on ingest, never grounds to reject a cached root.
   const tagFields = [record.kinds, record.cosers, record.characters, record.looks, record.works, record.themes];
   if (textFields.some(value => value !== undefined && typeof value !== 'string')
     || tagFields.some(value => value !== undefined && (!Array.isArray(value)
@@ -209,6 +235,8 @@ class CosCatalogService {
     this.pinnedCharacterIds = new Set();
     this.characterAliases = new Map();
     this.coserSets = new Map();
+    this.workSets = new Map();
+    this.styleSets = new Map();
     this.characterLookSets = new Map();
     this.personGroupsCache = null;
     this.setListCache = new Map();
@@ -312,6 +340,11 @@ class CosCatalogService {
         looks: uniqueStrings(metadata.looks),
         works: uniqueStrings(metadata.works),
         themes: uniqueStrings(metadata.themes),
+        ...normalizeClassification({
+          styleTags: metadata.style_tags,
+          isSelfie: metadata.is_selfie,
+          classificationVersion: metadata.classification_version
+        }),
         type: typeof metadata.type === 'string' ? metadata.type : '',
         locations: [{ locationId: makeLocationId(root.id, relativePath, folderStat), rootId: root.id, relativePath,
           albumPath: setPath, status: 'online', media }],
@@ -389,25 +422,23 @@ class CosCatalogService {
     this.clearSetListCache();
     if (record.locations.length) {
       this.selectLocation(record);
+      this.updateClassification(record, classificationForLocations(record.locations));
       return true;
     }
 
     this.sets.delete(setId);
     this.peopleBySet?.delete(setId);
     this.firstIntakeDates?.delete(setId);
-    const removeFromMap = (map, key) => {
-      const ids = map.get(key);
-      ids?.delete(setId);
-      if (ids?.size === 0) map.delete(key);
-    };
+    for (const work of record.works) removeFromSetMap(this.workSets, work, setId);
+    for (const styleId of record.styleTags) removeFromSetMap(this.styleSets, styleId, setId);
     for (const coser of record.cosers.length ? record.cosers : [UNKNOWN_COSER_ID]) {
-      removeFromMap(this.coserSets, coser);
+      removeFromSetMap(this.coserSets, coser, setId);
     }
     for (const character of record.characters) {
-      removeFromMap(this.characterSets, character);
+      removeFromSetMap(this.characterSets, character, setId);
       const looks = this.characterLookSets.get(character);
       if (looks) {
-        for (const lookId of this.lookIdsForRecord(record)) removeFromMap(looks, lookId);
+        for (const lookId of this.lookIdsForRecord(record)) removeFromSetMap(looks, lookId, setId);
         if (!looks.size) this.characterLookSets.delete(character);
       }
       this.characterAliases.delete(character);
@@ -436,10 +467,14 @@ class CosCatalogService {
 
   ingestRecord(record) {
     this.clearSetListCache();
+    const classification = normalizeClassification(record);
     for (const location of record.locations) {
+      location.classification = Object.hasOwn(location, 'classification')
+        ? normalizeClassification(location.classification || {}) : classification;
       if (location.albumPath) this.setIdsByAlbumPath.set(location.albumPath, record.id);
       for (const item of location.media) if (item.absolutePath) this.mediaPaths.set(item.id, item.absolutePath);
     }
+    Object.assign(record, classificationForLocations(record.locations) || classification);
     const existing = this.sets.get(record.id);
     if (existing) {
       existing.lastModified = Math.max(existing.lastModified || 0, record.lastModified || 0);
@@ -451,6 +486,7 @@ class CosCatalogService {
       }
       existing.locations.push(...record.locations);
       existing.kinds = uniqueStrings([...existing.kinds, ...record.kinds]);
+      if (!isClassified(existing) && isClassified(record)) this.updateClassification(existing, record);
       for (const [name, aliases] of Object.entries(record.characterAliases || {})) {
         if (!existing.characters.includes(name)) continue;
         const merged = new Set([...(existing.characterAliases?.[name] || []), ...aliases]);
@@ -466,6 +502,16 @@ class CosCatalogService {
     this.addRecordToIndexes(record);
   }
 
+  updateClassification(record, { styleTags, isSelfie, classificationVersion }) {
+    for (const styleId of record.styleTags) {
+      if (!styleTags.includes(styleId)) removeFromSetMap(this.styleSets, styleId, record.id);
+    }
+    for (const styleId of styleTags) {
+      if (!record.styleTags.includes(styleId)) this.addToSetMap(this.styleSets, styleId, record.id);
+    }
+    Object.assign(record, { styleTags, isSelfie, classificationVersion });
+  }
+
   addRecordToIndexes(record) {
     this.personGroupsCache = null;
     record.characters.forEach((character) => {
@@ -477,6 +523,8 @@ class CosCatalogService {
 
     const cosers = record.cosers.length > 0 ? record.cosers : [UNKNOWN_COSER_ID];
     cosers.forEach((coser) => this.addToSetMap(this.coserSets, coser, record.id));
+    for (const work of record.works || []) this.addToSetMap(this.workSets, work, record.id);
+    for (const styleId of record.styleTags) this.addToSetMap(this.styleSets, styleId, record.id);
   }
 
   lookIdsForRecord(record) {
@@ -503,12 +551,16 @@ class CosCatalogService {
 
   exportSet(record, locations = record.locations) {
     const selected = preferredLocation(locations);
+    const classification = classificationForLocations(locations);
     return {
       ...this.toSetDto(record, selected),
+      ...classification,
       ...(Object.keys(record.characterAliases || {}).length ? { characterAliases: record.characterAliases } : {}),
       mediaDate: record.mediaDate || 0,
       metadataAddedAt: record.metadataAddedAt ?? null,
       locations: locations.map(location => ({ ...toLocationDto(location),
+        // Preserve each copy so removing one cannot leave its classification on the survivors.
+        ...(locations.length > 1 && { classification: location.classification }),
         // Retain v3's top-level media for the selected copy. Store other copies alongside their location.
         ...(location !== selected && location.media.length ? { mediaPaths: location.media.map(item => item.relativePath) } : {})
       })),
@@ -558,7 +610,8 @@ class CosCatalogService {
             relativePath: item.relativePath, absolutePath: status === 'online' ? path.join(root.path, item.relativePath) : null };
         });
         return [{ locationId: location.locationId || makeLocationId(rootId, relativePath), rootId,
-          relativePath, albumPath, status, media }];
+          relativePath, albumPath, status, media,
+          ...(Object.hasOwn(location, 'classification') && { classification: location.classification }) }];
       });
       const characters = uniqueStrings(cached.characters);
       const record = {
@@ -575,6 +628,7 @@ class CosCatalogService {
         looks: uniqueStrings(cached.looks),
         works: uniqueStrings(cached.works),
         themes: uniqueStrings(cached.themes),
+        ...normalizeClassification(cached),
         type: typeof cached.type === 'string' ? cached.type : '',
         locations,
         imageCount: 0,
@@ -748,8 +802,42 @@ class CosCatalogService {
     return paginate(items, options);
   }
 
+  listWorks(options = {}) {
+    return this.listUnpinnedEntities('work', this.workSets, options);
+  }
+
+  listStyles(options = {}) {
+    return this.listUnpinnedEntities('style', this.styleSets, options);
+  }
+
+  listUnpinnedEntities(kind, index, options) {
+    const query = interpretQuery(options.query);
+    const byName = options.sortBy === 'name';
+    const direction = options.sortDirection === 'asc' ? 1 : -1;
+    const items = [];
+    for (const [key, setIds] of index) {
+      const style = kind === 'style' ? COS_STYLE_BY_ID[key] : null;
+      const name = style?.label || key;
+      if (!matchesQuery(query, [name, ...(style?.aliases || [])])) continue;
+      items.push(this.makeEntityCard(kind, name, setIds, makeEntityId(kind, key)));
+    }
+    items.sort((a, b) => {
+      const order = byName ? direction * naturalCompare(a.name, b.name)
+        : direction * (a.setCount - b.setCount) || naturalCompare(a.name, b.name);
+      return order || naturalCompare(a.id, b.id) || (a.id < b.id ? -1 : Number(a.id > b.id));
+    });
+    return paginate(items, options);
+  }
+
   matchingSets(options = {}, query = interpretQuery(options.query)) {
-    let candidates = [...this.sets.values()];
+    const workIds = options.workId === undefined ? null : this.workSets.get(entityName(options.workId, 'work'));
+    const styleIds = options.styleId === undefined ? null : this.styleSets.get(entityName(options.styleId, 'style'));
+    if (workIds === undefined || styleIds === undefined) return [];
+    // Start with a scoped index where possible; intersect when both dimensions are specified.
+    const indexedIds = workIds || styleIds;
+    let candidates = indexedIds ? [...indexedIds].map(id => this.sets.get(id)) : [...this.sets.values()];
+    if (workIds && styleIds) candidates = candidates.filter(r => styleIds.has(r.id));
+    if (options.hideSelfies === true) candidates = candidates.filter(r => r.isSelfie !== true);
     if (options.kind) candidates = candidates.filter(r => r.kinds.includes(options.kind));
     if (options.type) candidates = candidates.filter(r => r.type === options.type);
     if (options.theme) candidates = candidates.filter(r => r.themes.includes(options.theme));
@@ -805,6 +893,7 @@ class CosCatalogService {
         record.displayName, record.originalName,
         ...(record.cosers || []), ...(record.characters || []), ...(record.looks || []),
         ...(record.works || []), ...(record.themes || []),
+        ...(record.styleTags || []).map(getStyleLabel),
         ...(record.characters || []).flatMap(name => [...(this.characterAliases.get(name) || [])]),
         ...[...people].flatMap(person => [person.name, ...person.aliases])
       ]);
@@ -843,18 +932,22 @@ class CosCatalogService {
   displayedSets(options) {
     // The cache is scoped to the current index and person data; pagination isn't part of the key.
     const query = interpretQuery(options.query);
-    const filters = [options.kind, options.type, options.theme, options.characterId, options.lookId, options.coserId];
+    const filters = [options.kind, options.type, options.theme, options.characterId, options.lookId, options.coserId,
+      options.workId, options.styleId, options.hideSelfies === true ? '1' : '0'];
     const recent = options.viewKind === 'recent';
     const keyParts = [recent, query.key, ...filters, ...(recent ? [] : [options.sortBy, options.sortDirection])];
-    const key = keyParts.slice(1).every(value => value == null || typeof value === 'string')
+    const key = options.workId !== null && options.styleId !== null
+      && keyParts.slice(1).every(value => value == null || typeof value === 'string')
       ? JSON.stringify(keyParts)
       : null;
     let records = this.setListCache.get(key);
     if (records) {
       this.setListCache.delete(key);
-    } else if (recent && query.key) {
-      // Search inside the recent window, not a new window of the most recent matches.
-      records = this.searchSets(this.displayedSets({ ...options, query: '' }), query);
+    } else if (recent && (query.key || options.hideSelfies === true)) {
+      // Filter inside the recent window, without pulling older sets in to fill hidden slots.
+      const window = this.displayedSets({ ...options, query: '', hideSelfies: false });
+      const visible = options.hideSelfies === true ? window.filter(record => record.isSelfie !== true) : window;
+      records = this.searchSets(visible, query);
     } else if (recent) {
       records = this.orderedSets(RECENT_COS_SORT, this.matchingSets(options, query)).slice(0, RECENT_SET_LIMIT);
     } else {
@@ -946,6 +1039,9 @@ class CosCatalogService {
       characterEntities,
       looks: [...record.looks],
       works: [...record.works],
+      styleTags: [...record.styleTags],
+      isSelfie: record.isSelfie,
+      classificationVersion: record.classificationVersion,
       themes: [...record.themes],
       type: record.type,
       locations: record.locations.map(toLocationDto),
