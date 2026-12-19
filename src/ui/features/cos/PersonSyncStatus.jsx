@@ -32,6 +32,13 @@ function RetryWarning({ label, description, reason, refresh }) {
   );
 }
 
+export function CharacterPinSyncStatus({ problem, refresh }) {
+  return problem?.personal ? (
+    <RetryWarning label="角色置顶文件损坏" reason={problem.personal} refresh={refresh}
+      description="未能读取或保存角色置顶。修复置顶文件后可立即重试。" />
+  ) : null;
+}
+
 export default function PersonSyncStatus({ problem, refresh }) {
   return (
     <>

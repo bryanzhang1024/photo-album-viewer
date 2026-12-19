@@ -16,6 +16,7 @@ function registerCosLibraryIpcHandlers({
   service.subscribe?.(({ type, payload }) => {
     if (type === 'progress') broadcast(CHANNELS.COS_INDEX_PROGRESS, payload);
     if (type === 'set') broadcast(CHANNELS.COS_SET_UPDATED, payload);
+    if (type === 'characters') broadcast(CHANNELS.COS_CHARACTER_PIN_STATE_UPDATED, payload);
     if (type === 'people') broadcast(CHANNELS.COS_PERSON_STATE_UPDATED, payload);
     if (type === 'status') {
       broadcast(CHANNELS.COS_LIBRARY_UPDATED, { ...payload, type: payload.refreshing ? 'index-status' : 'index-ready' });
@@ -31,6 +32,11 @@ function registerCosLibraryIpcHandlers({
     options?.reload === true ? service.reloadPersonState() : service.getPersonState()
   )));
   ipcMain.handle(CHANNELS.COS_SET_PERSON_LIKED, withService(async (_event, id, liked) => service.setPersonLiked(id, liked)));
+
+  ipcMain.handle(CHANNELS.COS_GET_CHARACTER_PIN_STATE, withService((_event, options) => (
+    options?.reload === true ? service.reloadCharacterPinState() : service.getCharacterPinState()
+  )));
+  ipcMain.handle(CHANNELS.COS_SET_CHARACTER_PINNED, withService((_event, id, pinned) => service.setCharacterPinned(id, pinned)));
 
   ipcMain.handle(CHANNELS.COS_GET_STATUS, withService(async (_event, options) => (
     options?.includeRootPaths === true ? service.getStatus({ includeRootPaths: true }) : service.getStatus()

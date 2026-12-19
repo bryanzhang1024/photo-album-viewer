@@ -48,6 +48,9 @@ function cleanPreferences(value, identity) {
   if (['grid', 'list'].includes(value?.viewMode)) clean.viewMode = value.viewMode;
   if (['folders', 'images'].includes(value?.favoriteCategory)) clean.favoriteCategory = value.favoriteCategory;
   if (identity?.kind === 'cos-cosers' && typeof value?.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
+  if (identity?.kind === 'cos-characters' && typeof value?.characterPinnedOnly === 'boolean') {
+    clean.characterPinnedOnly = value.characterPinnedOnly;
+  }
   return clean;
 }
 
@@ -58,7 +61,8 @@ function cleanMemory(value, identity, includeVariants = true) {
     const saved = snapshot(value[slot]);
     if (saved) clean[slot] = saved;
   }
-  Object.assign(clean, cleanPreferences(value, identity));
+  const { characterPinnedOnly, ...legacyPreferences } = cleanPreferences(value, identity);
+  Object.assign(clean, legacyPreferences);
   if (typeof value.likedOnly === 'boolean') clean.likedOnly = value.likedOnly;
   if (includeVariants && value.variants && typeof value.variants === 'object') {
     const variants = Object.entries(value.variants)

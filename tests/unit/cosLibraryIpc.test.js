@@ -119,19 +119,22 @@ describe('CosLibraryIpc', () => {
     expect(service.addRoot).toHaveBeenCalledWith('/library');
   });
 
-  test('broadcasts set, people and index completion as distinct events', () => {
+  test('broadcasts set, people, characters and index completion as distinct events', () => {
     const ipcMain = createIpcMain();
     const service = new CosLibraryService({ configPath: '/unused/config.json', cachePath: '/unused/cache.json' });
     const broadcast = jest.fn();
     registerCosLibraryIpcHandlers({ ipcMain, service, broadcast });
     const set = { setId: 'stable', locationId: 'physical', revision: 5 };
     const person = { likedIds: ['one'] };
+    const characters = { pinnedIds: ['character:初音未来'], revision: 1, loaded: true, error: null };
     service.publish('set', set);
     service.publish('people', person);
+    service.publish('characters', characters);
     service.publish('status', { refreshing: false });
     expect(broadcast.mock.calls).toEqual([
       [CHANNELS.COS_SET_UPDATED, set],
       [CHANNELS.COS_PERSON_STATE_UPDATED, person],
+      [CHANNELS.COS_CHARACTER_PIN_STATE_UPDATED, characters],
       [CHANNELS.COS_LIBRARY_UPDATED, { refreshing: false, type: 'index-ready' }]
     ]);
   });
@@ -231,4 +234,24 @@ test('the main process wires the live Cos IPC adapter', () => {
   expect(electron.ipcMain._handlers.has(CHANNELS.COS_GET_STATUS)).toBe(true);
   expect(electron.ipcMain._handlers.has(CHANNELS.COS_LIST_SETS)).toBe(true);
   expect(electron.ipcMain._handlers.has(CHANNELS.COS_SHOW_SET_IN_FOLDER)).toBe(true);
+});
+
+test('角色置顶 IPC 区分读取、就地重试和写入，不刷新图库', async () => {
+  const ipcMain = createIpcMain();
+  const state = { pinnedIds: [], revision: 1, loaded: true, error: null };
+  const service = {
+    initialized: true,
+    getCharacterPinState: jest.fn(() => state),
+    reloadCharacterPinState: jest.fn(async () => ({ ...state, revision: 2 })),
+    setCharacterPinned: jest.fn(async id => ({ ...state, pinnedIds: [id], revision: 3 })),
+    refresh: jest.fn()
+  };
+  registerCosLibraryIpcHandlers({ ipcMain, service });
+  const get = ipcMain.handlers.get(CHANNELS.COS_GET_CHARACTER_PIN_STATE);
+  const set = ipcMain.handlers.get(CHANNELS.COS_SET_CHARACTER_PINNED);
+  await expect(get(null, { reload: 'true' })).resolves.toEqual(state);
+  await expect(get(null, { reload: true })).resolves.toMatchObject({ revision: 2 });
+  await expect(set(null, 'character:初音未来', true)).resolves.toMatchObject({ pinnedIds: ['character:初音未来'] });
+  expect(service.setCharacterPinned).toHaveBeenCalledWith('character:初音未来', true);
+  expect(service.refresh).not.toHaveBeenCalled();
 });

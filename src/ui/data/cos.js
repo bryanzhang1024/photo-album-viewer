@@ -7,6 +7,11 @@ export const getPersonState = (options) => (
 );
 export const setPersonLiked = (id, liked) => invoke(CHANNELS.COS_SET_PERSON_LIKED, id, liked);
 
+export const getCharacterPinState = (options) => (
+  options ? invoke(CHANNELS.COS_GET_CHARACTER_PIN_STATE, options) : invoke(CHANNELS.COS_GET_CHARACTER_PIN_STATE)
+);
+export const setCharacterPinned = (id, pinned) => invoke(CHANNELS.COS_SET_CHARACTER_PINNED, id, pinned);
+
 export const getStatus = (options) => options ? invoke(CHANNELS.COS_GET_STATUS, options) : invoke(CHANNELS.COS_GET_STATUS);
 export const refresh = () => invoke(CHANNELS.COS_REFRESH);
 export const selectRoot = () => invoke(CHANNELS.COS_SELECT_ROOT);

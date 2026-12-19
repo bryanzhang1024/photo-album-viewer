@@ -182,6 +182,8 @@ class CosCatalogService {
     this.setIdsByAlbumPath = new Map();
     this.errors = [];
     this.characterSets = new Map();
+    this.characterPinData = null;
+    this.pinnedCharacterIds = new Set();
     this.characterAliases = new Map();
     this.coserSets = new Map();
     this.characterLookSets = new Map();
@@ -591,13 +593,28 @@ class CosCatalogService {
     return { ...paginate(items, options), likedCount: [...this.personGroups().keys()].filter(id => this.isPersonLiked(id)).length };
   }
 
+  setCharacterPinData(data) {
+    this.characterPinData = data;
+    this.pinnedCharacterIds = new Set(data?.pinnedIds);
+  }
+
+  isCharacterPinned(id) { return this.pinnedCharacterIds.has(id); }
+
   listCharacters(options = {}) {
     const query = interpretQuery(options.query);
-    const items = [...this.characterSets.entries()]
-      .filter(([name]) => matchesQuery(query, [name, ...(this.characterAliases.get(name) || [])]))
-      .map(([name, setIds]) => this.makeEntityCard('character', name, setIds))
-      .sort((left, right) => naturalCompare(left.name, right.name));
-    return paginate(items, options);
+    let pinnedCount = 0;
+    const items = [];
+    for (const [name, setIds] of this.characterSets) {
+      const pinned = this.isCharacterPinned(makeEntityId('character', name));
+      if (pinned) pinnedCount += 1;
+      if (options.pinnedOnly && !pinned) continue;
+      if (!matchesQuery(query, [name, ...(this.characterAliases.get(name) || [])])) continue;
+      items.push({ ...this.makeEntityCard('character', name, setIds), pinned });
+    }
+    items.sort((a, b) => Number(b.pinned) - Number(a.pinned)
+      || naturalCompare(a.name, b.name) || naturalCompare(a.id, b.id)
+      || (a.id < b.id ? -1 : Number(a.id > b.id)));
+    return { ...paginate(items, options), pinnedCount };
   }
 
   listCosers(options = {}) {
