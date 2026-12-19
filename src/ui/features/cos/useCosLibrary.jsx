@@ -142,7 +142,9 @@ export function CosLibraryProvider({ enabled, children }) {
 }
 
 /** Keep status separate from the current result scope; only the active list owns actions. */
-export default function useCosLibrary({ reload, hasContent, loading, listError, noResults, emptyAction }) {
+export default function useCosLibrary({
+  reload, hasContent, loading, listError, noResults, emptyAction, includePeople = true, includeCharacters = false
+}) {
   const shared = useContext(CosLibraryContext);
   const local = useCosLibraryStatus(!shared);
   const { status, readError, progress, loadStatus } = shared || local;
@@ -178,7 +180,7 @@ export default function useCosLibrary({ reload, hasContent, loading, listError, 
 
   const indexing = Boolean(refreshingHere || progress || status?.refreshing || status?.state === 'indexing');
   const manualRefresh = useCallback(() => { if (!indexing) void runRefresh(); }, [indexing, runRefresh]);
-  useCosAutoRefresh(reload, manualRefresh, { includePeople: true });
+  useCosAutoRefresh(reload, manualRefresh, { includePeople, includeCharacters });
 
   const roots = status?.roots || [];
   const libraryErrors = status?.errors || [];
@@ -205,7 +207,7 @@ export default function useCosLibrary({ reload, hasContent, loading, listError, 
   }, '未能移除图库位置，请重试。');
 
   const emptyLibrary = status && !roots.length && !status.summary?.setCount;
-  const failed = !hasContent && Boolean(status?.configError || (!indexing && (status?.state === 'error' || statusLabel)));
+  const failed = !hasContent && Boolean(listError || status?.configError || (!indexing && (status?.state === 'error' || statusLabel)));
   const needsFirstRoot = !hasContent && !failed && !indexing && !loading && emptyLibrary;
   const bodyFeedback = (failed || needsFirstRoot) && !locationsOpen && actionError;
   const label = hasContent && statusLabel ? statusLabel : '图库状态';

@@ -5,7 +5,7 @@ import CosThumb from '../../components/CosThumb';
 import GridCard from '../../components/GridCard';
 import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
-import PersonSyncStatus from './PersonSyncStatus';
+import PersonSyncStatus, { CharacterPinSyncStatus } from './PersonSyncStatus';
 import { listCharacters, listCosers } from '../../data/cos';
 import { entityCardItems } from './cardItems';
 import useCosPagedList from './useCosPagedList';
@@ -17,6 +17,7 @@ import { minWidthForDensity, useCosDensity } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
+import useCharacterPins from './useCharacterPins';
 import useCosListMemory from './useCosListMemory';
 import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
@@ -40,20 +41,54 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
     }
   };
   const people = usePersonLikes(kind === 'cosers');
-  const scopeKey = `people:${Boolean(kind === 'cosers' && likedOnly)}`;
+  const characterPage = kind === 'characters';
+  const characterPins = useCharacterPins(characterPage);
+  const [characterPinnedOnly, setCharacterPinnedOnly] = useState(() => preferences?.characterPinnedOnly === true);
+  const changeCharacterFilter = (next) => {
+    if (next === characterPinnedOnly) return;
+    window.dispatchEvent(new Event('pav:capture-scroll'));
+    setCharacterPinnedOnly(next);
+    if (preferences) {
+      preferences.characterPinnedOnly = next;
+      preferences.onChange();
+    }
+  };
+  const scopeKey = characterPage && characterPinnedOnly ? 'characters:pinned' : `people:${Boolean(kind === 'cosers' && likedOnly)}`;
   const listMemory = useCosListMemory(scopeKey);
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
 
   const fetcher = FETCHERS[kind] || listCharacters;
-  const options = { sortBy: 'name', ...(kind === 'cosers' ? { likedOnly } : {}) };
+  const options = {
+    sortBy: 'name',
+    ...(kind === 'cosers' ? { likedOnly } : {}),
+    ...(characterPage ? { pinnedOnly: characterPinnedOnly } : {})
+  };
   if (searchQuery) options.query = searchQuery;
   const { metadata, items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(fetcher, options, listMemory);
+  const firstPinReadFailed = Boolean(characterPins.syncProblem.personal && !characterPins.loaded);
+  const showPinnedOnly = characterPage && characterPinnedOnly;
+  let noResults = searchQuery ? `没有找到「${searchQuery}」` : likedOnly ? '还没有置顶人物' : '还没有内容';
+  let emptyAction = null;
+  if (showPinnedOnly) {
+    const searchAll = searchQuery && !firstPinReadFailed;
+    noResults = firstPinReadFailed ? '无法读取角色置顶'
+      : searchAll ? `已置顶角色中没有找到「${searchQuery}」` : '还没有置顶角色';
+    emptyAction = <button type="button" className="btn-primary" onClick={() => changeCharacterFilter(false)}>
+      {searchAll ? '在全部角色中搜索' : '查看全部角色'}
+    </button>;
+  }
   const library = useCosLibrary({
-    reload, hasContent: items.length > 0, loading, listError: error,
-    noResults: searchQuery ? `没有找到「${searchQuery}」` : likedOnly ? '还没有置顶人物' : '还没有内容'
+    reload, hasContent: items.length > 0, loading, listError: error, noResults, emptyAction,
+    includePeople: kind === 'cosers', includeCharacters: characterPage
   });
+  const pinActions = characterPage ? characterPins : people;
+  const isPinned = card => characterPage ? characterPins.isPinned(card.key, card.payload.pinned)
+    : people.isLiked(card.key, card.payload.liked);
+  const pinLabel = characterPage ? '置顶角色' : '置顶人物';
+  const canPin = card => characterPage
+    || (kind === 'cosers' && !['coser:__singletons__', 'coser:__unknown__'].includes(card.key));
   const cards = useMemo(() => entityCardItems(items), [items]);
 
   const openEntity = useCallback((card, navigateOptions) => {
@@ -70,17 +105,30 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
   const title = cosLocationLabel({ kind: `cos-${kind}` });
   const countText = cards.length ? `${Number(total).toLocaleString('zh-CN')} ${kind === 'cosers' ? '个署名' : '个角色'}` : null;
 
+  const pinnedCount = !firstPinReadFailed && (characterPins.loaded || typeof metadata?.pinnedCount === 'number')
+    ? metadata?.pinnedCount ?? characterPins.count ?? 0 : null;
   const controls = (
     <>
     {kind === 'cosers' ? <div className="cos-person-filter" aria-label="人物筛选">
       <button type="button" aria-pressed={!likedOnly} onClick={() => changeFilter(false)}>全部</button>
       <button type="button" aria-pressed={likedOnly} onClick={() => changeFilter(true)}>已置顶 {metadata?.likedCount ?? people.count ?? 0}</button>
     </div> : null}
+    {characterPage ? <div className="cos-person-filter" aria-label="角色筛选">
+      <button type="button" aria-pressed={!characterPinnedOnly} onClick={() => changeCharacterFilter(false)}>全部</button>
+      <button type="button" aria-pressed={characterPinnedOnly} onClick={() => changeCharacterFilter(true)}>
+        {pinnedCount === null ? '已置顶' : `已置顶 ${pinnedCount}`}
+      </button>
+    </div> : null}
     <CosHeaderControls
       density={density}
       onDensityChange={setDensity}
-      extra={<>{searchQuery && onSearchAllWorks ? <button type="button" className="text-button"
-        onClick={onSearchAllWorks}>在全部作品中搜索</button> : null}{library.control}{kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}</>}
+      extra={<>
+        {searchQuery && onSearchAllWorks ? <button type="button" className="text-button"
+          onClick={onSearchAllWorks}>在全部作品中搜索</button> : null}
+        {library.control}
+        {kind === 'cosers' ? <PersonSyncStatus problem={people.syncProblem} refresh={people.retry} /> : null}
+        {characterPage ? <CharacterPinSyncStatus problem={characterPins.syncProblem} refresh={characterPins.retry} /> : null}
+      </>}
     />
     </>
   );
@@ -91,7 +139,10 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
     return [
       { key: 'open', label: '打开', onSelect: () => openEntity(card) },
       { key: 'new-tab', label: '在新标签页打开', onSelect: () => openEntity(card, { newTab: true }) },
-      ...(kind === 'cosers' && !['coser:__singletons__', 'coser:__unknown__'].includes(card.key) ? [{ key: 'like', label: people.isLiked(card.key, card.payload.liked) ? '取消置顶' : '置顶人物', onSelect: () => people.toggle(card.key, people.isLiked(card.key, card.payload.liked)) }] : [])
+      ...(canPin(card) ? [{
+        key: 'like', label: isPinned(card) ? '取消置顶' : pinLabel,
+        onSelect: () => pinActions.toggle(card.key, isPinned(card))
+      }] : [])
     ];
   })();
 
@@ -110,6 +161,7 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
             onColumnsChange={setColumns}
             scrollToIndex={scrollRequest}
             items={cards}
+            preservePositionScope={characterPage ? scopeKey : null}
             minItemWidth={minItemWidth}
             hasMore={hasMore && !error}
             loadingMore={loading}
@@ -121,12 +173,12 @@ export default function CosEntityPage({ kind, onOpenEntity, searchQuery = '', on
                 width={width}
                 coverHeight={coverHeight}
                 selected={selectedKey === card.key}
-                personLike={kind === 'cosers'}
-                favoriteDisabled={people.busy}
-                actionFeedback={people.actionFailure?.id === card.key ? people.actionFailure.message : null}
-                favorited={people.isLiked(card.key, card.payload.liked)}
-                favoriteLabel={people.isLiked(card.key, card.payload.liked) ? '已置顶' : '置顶人物'}
-                onToggleFavorite={kind === 'cosers' && !['coser:__singletons__', 'coser:__unknown__'].includes(card.key) ? () => people.toggle(card.key, people.isLiked(card.key, card.payload.liked)) : undefined}
+                personLike={kind === 'cosers' || characterPage}
+                favoriteDisabled={pinActions.busy}
+                actionFeedback={pinActions.actionFailure?.id === card.key ? pinActions.actionFailure.message : null}
+                favorited={isPinned(card)}
+                favoriteLabel={isPinned(card) ? '已置顶' : pinLabel}
+                onToggleFavorite={canPin(card) ? () => pinActions.toggle(card.key, isPinned(card)) : undefined}
                 name={card.name}
                 meta={card.meta}
                 cover={<CosThumb mediaId={card.coverMediaId} />}

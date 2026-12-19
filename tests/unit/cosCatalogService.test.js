@@ -105,6 +105,28 @@ describe('CosCatalogService', () => {
     fs.rmSync(fixturePath, { recursive: true, force: true });
   });
 
+  test('角色先按置顶、再按自然名称及 ID 排序，筛选与分页不影响置顶计数', () => {
+    service.characterSets.clear();
+    for (const name of ['Hero 10', 'hero 2', 'Hero 2', 'Hero 1']) {
+      service.characterSets.set(name, new Set(['set-single']));
+    }
+    service.characterAliases.set('Hero 10', new Set(['Toki']));
+    service.setCharacterPinData({ pinnedIds: ['character:Hero 10', 'character:Hero 2', 'character:hero 2', 'character:隐藏'] });
+
+    const pages = [0, 1, 2, 3].map(offset => service.listCharacters({ limit: 1, offset }));
+    expect(pages.every(page => page.pinnedCount === 3 && page.total === 4)).toBe(true);
+    expect(pages.flatMap(page => page.items).map(({ id, pinned }) => [id, pinned])).toEqual([
+      ['character:Hero 2', true], ['character:hero 2', true], ['character:Hero 10', true], ['character:Hero 1', false]
+    ]);
+    expect(service.listCharacters({ pinnedOnly: true })).toMatchObject({ total: 3, pinnedCount: 3 });
+    expect(service.listCharacters({ pinnedOnly: true, query: 'ＴＯＫＩ Hero' })).toMatchObject({
+      items: [{ id: 'character:Hero 10', pinned: true }], total: 1, pinnedCount: 3
+    });
+    expect(service.listCharacters({ pinnedOnly: true, query: 'Hero 1', offset: 1 })).toMatchObject({
+      items: [], pinnedCount: 3
+    });
+  });
+
   test('sorts the complete filtered set list before pagination and uses that order for navigation', () => {
     const options = { coserId: 'coser:Alice', sortBy: 'imageCount', sortDirection: 'desc' };
     expect(service.listSets({ ...options, limit: 1 }).items.map(item => item.id)).toEqual(['set-single']);

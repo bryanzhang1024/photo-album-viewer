@@ -18,6 +18,7 @@ const { createPathApprovalService, isFilesystemRootPath } = require('./services/
 const { buildAppMenu, updateAppMenu } = require('./services/AppMenu');
 const { createDirectoryWatchService, createDirectoryWatchHandler } = require('./services/DirectoryWatchService');
 const { CosLibraryService } = require('./services/CosLibraryService');
+const { CosCharacterPreferencesService } = require('./services/CosCharacterPreferencesService');
 const { CosPersonPreferencesService } = require('./services/CosPersonPreferencesService');
 const { registerCosLibraryIpcHandlers } = require('./services/CosLibraryIpc');
 const { registerClipboardIpc, readClipboardFilePaths } = require('./services/ClipboardIpc');
@@ -116,6 +117,9 @@ const cosMetadataDir = process.env.PAV_COS_METADATA_DIR || '/Volumes/1TB/99-管�
 const cosLibraryService = new CosLibraryService({
   intakePath: path.join(cosMetadataDir, '首次入库.json'),
   autoIntakePath: path.join(app.getPath('userData'), 'cos-auto-intake-v1.json'),
+  characterPreferences: new CosCharacterPreferencesService({
+    configPath: path.join(app.getPath('userData'), 'cos-character-preferences-v1.json')
+  }),
   personPreferences: new CosPersonPreferencesService({
     configPath: path.join(app.getPath('userData'), 'cos-person-preferences-v1.json'),
     metadataDir: cosMetadataDir

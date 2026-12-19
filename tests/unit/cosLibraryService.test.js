@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { CosCharacterPreferencesService } = require('../../src/main/services/CosCharacterPreferencesService');
 const { CosPersonPreferencesService } = require('../../src/main/services/CosPersonPreferencesService');
 const { CosLibraryService } = require('../../src/main/services/CosLibraryService');
 
@@ -35,6 +36,77 @@ describe('CosLibraryService', () => {
 
   afterEach(() => {
     fs.rmSync(fixturePath, { recursive: true, force: true });
+  });
+
+  test('角色置顶只更改角色分页快照；离线缓存计数，移除后保留已保存的 ID', async () => {
+    const pinPath = path.join(fixturePath, 'pins.json');
+    const characterPreferences = new CosCharacterPreferencesService({ configPath: pinPath });
+    const service = new CosLibraryService({ configPath, cachePath, characterPreferences });
+    const id = 'character:初音未来';
+    const { roots: [root] } = await service.addRoot(rootPath);
+    const charactersBefore = service.listCharacters().snapshotRevision;
+    const setsBefore = service.listSets().snapshotRevision;
+    const imagesBefore = await service.getSetImagesPage('set-one');
+    const notices = [];
+    service.subscribe(event => notices.push(event));
+
+    await expect(service.setCharacterPinned(id, true)).resolves.toMatchObject({ pinnedIds: [id], loaded: true });
+    expect(service.listCharacters({ pinnedOnly: true })).toMatchObject({ pinnedCount: 1, items: [{ id, pinned: true }] });
+    expect(service.listCharacters().snapshotRevision).not.toBe(charactersBefore);
+    expect(service.listSets().snapshotRevision).toBe(setsBefore);
+    expect(imagesBefore.snapshotRev).toEqual(expect.any(Number));
+    await expect(service.getSetImagesPage('set-one', { locationId: imagesBefore.locationId }))
+      .resolves.toMatchObject({ snapshotRev: imagesBefore.snapshotRev });
+    expect(notices).toEqual([{ type: 'characters', payload: service.getCharacterPinState() }]);
+
+    fs.renameSync(rootPath, rootPath + '-offline');
+    await service.refresh();
+    expect(service.getSet('set-one').status).toBe('offline');
+    expect(service.listCharacters({ pinnedOnly: true })).toMatchObject({ pinnedCount: 1, total: 1 });
+    await service.removeRoot(root.id);
+    expect(service.listCharacters({ pinnedOnly: true })).toMatchObject({ pinnedCount: 0, items: [] });
+    expect(service.getCharacterPinState().pinnedIds).toEqual([id]);
+    const original = fs.readFileSync(pinPath, 'utf8');
+    await expect(service.setCharacterPinned(id, true)).rejects.toThrow('找不到可置顶的角色');
+    expect(fs.readFileSync(pinPath, 'utf8')).toBe(original);
+    await expect(service.setCharacterPinned(id, false)).resolves.toMatchObject({ pinnedIds: [] });
+  });
+
+  test('刷新扫描期间置顶不会被旧目录覆盖；置顶重试不触发扫描', async () => {
+    const pinPath = path.join(fixturePath, 'pins.json');
+    const characterPreferences = new CosCharacterPreferencesService({ configPath: pinPath });
+    const readdir = jest.fn(fs.promises.readdir);
+    const service = new CosLibraryService({ configPath, cachePath, characterPreferences, fs: { ...fs.promises, readdir } });
+    const id = 'character:初音未来';
+    await service.addRoot(rootPath);
+
+    let startScan;
+    const scanning = new Promise(resolve => { startScan = resolve; });
+    let resumeScan;
+    const gate = new Promise(resolve => { resumeScan = resolve; });
+    readdir.mockImplementationOnce(async (...args) => {
+      startScan();
+      await gate;
+      return fs.promises.readdir(...args);
+    });
+    const refresh = service.refresh();
+    await scanning;
+    try {
+      await service.setCharacterPinned(id, true);
+    } finally {
+      resumeScan();
+      await refresh;
+    }
+    expect(service.listCharacters({ pinnedOnly: true }).items).toMatchObject([{ id, pinned: true }]);
+    fs.writeFileSync(pinPath, '{broken');
+    const scanCount = readdir.mock.calls.length;
+    const damaged = await service.reloadCharacterPinState();
+    expect(damaged).toMatchObject({ pinnedIds: [id], loaded: true, error: expect.stringContaining('原文件已保留') });
+    fs.writeFileSync(pinPath, JSON.stringify({ version: 1, pinnedIds: [] }));
+    const restored = await service.reloadCharacterPinState();
+    expect(restored).toMatchObject({ pinnedIds: [], loaded: true, error: null });
+    expect(restored.revision).toBeGreaterThan(damaged.revision);
+    expect(readdir).toHaveBeenCalledTimes(scanCount);
   });
 
   test('reads normalized root configuration without booting or opening the catalog', async () => {

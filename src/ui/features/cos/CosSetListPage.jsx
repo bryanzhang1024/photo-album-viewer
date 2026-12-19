@@ -7,7 +7,7 @@ import GridCard from '../../components/GridCard';
 import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import { StarIcon } from '../../icons';
-import PersonSyncStatus from './PersonSyncStatus';
+import PersonSyncStatus, { CharacterPinSyncStatus } from './PersonSyncStatus';
 import { listSets, showSetInFolder } from '../../data/cos';
 import { isCosPersonPage } from '../../data/prefs';
 import { setCardItems, setFavoriteEntry } from './cardItems';
@@ -24,6 +24,7 @@ import { minWidthForDensity, useCosDensity, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
+import useCharacterPins from './useCharacterPins';
 import useCosListMemory from './useCosListMemory';
 import { ScrollMemoryContext } from '../../hooks/useScrollMemory';
 
@@ -44,11 +45,13 @@ export default function CosSetListPage({
   const [menu, setMenu] = useState(null);
 
   const personPage = isCosPersonPage(viewKind, entity?.id);
+  const characterPage = viewKind === 'characters' && Boolean(entity?.id);
   const legacyPageKey = personPage ? `sets:cosers:coser:${entity.name}` : null;
   const [sort, setSort] = useCosSort(
     `sets:${viewKind}:${entity?.id || 'all'}`, personPage ? 'intakeAt' : 'name', legacyPageKey
   );
   const people = usePersonLikes(personPage);
+  const characterPins = useCharacterPins(characterPage);
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
@@ -63,13 +66,14 @@ export default function CosSetListPage({
 
   const { items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
   const library = useCosLibrary({
-    reload, hasContent: items.length > 0, loading, listError: error,
+    reload, hasContent: items.length > 0, loading, listError: error, includeCharacters: false,
     emptyAction: recentOnly && searchQuery && onSearchAllWorks
       ? <button type="button" className="btn-primary" onClick={onSearchAllWorks}>在全部作品中搜索</button> : null,
     noResults: searchQuery ? `没有找到「${searchQuery}」` : recentOnly ? '暂无添加记录' : '还没有套图'
   });
   const [revealError, setRevealError] = useState('');
   const liked = personPage && people.isLiked(entity.id, entity.liked);
+  const pinned = characterPage && characterPins.isPinned(entity.id);
   const coserName = viewKind === 'cosers' ? entity?.name : '';
   const cards = useMemo(() => setCardItems(items, { coserName }), [items, coserName]);
   const { isAlbumFavorited, toggleAlbum, favoriteNotice } = useCosFavorites();
@@ -111,6 +115,17 @@ export default function CosSetListPage({
                 <StarIcon />
               </button>
               {people.actionFailure?.id === entity.id ? <span role="status">{people.actionFailure.message}</span> : null}
+            </div>
+          </> : null}
+          {characterPage ? <>
+            <CharacterPinSyncStatus problem={characterPins.syncProblem} refresh={characterPins.retry} />
+            <div className="person-pin-action">
+              <button className="icon-button person-like-toggle" type="button" disabled={characterPins.busy}
+                aria-label={pinned ? '已置顶' : '置顶角色'} title={pinned ? '已置顶（点击取消）' : '置顶角色'}
+                aria-pressed={Boolean(pinned)} onClick={() => characterPins.toggle(entity.id, pinned)}>
+                <StarIcon />
+              </button>
+              {characterPins.actionFailure?.id === entity.id ? <span role="status">{characterPins.actionFailure.message}</span> : null}
             </div>
           </> : null}
         </>

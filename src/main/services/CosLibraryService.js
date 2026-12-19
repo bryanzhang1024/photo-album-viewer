@@ -4,6 +4,8 @@ const path = require('path');
 const { readFirstIntake } = require('../../common/cosFirstIntake');
 const FileSystemService = require('./FileSystemService');
 const { CosCatalogService } = require('./CosCatalogService');
+const { characterNameFromId } = require('./CosCharacterPreferencesService');
+const { writeJsonAtomic } = require('./writeJsonAtomic');
 
 const EMPTY_SUMMARY = Object.freeze({
   setCount: 0,
@@ -48,20 +50,6 @@ async function fileExists(fsApi, filePath) {
   }
 }
 
-let atomicWriteSeq = 0;
-
-async function writeJsonAtomic(fsApi, filePath, value, { pretty = true } = {}) {
-  await fsApi.mkdir(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${process.pid}.${++atomicWriteSeq}.tmp`;
-  try {
-    await fsApi.writeFile(temporaryPath, JSON.stringify(value, null, pretty ? 2 : 0), 'utf8');
-    await fsApi.rename(temporaryPath, filePath);
-  } catch (error) {
-    await fsApi.unlink?.(temporaryPath).catch(() => {});
-    throw error;
-  }
-}
-
 function rootIdForPath(rootPath) {
   return `root:${crypto.createHash('sha1').update(rootPath).digest('hex')}`;
 }
@@ -83,6 +71,9 @@ class CosLibraryService {
       throw new TypeError('CosLibraryService requires configPath and cachePath');
     }
     this.people = options.personPreferences || null;
+    this.characters = options.characterPreferences || null;
+    this.characterPinData = null;
+    this.characterRevision = 0;
     this.configPath = options.configPath;
     this.cachePath = options.cachePath;
     this.intakePath = options.intakePath;
@@ -285,6 +276,7 @@ class CosLibraryService {
       this.cached = this.rootCatalogs.size > 0;
     }
     await this.loadPersonData({ initial: true });
+    await this.loadCharacterPinData({ initial: true });
     // An offline cache can seed an initial baseline, but a later cache-only open is not a scan.
     if (!hasOnlineRoot && !this.autoIntake?.baselineInitialized && this.cached) {
       this.recordAutoIntake(this.catalog, this.intake.dates);
@@ -433,6 +425,7 @@ class CosLibraryService {
 
   async refreshOnce(options = {}) {
     await this.loadPersonData();
+    await this.loadCharacterPinData();
     await this.loadAutoIntake();
     const intake = await this.readIntake();
     const needsBaseline = this.autoIntake && !this.autoIntake.baselineInitialized;
@@ -535,6 +528,7 @@ class CosLibraryService {
 
   publishCatalog(catalog) {
     if (this.people) this.applyPersonData(catalog);
+    this.applyCharacterPinData(catalog);
     catalog.firstIntakeDates = new Map([
       ...Object.entries(this.autoIntake?.discoveredAt || {}), ...this.intake.dates
     ]);
@@ -643,8 +637,63 @@ class CosLibraryService {
     return state;
   }
 
+  async loadCharacterPinData({ initial = false } = {}) {
+    if (!this.characters) return;
+    let data;
+    try {
+      if (initial) await this.characters.initialize();
+      else await this.characters.reload();
+      // Read the current snapshot, not an earlier result returned from the queue.
+      data = this.characters.getData();
+    } catch (error) {
+      data = { ...this.characterPinData, error: error.message };
+    }
+    this.updateCharacterPinData(data);
+  }
+
+  applyCharacterPinData(catalog) {
+    catalog.setCharacterPinData(this.characterPinData);
+  }
+
+  updateCharacterPinData(data) {
+    this.characterPinData = data;
+    this.applyCharacterPinData(this.catalog);
+    this.characterRevision += 1;
+  }
+
+  getCharacterPinState() {
+    return {
+      pinnedIds: [...(this.characterPinData?.pinnedIds || [])],
+      error: this.characterPinData?.error || null,
+      revision: this.characterRevision,
+      loaded: !this.characters || this.characterPinData?.loaded === true
+    };
+  }
+
+  async reloadCharacterPinState() {
+    if (!this.characters) return this.getCharacterPinState();
+    await this.loadCharacterPinData();
+    const state = this.getCharacterPinState();
+    this.publish('characters', state);
+    return state;
+  }
+
+  async setCharacterPinned(id, pinned) {
+    if (!this.characters) throw new Error('角色置顶不可用');
+    const name = characterNameFromId(id);
+    if (!name || typeof pinned !== 'boolean') throw new Error('无效的角色置顶操作');
+    if (pinned && !this.catalog.characterSets.has(name)) throw new Error('找不到可置顶的角色');
+    await this.characters.setPinned(id, pinned);
+    this.updateCharacterPinData(this.characters.getData());
+    const state = this.getCharacterPinState();
+    this.publish('characters', state);
+    return state;
+  }
+
   listCharacters(options) {
-    return { ...this.catalog.listCharacters(options), snapshotRevision: this.revision };
+    // Character pins change only this list's membership and order.
+    const snapshotRevision = this.characters ? `${this.revision}:${this.characterRevision}` : this.revision;
+    return { ...this.catalog.listCharacters(options), snapshotRevision };
   }
 
   listLooks(options) {

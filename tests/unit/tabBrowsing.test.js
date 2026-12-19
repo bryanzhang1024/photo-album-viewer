@@ -203,3 +203,31 @@ test('旧首页迁移不覆盖全部作品，且保留历史光标和最近添�
     expect(history.find(location => location.setId === 'new').origin.visit.index).toBe(historyIndex);
   }
 });
+
+test('角色筛选只保存到自己的标签和页面，旧的全部角色滚动锚点仍可恢复', () => {
+  const characters = { kind: 'cos-characters' };
+  const cosers = { kind: 'cos-cosers' };
+  const tabs = [
+    { id: 'old', history: [characters, cosers, location], historyIndex: 0 },
+    { id: 'fresh', history: [characters], historyIndex: 0 }
+  ];
+  const keyFor = (id, identity) => JSON.stringify([id, identity]);
+  const prefs = new Map([
+    [keyFor('old', characters), { characterPinnedOnly: true, likedOnly: true }],
+    [keyFor('old', cosers), { likedOnly: false, characterPinnedOnly: true }],
+    [keyFor('old', location), { characterPinnedOnly: true }]
+  ]);
+  const variants = { 'people:false': { grid }, 'characters:pinned': { grid: { ...grid, top: 90 } } };
+  const characterMemory = id => JSON.stringify([keyFor(id, characters), 'Miku']);
+  const serialized = createSessionSerializer()(tabs, 0, { [keyFor('old', characters)]: 'Miku' },
+    new Map([[characterMemory('old'), { variants }]]), new Set(), prefs);
+  const ids = ['restored', 'fresh'];
+  const restored = decodeTabSnapshot(serialized, () => ids.shift());
+  expect(restored.preferences).toEqual(new Map([
+    [keyFor('restored', characters), { characterPinnedOnly: true }],
+    [keyFor('restored', cosers), { likedOnly: false }]
+  ]));
+  expect(restored.scrollMemories.get(characterMemory('restored')).variants).toEqual(variants);
+  expect(restored.tabs[0].history).toEqual(tabs[0].history);
+  expect(pageIdentity({ ...characters, characterPinnedOnly: true })).toEqual(characters);
+});
