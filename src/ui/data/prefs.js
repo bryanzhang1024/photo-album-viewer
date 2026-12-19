@@ -25,6 +25,12 @@ export function isCosPersonPage(viewKind, entityId) {
     && !['coser:__singletons__', 'coser:__unknown__'].includes(entityId);
 }
 
+export const COS_PERSON_SET_TYPES = ['角色Cos', '原创写真', '写真合集'];
+
+export function normalizeCosPersonSetType(type) {
+  return COS_PERSON_SET_TYPES.includes(type) ? type : '';
+}
+
 export function getFolderView(sourceId, relativePath, fallback = DEFAULT_VIEW) {
   try {
     return window.localStorage.getItem(viewKey(sourceId, relativePath)) || fallback;

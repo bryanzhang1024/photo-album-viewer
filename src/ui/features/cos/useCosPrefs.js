@@ -69,7 +69,7 @@ export function useCosSort(pageKey, defaultField = 'name', legacyPageKey = null,
   const readSort = () => {
     const fallback = { field: defaultField, direction: defaultSortDirection(defaultField) };
     if (!enabled) return fallback;
-    const fields = pageKey === 'entities:characters' ? CHARACTER_SORT_KEYS
+    const fields = ['entities:characters', 'entities:cosers'].includes(pageKey) ? CHARACTER_SORT_KEYS
       : pageKey.startsWith('set:') ? ALBUM_SORT_KEYS : SET_LIST_SORT_KEYS;
     if (memory?.cosSort) return fields.includes(memory.cosSort.field) ? memory.cosSort : fallback;
     try {

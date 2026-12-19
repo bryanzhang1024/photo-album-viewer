@@ -78,7 +78,7 @@ describe('Cos 各页与空态（R23 / R28）', () => {
             displayName: '玛吉｜流萤（作品A）',
             characterName: '流萤',
             coserName: '玛吉',
-            workName: '作品A',
+            works: ['作品A'],
             imageCount: 8,
             coverMediaId: null
           }],

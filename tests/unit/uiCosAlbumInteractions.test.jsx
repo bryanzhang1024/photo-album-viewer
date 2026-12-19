@@ -76,6 +76,29 @@ test('Cos 套内重新进入时恢复「大小」排序和方向', async () => {
     expect.objectContaining({ sortBy: 'size' }));
 });
 
+test('从署名类型列表进入时，相邻套图和随机套图使用同一份类型与搜索条件', async () => {
+  const options = { coserId: 'person:a', type: '写真合集', query: '春',
+    sortBy: 'intakeAt', sortDirection: 'desc' };
+  const origin = { viewKind: 'cosers', type: options.type, list: {
+    kind: 'cos-sets', viewKind: 'cosers', entity: { id: 'person:a', name: 'A' }
+  } };
+  const onNavigateSet = jest.fn();
+  const scoped = (ids) => query => query.type === options.type ? ids : ['set-a', 'wrong-type'];
+  const api = setup(makeImages(3), {
+    'cos-list-set-ids': scoped(['set-prev', 'set-a', 'set-next']),
+    'cos-list-random-set-ids': scoped(['set-a', 'set-random'])
+  }, { options, origin, onNavigateSet, searchQuery: '套内搜索' });
+
+  for (const [button, setId] of [['上一套', 'set-prev'], ['下一套', 'set-next'], ['随机一套', 'set-random']]) {
+    const control = await screen.findByRole('button', { name: button });
+    await waitFor(() => expect(control).toBeEnabled());
+    fireEvent.click(control);
+    await waitFor(() => expect(onNavigateSet).toHaveBeenLastCalledWith(expect.objectContaining({ setId, options, origin })));
+  }
+  expect(api.invoke).toHaveBeenCalledWith('cos-list-set-ids', options);
+  expect(api.invoke).toHaveBeenCalledWith('cos-list-random-set-ids', options);
+});
+
 test.each([
   [['set-a', 'set-b'], 'Home', 'ArrowRight', 'ArrowLeft', 'ArrowRight', '1.jpg', '上一套'],
   [['set-b', 'set-a'], 'End', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', '3.jpg', '下一套']

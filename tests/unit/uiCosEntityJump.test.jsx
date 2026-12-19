@@ -95,7 +95,7 @@ describe('Cos 署名与角色顺藤摸瓜直点跳转', () => {
     });
 
     const canonicalDto = service.getSet('set-1');
-    expect(canonicalDto.coserEntities).toEqual([{ id: 'person:g44', name: 'G44', liked: true }]);
+    expect(canonicalDto.coserEntities).toEqual([{ id: 'person:g44', name: 'G44', liked: true, aliases: ['G44小号'] }]);
     expect(canonicalDto.characterEntities).toEqual([{ id: 'character:飞鸟马时', name: '飞鸟马时' }]);
   });
 

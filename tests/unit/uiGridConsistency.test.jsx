@@ -91,6 +91,7 @@ describe('网格与卡片一致性（S1）', () => {
           items: [{
             id: 's1',
             displayName: '玛吉｜流萤（作品A）',
+            works: ['作品A'],
             imageCount: 8,
             coverMediaId: null
           }],
@@ -108,7 +109,7 @@ describe('网格与卡片一致性（S1）', () => {
     const card = container.querySelector('.grid-card');
     expect(card.querySelector('.grid-card-cover')).toBeTruthy();
     expect(card.querySelector('.grid-card-name').textContent).toBe('流萤');
-    expect(card.querySelector('.grid-card-meta').textContent).toBe('8 张');
+    expect(card.querySelector('.grid-card-meta').textContent).toBe('作品A · 8 张');
   });
 });
 

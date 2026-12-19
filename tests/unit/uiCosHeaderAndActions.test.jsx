@@ -4,10 +4,12 @@ import userEvent from '@testing-library/user-event';
 
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 import CosSetAlbumPage from '../../src/ui/features/cos/CosSetAlbumPage';
+import { PagePreferencesContext } from '../../src/ui/hooks/useScrollMemory';
 
 const SET = {
   id: 's1',
   displayName: '流萤（作品A）',
+  works: ['作品A'],
   imageCount: 8,
   coverMediaId: null,
   favoriteTargets: [{ path: '/300/流萤（作品A）', online: true, previewImagePath: '/300/流萤（作品A）/001.jpg' }]
@@ -291,6 +293,65 @@ test('人物页默认入库时间降序，且保留置顶', async () => {
   expect(screen.getByRole('button', { name: '已置顶' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByText('流萤'));
   expect(onOpenSet.mock.calls[0][1]).toEqual({ coserId: 'person:a', sortBy: 'intakeAt', sortDirection: 'desc' });
+});
+
+test('具名署名页类型筛选先捕获滚动，重置选区，搜索和重进页面时仍记住类型', async () => {
+  window.localStorage.clear();
+  const preferences = { onChange: jest.fn() };
+  const onOpenSet = jest.fn();
+  const { calls } = installMock((channel, options) => {
+    if (channel !== 'cos-list-sets') return base(channel);
+    const items = options.type === '原创写真'
+      ? [{ id: 'original', displayName: '摄影主题' }]
+      : [{ id: 'cos', displayName: '角色主题' }, { id: 'original', displayName: '摄影主题' }];
+    return { items, total: items.length };
+  });
+  const page = (searchQuery = '') => (
+    <PagePreferencesContext.Provider value={preferences}>
+      <CosSetListPage viewKind="cosers" entity={{ id: 'person:a', name: 'A' }}
+        searchQuery={searchQuery} onOpenSet={onOpenSet} />
+    </PagePreferencesContext.Provider>
+  );
+  const view = render(page());
+  await screen.findByText('角色主题');
+  const group = () => within(screen.getByRole('group', { name: '套图类型' }));
+  expect(group().getAllByRole('button').map(button => button.textContent))
+    .toEqual(['全部', '角色Cos', '原创写真', '写真合集']);
+  expect(group().getByRole('button', { name: '全部', pressed: true })).toBeVisible();
+  expect(calls.find(([channel]) => channel === 'cos-list-sets')[1]).not.toHaveProperty('type');
+
+  fireEvent.keyDown(window, { key: 'End' });
+  expect(screen.getByText('摄影主题').closest('.grid-card')).toHaveClass('selected');
+  const capture = jest.fn(() => expect(preferences.type).toBeUndefined());
+  window.addEventListener('pav:capture-scroll', capture, { once: true });
+  fireEvent.click(group().getByRole('button', { name: '原创写真' }));
+  expect(capture).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByText('角色主题')).not.toBeInTheDocument());
+  expect((await screen.findByText('摄影主题')).closest('.grid-card')).not.toHaveClass('selected');
+  view.rerender(page('主题'));
+  await waitFor(() => expect(calls).toContainEqual(['cos-list-sets',
+    expect.objectContaining({ type: '原创写真', query: '主题', coserId: 'person:a' })]));
+  fireEvent.click(await screen.findByText('摄影主题'));
+  expect(onOpenSet).toHaveBeenCalledWith(expect.objectContaining({ id: 'original' }),
+    expect.objectContaining({ type: '原创写真', query: '主题' }));
+
+  view.unmount();
+  render(page());
+  expect(group().getByRole('button', { name: '原创写真', pressed: true })).toBeVisible();
+  fireEvent.click(group().getByRole('button', { name: '全部' }));
+  await screen.findByText('角色主题');
+  expect(calls.filter(([channel]) => channel === 'cos-list-sets').at(-1)[1]).not.toHaveProperty('type');
+});
+
+test.each([
+  ['all', undefined], ['characters', { id: 'character:A' }],
+  ['cosers', { id: 'coser:__singletons__' }], ['cosers', { id: 'coser:__unknown__' }]
+])('%s 非具名署名列表不显示类型按钮', async (viewKind, entity) => {
+  installMock(channel => channel === 'cos-list-sets'
+    ? { items: [{ id: 's1', displayName: '样例标题' }], total: 1 } : base(channel));
+  render(<CosSetListPage viewKind={viewKind} entity={entity} />);
+  await screen.findByText('样例标题');
+  expect(screen.queryByRole('group', { name: '套图类型' })).not.toBeInTheDocument();
 });
 
 test.each([

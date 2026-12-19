@@ -469,6 +469,61 @@ describe('CosCatalogService', () => {
 });
 
 describe('人物置顶与署名映射', () => {
+  test('套数和自然名称都相同时按 ID 决定顺序，默认名称排序保留原有顺序', () => {
+    const service = new CosCatalogService();
+    service.coserSets = new Map([
+      ['alice', new Set(['set-lowercase'])],
+      ['Alice', new Set(['set-uppercase'])]
+    ]);
+    const ids = options => service.listCosers(options).items.map(item => item.id);
+    expect(ids()).toEqual(['coser:alice', 'coser:Alice']);
+    expect(ids({ sortBy: 'setCount' })).toEqual(['coser:Alice', 'coser:alice']);
+  });
+
+  test.each([true, false])('署名按套数在分页前排序，特殊分组固定在尾部（人物资料：%s）', withPersonData => {
+    const service = new CosCatalogService();
+    const counts = [
+      ['A 10', 2], ['A 2', 2], ['Z', 3], ['B', 4], ['C', 2], ['D', 2],
+      ['单套一', 1], ['单套二', 1], ['单套三', 1], ['单套四', 1], ['单套五', 1], [null, 6]
+    ];
+    for (const [name, count] of counts) {
+      for (let index = 0; index < count; index++) {
+        const id = `${name}:${index}`;
+        service.ingestRecord({
+          id, displayName: id, originalName: id, cosers: name ? [name] : [],
+          characters: [], looks: [], works: [], themes: [], kinds: ['sets'], type: '',
+          media: [], imageCount: 1, status: 'online', locations: []
+        });
+      }
+    }
+    if (withPersonData) service.setPersonData({ likedIds: ['coser:A 10', 'coser:A 2', 'coser:Z'] });
+
+    const options = { groupSingletons: true };
+    const specials = ['其他', '未署名'];
+    const names = result => result.items.map(item => item.name);
+    expect(names(service.listCosers(options))).toEqual(withPersonData
+      ? ['A 2', 'A 10', 'Z', ...specials, 'B', 'C', 'D']
+      : [...specials, 'A 2', 'A 10', 'B', 'C', 'D', 'Z']);
+    expect(names(service.listCosers({ ...options, sortBy: 'name', sortDirection: 'desc' }))).toEqual(withPersonData
+      ? ['Z', 'A 10', 'A 2', ...specials, 'D', 'C', 'B']
+      : [...specials, 'Z', 'D', 'C', 'B', 'A 10', 'A 2']);
+
+    const desc = withPersonData ? ['Z', 'A 2', 'A 10', 'B', 'C', 'D'] : ['B', 'Z', 'A 2', 'A 10', 'C', 'D'];
+    const asc = withPersonData ? ['A 2', 'A 10', 'Z', 'C', 'D', 'B'] : ['A 2', 'A 10', 'C', 'D', 'Z', 'B'];
+    const byCount = { ...options, sortBy: 'setCount' };
+    const defaultResult = service.listCosers(byCount);
+    expect(names(defaultResult)).toEqual([...desc, ...specials]);
+    expect(defaultResult.items.slice(-2).map(item => item.setCount)).toEqual([5, 6]);
+    if (withPersonData) {
+      expect(service.listPeople({ ...byCount, likedOnly: true })).toMatchObject({ total: 3, likedCount: 3 });
+    }
+    for (const [sortDirection, expected] of [['asc', asc], ['desc', desc]]) {
+      const pages = [0, 2, 4, 6].map(offset => service.listCosers({ ...byCount, sortDirection, offset, limit: 2 }));
+      expect(pages.every(page => page.total === 8)).toBe(true);
+      expect(pages.flatMap(names)).toEqual([...expected, ...specials]);
+    }
+  });
+
   function catalog() {
     const service = new CosCatalogService();
     for (const [id, name, cosers] of [['s2', '第二套', ['樱落酱w', '合作人']], ['s10', '第十套', ['樱落酱']], ['u', '未知', ['樱落酱']], ['other', '待探索', ['陌生人']]]) {

@@ -259,6 +259,7 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
       origin: {
         viewKind,
         list,
+        ...(options.type ? { type: options.type } : {}),
         cardId: set.id,
         visit: {
           index: activeTab.historyIndex,
