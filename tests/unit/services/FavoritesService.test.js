@@ -153,6 +153,60 @@ describe('FavoritesService', () => {
     expect(windowStub.webContents.send).not.toHaveBeenCalled();
   });
 
+  test('cleans captured set favorites in one transaction, preserving neighbors, aliases, and later repairs', async () => {
+    const fs = require('fs');
+    const root = '/mock/library';
+    const albumPath = path.join(root, 'set');
+    const sibling = path.join(root, 'set-other');
+    const outside = path.join(sibling, 'photo.jpg');
+    fs.mkdirSync(path.join(albumPath, 'nested'), { recursive: true });
+    fs.mkdirSync(sibling);
+    fs.writeFileSync(outside, 'photo');
+    fs.writeFileSync(path.join(albumPath, 'nested/photo.jpg'), 'photo');
+    fs.symlinkSync(sibling, path.join(albumPath, 'shortcut'));
+    const folder = { id: 'set-folder', path: albumPath };
+    const album = { id: 'set-album', path: albumPath, name: 'same presentation name', cosSetId: 'CS-set' };
+    const staleAlbum = { ...album, id: 'stale-album', cosSetId: 'CS-other' };
+    const oldLocator = {
+      id: 'legacy',
+      path: '/old/set/nested/photo.jpg',
+      relativePath: 'set/nested/photo.jpg',
+      sourceId: SOURCE_ID
+    };
+    const otherAlbum = { id: 'other-album', path: sibling, name: 'same presentation name' };
+    const neighbor = { id: 'neighbor', path: outside };
+    const shortcut = { id: 'shortcut', path: path.join(albumPath, 'shortcut/photo.jpg') };
+    const repairable = { id: 'repairable', path: path.join(albumPath, 'nested/photo.jpg') };
+    const repaired = { ...repairable, path: outside };
+    const favoritesPath = '/mock/userData/favorites.json';
+    const originals = {
+      version: 7, folders: [folder], albums: [album, staleAlbum, otherAlbum], images: [oldLocator, repairable, neighbor, shortcut]
+    };
+    fs.writeFileSync(favoritesPath, JSON.stringify(originals));
+    FavoritesService.registerIpcHandlers({
+      sourceRootService: { listSourceRoots: async () => [{ sourceId: SOURCE_ID, rootPath: root }] }
+    });
+    const windowStub = electron.BrowserWindow();
+
+    const captured = await FavoritesService.captureTrashedSetFavorites(
+      albumPath, await fs.promises.lstat(albumPath), { setId: 'CS-set' }
+    );
+    expect(captured.map(({ item }) => item.id)).toEqual(['set-folder', 'set-album', 'legacy', 'repairable']);
+    const anotherImage = { id: 'another-image', path: path.join(albumPath, 'nested/photo.jpg') };
+    fs.writeFileSync(favoritesPath, JSON.stringify({ ...originals, version: 8, images: [oldLocator, repaired, neighbor, shortcut, anotherImage] }));
+    fs.renameSync(albumPath, '/mock/simulated-trash');
+    await FavoritesService.removeTrashedSetFavorites(captured);
+
+    expect(JSON.parse(fs.readFileSync(favoritesPath, 'utf8'))).toMatchObject({
+      version: 9, folders: [], albums: [staleAlbum, otherAlbum], images: [repaired, neighbor, shortcut, anotherImage]
+    });
+    expect(windowStub.webContents.send).toHaveBeenCalledTimes(1);
+    expect(windowStub.webContents.send).toHaveBeenCalledWith(CHANNELS.FAVORITES_UPDATED,
+      expect.objectContaining({ version: 9 }));
+    await FavoritesService.removeTrashedSetFavorites(captured);
+    expect(windowStub.webContents.send).toHaveBeenCalledTimes(1);
+  });
+
   test('trash cleanup preserves a favorite whose fingerprint belongs to an older file at the same path', async () => {
     const fs = require('fs');
     const photo = '/mock/replaced.jpg';

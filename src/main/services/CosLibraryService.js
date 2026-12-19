@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const { readFirstIntake } = require('../../common/cosFirstIntake');
 const FileSystemService = require('./FileSystemService');
-const { CosCatalogService } = require('./CosCatalogService');
+const { CosCatalogService, makeLocationId } = require('./CosCatalogService');
+const { extractReleaseNo, parseExclusionJson } = require('./CosExclusionService');
 const { characterNameFromId } = require('./CosCharacterPreferencesService');
 const { writeJsonAtomic } = require('./writeJsonAtomic');
 
@@ -54,6 +55,11 @@ function rootIdForPath(rootPath) {
   return `root:${crypto.createHash('sha1').update(rootPath).digest('hex')}`;
 }
 
+function sameDirectory(left, right) {
+  return right?.isDirectory() && left.dev === right.dev && left.ino === right.ino
+    && left.birthtimeMs === right.birthtimeMs;
+}
+
 function cachedIntakeSnapshot(cache) {
   if (!cache || ![1, 2].includes(cache.version) || !Object.hasOwn(cache, 'firstIntake')) return null;
   try {
@@ -95,6 +101,11 @@ class CosLibraryService {
     this.configChain = Promise.resolve();
     this.registerApprovedRoot = options.registerApprovedRoot;
     this.unregisterApprovedRoot = options.unregisterApprovedRoot;
+    this.exclusionService = options.exclusionService;
+    this.approvedTrashRoots = new Set((options.approvedTrashRoots || []).filter(root => path.isAbsolute(root)).map(root => path.resolve(root)));
+    this.trashingSets = new Map();
+    this.deletedLocations = new Map();
+    this.cacheWrite = Promise.resolve();
   }
 
   enqueueConfigOp(task) {
@@ -264,6 +275,12 @@ class CosLibraryService {
     // Offline startup and older caches without dates can still use the current ledger.
     if (!hasOnlineRoot || !cachedIntake) this.intake = await this.readIntake();
     if (cache && [1, 2].includes(cache.version)) {
+      for (const location of Array.isArray(cache.deletedLocations) ? cache.deletedLocations : []) {
+        if (typeof location?.locationId === 'string' && typeof location.setId === 'string'
+          && typeof location.rootId === 'string' && typeof location.relativePath === 'string') {
+          this.deletedLocations.set(location.locationId, location);
+        }
+      }
       if (cache.rootCatalogs && typeof cache.rootCatalogs === 'object' && !Array.isArray(cache.rootCatalogs)) {
         for (const root of this.roots) {
           if (Object.hasOwn(cache.rootCatalogs, root.id)) this.rootCatalogs.set(root.id, cache.rootCatalogs[root.id]);
@@ -271,6 +288,7 @@ class CosLibraryService {
       } else if (Array.isArray(cache.catalog?.sets)) {
         await this.migrateSharedCache(cache);
       }
+      this.replayDeletedLocations(this.rootCatalogs, this.roots);
       this.publishCatalog(this.buildCatalog());
       this.lastIndexedAt = cache.createdAt || null;
       this.cached = this.rootCatalogs.size > 0;
@@ -477,6 +495,8 @@ class CosLibraryService {
       refreshed += 1;
     }
     this.pruneDeletedMedia(this.refreshDeletes || [], roots, rootCatalogs);
+    // No await between replay and publication: a returning scan cannot overwrite a deletion.
+    this.replayDeletedLocations(rootCatalogs, roots);
     const catalog = this.buildCatalog(roots, rootCatalogs);
     if (refreshed > 0 || (needsBaseline && rootCatalogs.size)) {
       this.recordAutoIntake(catalog, intake.dates, baselineIds);
@@ -547,14 +567,17 @@ class CosLibraryService {
     });
   }
 
-  async saveCache() {
-    await writeJsonAtomic(this.fs, this.cachePath, {
+  saveCache() {
+    const next = this.cacheWrite.then(() => writeJsonAtomic(this.fs, this.cachePath, {
       version: 2,
       firstIntake: this.intake.ledger,
       rootCatalogs: Object.fromEntries(this.rootCatalogs),
+      deletedLocations: [...this.deletedLocations.values()],
       createdAt: this.lastIndexedAt,
       summary: this.summary
-    }, { pretty: false });
+    }, { pretty: false }));
+    this.cacheWrite = next.catch(() => {});
+    return next;
   }
 
   getStatus({ refreshing = Boolean(this.refreshing), includeRootPaths = false } = {}) {
@@ -791,6 +814,9 @@ class CosLibraryService {
 
   async getSetImagesPage(setId, options = {}) {
     const { locationId, forceRefresh, refreshIfMissing = true } = options;
+    if (this.wasSetTrashed(setId, locationId)) {
+      return { success: false, images: [], totalCount: 0, code: 'SET_TRASHED', error: '套图已移到废纸篓' };
+    }
     if (forceRefresh && this.refreshing) await this.refreshing.catch(() => {});
     const firstPage = !options.offset;
     // Once bound, pagination uses that exact snapshot without probing or scanning the library.
@@ -799,6 +825,9 @@ class CosLibraryService {
       : this.catalog.getLocation(setId, locationId);
     const record = this.catalog.sets.get(setId);
     if (location?.status !== 'online' || !record) {
+      if (this.wasSetTrashed(setId, locationId)) {
+        return { success: false, images: [], totalCount: 0, code: 'SET_TRASHED', error: '套图已移到废纸篓' };
+      }
       return { success: false, images: [], totalCount: 0, error: '套图所在目录不可用' };
     }
     if (this.catalog.getLocation(setId, location.locationId) !== location) {
@@ -880,6 +909,188 @@ class CosLibraryService {
       return this.getSetImagesPage(setId, { ...options, forceRefresh: false });
     }
     return { ...page, snapshotRev, locationId: location.locationId, ...(firstPage && { set: this.getSet(setId, { locationId: location.locationId }) }) };
+  }
+
+  wasSetTrashed(setId, locationId) {
+    if (locationId && this.deletedLocations.get(locationId)?.setId === setId) return true;
+    return !this.catalog.sets.has(setId) && [...this.deletedLocations.values()].some(item => item.setId === setId);
+  }
+
+  replayDeletedLocations(snapshots, roots) {
+    if (!this.deletedLocations.size) return;
+    for (const root of roots) {
+      const snapshot = snapshots.get(root.id);
+      if (!Array.isArray(snapshot?.sets)) continue;
+      const deletedCopies = new Map([...this.deletedLocations.values()].filter(item => item.rootId === root.id)
+        .flatMap(item => [
+          [item.locationId, item],
+          // A scan can read the metadata just before trash, then fail to stat
+          // the gone directory and emit a legacy path-only location ID.
+          [makeLocationId(root.id, item.relativePath), item]
+        ]));
+      if (!deletedCopies.size) continue;
+      const stale = snapshot.sets.flatMap(record => (Array.isArray(record?.locations) ? record.locations : [])
+        .flatMap(copy => {
+          if (copy?.rootId !== root.id || typeof copy.relativePath !== 'string') return [];
+          const locationId = copy.locationId || makeLocationId(root.id, copy.relativePath);
+          const deleted = deletedCopies.get(locationId);
+          return deleted?.setId === record.id && deleted.relativePath === copy.relativePath
+            ? [{ setId: record.id, locationId }] : [];
+        }));
+      if (!stale.length) continue;
+      const catalog = new CosCatalogService({ fs: this.fs });
+      try {
+        catalog.importSnapshot(snapshot, [root], { rootId: root.id });
+      } catch {
+        // buildCatalog handles corrupt snapshots; do not publish any of their entries.
+        continue;
+      }
+      for (const item of stale) catalog.removeSetLocation(item.setId, item.locationId);
+      snapshots.set(root.id, catalog.exportSnapshot());
+    }
+  }
+
+  async readTrashSetIdentity(albumPath, setId) {
+    const directory = await this.fs.lstat(albumPath);
+    if (!directory.isDirectory() || await this.fs.realpath(albumPath) !== albumPath) {
+      throw new Error('不允许移除符号链接或非真实套图目录');
+    }
+    const metadataPath = path.join(albumPath, 'cosset.json');
+    const handle = await this.fs.open(metadataPath,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    let metadata;
+    try {
+      const before = await handle.stat();
+      if (!before.isFile()) throw new Error('套图元数据不是普通文件');
+      metadata = parseExclusionJson(await handle.readFile('utf8'));
+      const after = await this.fs.lstat(metadataPath);
+      if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino
+        || before.ctimeMs !== after.ctimeMs) throw new Error('套图元数据已变化，请刷新图库后重试');
+    } finally {
+      await handle.close();
+    }
+    if (metadata?.schema !== 'cosset/1' || typeof metadata.id !== 'string' || metadata.id.trim() !== setId) {
+      throw new Error('套图元数据与所选套图不一致');
+    }
+    if (!sameDirectory(directory, await this.fs.lstat(albumPath))) throw new Error('套图目录已变化');
+    return { directory, metadata };
+  }
+
+  trashSet(setId, { locationId } = {}, deps = {}) {
+    if (typeof setId !== 'string' || !setId || (locationId !== undefined && typeof locationId !== 'string')) {
+      return Promise.resolve({ success: false, error: '无效的套图位置' });
+    }
+    if (this.trashingSets.has(setId)) {
+      return Promise.resolve({ success: false, code: 'SET_TRASH_IN_PROGRESS', error: '正在移到废纸篓，请稍候' });
+    }
+    const work = this.enqueueConfigOp(() => this.trashSetOnce(setId, locationId, deps))
+      .catch(error => ({ success: false, error: error.code ? `无法校验套图目录或元数据：${error.message}` : error.message }))
+      .finally(() => this.trashingSets.delete(setId));
+    this.trashingSets.set(setId, work);
+    return work;
+  }
+
+  async trashSetOnce(setId, locationId, { trashItem, favorites, exclusionService = this.exclusionService }) {
+    if (!exclusionService || typeof trashItem !== 'function') throw new Error('整套移到废纸篓未配置');
+    if (this.wasSetTrashed(setId, locationId)) throw new Error('套图已移到废纸篓');
+    if (!locationId && [...this.deletedLocations.values()].some(item => item.setId === setId)) {
+      throw new Error('套图位置已变化，请重新选择套图');
+    }
+    const onlineCopies = () => this.catalog.sets.get(setId)?.locations.filter(copy => copy.status === 'online') || [];
+    if (onlineCopies().length > 1) throw new Error('套图有多个在线副本，无法安全移到废纸篓');
+    const location = this.catalog.getLocation(setId, locationId);
+    const root = this.roots.find(candidate => candidate.id === location?.rootId);
+    if (location?.status !== 'online' || root?.status !== 'online') throw new Error('套图所在磁盘当前不可用');
+    const rootReal = await this.fs.realpath(root.path);
+    if (root.kind !== 'sets' || !this.approvedTrashRoots.has(rootReal)) {
+      throw new Error('只允许从已批准的正式 300 套图库移除整套');
+    }
+    const { relativePath } = location;
+    const albumPath = path.resolve(rootReal, relativePath);
+    if (path.dirname(albumPath) !== rootReal || path.basename(albumPath) !== relativePath
+      || path.resolve(root.path, relativePath) !== location.albumPath) {
+      throw new Error('只允许移除正式图库的直接子目录');
+    }
+    const { directory, metadata } = await this.readTrashSetIdentity(albumPath, setId);
+    const targetId = makeLocationId(root.id, relativePath, directory);
+    if (targetId !== location.locationId) throw new Error('套图目录已变化，请刷新图库后重试');
+    const cosers = Array.isArray(metadata.cosers)
+      ? [...new Set(metadata.cosers.filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean))]
+      : [];
+    const title = typeof metadata.display_name === 'string' ? metadata.display_name : location.relativePath;
+    const originalName = typeof metadata.original_name === 'string' ? metadata.original_name : '';
+    const captured = await favorites?.captureTrashedSetFavorites(location.albumPath, directory, { setId });
+    const { opId } = await exclusionService.beginPending({
+      op_id: crypto.randomUUID(),
+      action: 'user_deleted',
+      set_id: setId,
+      coser: cosers[0] || '',
+      cosers,
+      release_no: extractReleaseNo(metadata.release_no) || extractReleaseNo(originalName) || extractReleaseNo(title),
+      title,
+      original_name: originalName,
+      folder_name: relativePath,
+      source_keys: [],
+      merged_sources: metadata.merged_sources ?? [],
+      video_301_status: 'untouched',
+      reason: '用户在 Viewer 中删除，后续增量勿再下载入库'
+    });
+
+    // Keep validation failures separate from ambiguous OS trash failures: here
+    // the shell has not run at all, so this operation's pending entry can go.
+    try {
+      if (await this.fs.realpath(root.path) !== rootReal) throw new Error('套图库根目录已变化');
+      const current = await this.readTrashSetIdentity(albumPath, setId);
+      if (!sameDirectory(directory, current.directory) || onlineCopies().length !== 1
+        || onlineCopies()[0].locationId !== targetId) throw new Error('套图位置已变化，请刷新图库后重试');
+    } catch (error) {
+      await exclusionService.rollbackPending(opId).catch(() => {
+        throw new Error('未移除套图，但排除记录回滚失败，请核对不保留清单');
+      });
+      throw error;
+    }
+    try {
+      await trashItem(albumPath);
+    } catch {
+      const current = await this.fs.lstat(albumPath).catch(() => null);
+      if (!sameDirectory(directory, current)) throw new Error('废纸篓操作结果不确定；已保留排除记录，请核对目录和不保留清单');
+      await exclusionService.rollbackPending(opId).catch(() => {
+        throw new Error('未移除套图，但排除记录回滚失败，请核对不保留清单');
+      });
+      throw new Error('无法将套图移到废纸篓，原目录仍在');
+    }
+
+    this.deletedLocations.set(targetId, {
+      setId, locationId: targetId, rootId: root.id, relativePath, dev: directory.dev, ino: directory.ino
+    });
+    const warnings = [];
+    await exclusionService.commitPending(opId).catch(() => {
+      warnings.push('套图已移入废纸篓，但排除记录状态待核验');
+    });
+    if (favorites) {
+      try {
+        await favorites.removeTrashedSetFavorites(captured);
+      } catch {
+        warnings.push('收藏未能清理');
+      }
+    }
+    this.replayDeletedLocations(this.rootCatalogs, this.roots);
+    this.catalog.removeSetLocation(setId, targetId);
+    if (this.catalog.sets.has(setId)) {
+      // Recompute merged aliases and other metadata from the remaining roots.
+      this.publishCatalog(this.buildCatalog());
+    } else {
+      this.summary = { ...EMPTY_SUMMARY, ...this.catalog.getSummary() };
+      this.revision += 1;
+    }
+    const update = {
+      setId, locationId: targetId, revision: this.revision, trashed: true,
+      ...(!this.catalog.sets.has(setId) && { removedSetId: setId })
+    };
+    this.publish('set', update);
+    this.publish('status', { ...this.getStatus(), ...update });
+    await this.saveCache().catch(() => warnings.push('索引缓存未能保存'));
+    return { success: true, ...update, ...(warnings.length && { partialFailure: true, warning: warnings.join('；') }) };
   }
 
   pruneDeletedMedia(deletedPaths, roots = this.roots, rootCatalogs = this.rootCatalogs) {

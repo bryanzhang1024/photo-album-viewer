@@ -345,6 +345,67 @@ async function captureTrashedImageFavorites(filePath, stats, { includeAliases = 
   return matched;
 }
 
+async function captureTrashedSetFavorites(albumPath, stats, { setId } = {}) {
+  const current = await loadFavoritesInternal();
+  const sources = await loadFavoriteRoots();
+  const projected = await projectForRenderer(current, sources.roots);
+  const realAlbum = await fs.promises.realpath(albumPath);
+  const matched = [];
+  for (const collection of COLLECTIONS) {
+    if (!Array.isArray(projected[collection])) continue;
+    for (const [index, item] of projected[collection].entries()) {
+      if (typeof item?.path !== 'string' || !path.isAbsolute(item.path)) continue;
+      if (requiresUnavailableSource(collection, item, sources)) continue;
+      const itemSetId = getFavoriteCosSetId(item) || getFavoriteCosSetId(item.identity);
+      if (setId && itemSetId && itemSetId !== setId) continue;
+      const candidate = path.resolve(item.path);
+      if (collection === 'images') {
+        const relative = [realAlbum, albumPath].map((root) => path.relative(root, candidate))
+          .find((name) => name && name !== '..' && !name.startsWith(`..${path.sep}`) && !path.isAbsolute(name));
+        if (!relative) continue;
+        const realFile = await fs.promises.realpath(candidate).catch(() => null);
+        // A shortcut under the album is not the favorite's physical image.
+        if (realFile !== path.join(realAlbum, relative)) continue;
+        const file = await fs.promises.lstat(realFile).catch(() => null);
+        if (!file?.isFile() || !await matchesTrashedFile(item, realFile, file)) continue;
+      } else {
+        if (candidate !== realAlbum && candidate !== albumPath) continue;
+        const status = await inspectFavorite(collection, { ...item, path: candidate });
+        if (status.status !== 'available') continue;
+      }
+      matched.push({ collection, item: current[collection][index] });
+    }
+  }
+  const verified = await fs.promises.lstat(albumPath);
+  if (!verified.isDirectory() || verified.dev !== stats.dev || verified.ino !== stats.ino) {
+    throw new Error('套图目录已变化，无法确认关联收藏');
+  }
+  return matched;
+}
+
+async function removeTrashedSetFavorites(captured) {
+  if (!captured.length) return;
+  const result = await transactFavorites(undefined, (current) => {
+    const next = { ...current };
+    let changed = false;
+    for (const collection of COLLECTIONS) {
+      if (!Array.isArray(current[collection])) continue;
+      const byPath = new Map();
+      for (const entry of captured) {
+        if (entry.collection !== collection) continue;
+        const items = byPath.get(entry.item.path) || [];
+        items.push(entry.item);
+        byPath.set(entry.item.path, items);
+      }
+      next[collection] = current[collection].filter(item =>
+        !byPath.get(item?.path)?.some(original => isDeepStrictEqual(item, original)));
+      changed ||= next[collection].length !== current[collection].length;
+    }
+    return changed ? { data: next } : {};
+  });
+  if (!result.success) throw new Error(result.error);
+}
+
 async function rebindMovedImages(captured, { stats: expected, ...destination }) {
   if (!captured.length) return;
   const result = await transactFavorites(undefined, async (current, roots) => {
@@ -525,6 +586,8 @@ module.exports = {
   stopFavoritesWatcher,
   captureTrashedImageFavorites,
   removeTrashedImages,
+  captureTrashedSetFavorites,
+  removeTrashedSetFavorites,
   rebindMovedImages,
   registerIpcHandlers
 };

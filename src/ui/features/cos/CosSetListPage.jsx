@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import useBreakpoint from '../../hooks/useBreakpoint';
@@ -8,7 +8,8 @@ import VirtualGrid from '../../components/VirtualGrid';
 import Menu from '../../components/Menu';
 import { StarIcon } from '../../icons';
 import PersonSyncStatus, { CharacterPinSyncStatus } from './PersonSyncStatus';
-import { listSets, showSetInFolder } from '../../data/cos';
+import { listSets, showSetInFolder, trashSet } from '../../data/cos';
+import { confirmAction } from '../../data/dialog';
 import { COS_PERSON_SET_TYPES, isCosPersonPage, normalizeCosPersonSetType } from '../../data/prefs';
 import { setCardItems, setFavoriteEntry } from './cardItems';
 import { buildCardEntityLinks, buildEntityMenuItems } from './entityLinks';
@@ -86,6 +87,34 @@ export default function CosSetListPage({
     noResults: searchQuery ? `没有找到「${searchQuery}」` : recentOnly ? '暂无添加记录' : '还没有套图'
   });
   const [revealError, setRevealError] = useState('');
+  const [trashNotice, setTrashNotice] = useState('');
+  const [trashing, setTrashing] = useState(false);
+  const trashInProgress = useRef(false);
+  const requestTrashSet = useCallback(async (card) => {
+    if (trashInProgress.current) return;
+    trashInProgress.current = true;
+    setTrashing(true);
+    setTrashNotice('');
+    const { id, locationId, displayName } = card.payload;
+    try {
+      if (!await confirmAction(
+        `将套图「${displayName || card.name}」移到废纸篓？以后不会自动补回，配对视频不动。`,
+        { confirmLabel: '移到废纸篓' }
+      )) return;
+      const result = await trashSet(id, locationId);
+      if (!result?.success) {
+        setTrashNotice(result?.error || '无法将套图移到废纸篓');
+        return;
+      }
+      reload(result);
+      setTrashNotice(result.warning || '套图已移到废纸篓');
+    } catch {
+      setTrashNotice('无法将套图移到废纸篓');
+    } finally {
+      trashInProgress.current = false;
+      setTrashing(false);
+    }
+  }, [reload]);
   const liked = personPage && people.isLiked(entity.id, entity.liked);
   const pinned = characterPage && characterPins.isPinned(entity.id);
   const coserName = viewKind === 'cosers' ? entity?.name : '';
@@ -100,6 +129,8 @@ export default function CosSetListPage({
   const { selectedKey, setColumns, scrollRequest } = useGridSelection({
     items: cards,
     scopeKey: JSON.stringify(options),
+    enabled: !menu && !library.dialog && !trashing,
+    onTrash: requestTrashSet,
     onOpen: (card) => openSet(card)
   });
 
@@ -184,6 +215,13 @@ export default function CosSetListPage({
           setRevealError('无法在 Finder 中显示');
         }
       }
+    });
+    result.push({
+      key: 'trash',
+      label: '移到废纸篓…',
+      danger: true,
+      disabled: trashing,
+      onSelect: () => requestTrashSet(card)
     });
     return result;
   })();
@@ -275,7 +313,7 @@ export default function CosSetListPage({
         ) : null}
       </div>
       {library.dialog}
-      <StatusBar>{favoriteNotice || revealError}</StatusBar>
+      <StatusBar>{trashNotice || favoriteNotice || revealError}</StatusBar>
       <Menu
         open={Boolean(menu)}
         point={menu?.point}

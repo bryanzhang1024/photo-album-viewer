@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { handleSelectionKey, useIgnoreSelectionKey } from '../../hooks/selectionKeys';
-import { adjacentSetStep, isPlainKey } from '../../hooks/interactionKeys';
+import { adjacentSetStep, isPlainKey, isTrashKey } from '../../hooks/interactionKeys';
 
 /** Keep keyboard selection independent of the click-to-open gesture and mounted rows. */
 export default function useGridSelection({
-  items = [], onOpen, onPreview, switchSet, onRandom, onNavigate, enabled = true, scopeKey
+  items = [], onOpen, onPreview, onTrash, switchSet, onRandom, onNavigate, enabled = true, scopeKey
 }) {
   const ignoreSelectionKey = useIgnoreSelectionKey();
   const [selectedKey, setSelectedKey] = useState('');
@@ -29,6 +29,14 @@ export default function useGridSelection({
     if (!enabled) return undefined;
     const onKey = (event) => {
       if (ignoreSelectionKey(event)) return;
+      if (onTrash && selectedKey && !event.repeat && isTrashKey(event)) {
+        const item = items[keys.indexOf(selectedKey)];
+        if (item) {
+          event.preventDefault();
+          onTrash(item);
+        }
+        return;
+      }
       const step = adjacentSetStep(event);
       if (step && switchSet) {
         event.preventDefault();
@@ -53,7 +61,7 @@ export default function useGridSelection({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, keys, columns, selectedKey, onOpen, onPreview, switchSet, onRandom, onNavigate, enabled]);
+  }, [items, keys, columns, selectedKey, onOpen, onPreview, onTrash, switchSet, onRandom, onNavigate, enabled, ignoreSelectionKey]);
 
   return { selectedKey, setSelectedKey, select, setColumns, scrollRequest };
 }

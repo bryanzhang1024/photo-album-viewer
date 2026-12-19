@@ -6,6 +6,7 @@ function registerCosLibraryIpcHandlers({
   service,
   dialog,
   shell,
+  favorites,
   thumbnailService,
   getDialogWindow = () => null,
   assertAllowedPath = () => true,
@@ -75,6 +76,12 @@ function registerCosLibraryIpcHandlers({
   )));
   ipcMain.handle(CHANNELS.COS_GET_SET_IMAGES, withService(async (_event, setId, options) => service.getSetImagesPage(setId, options)));
   ipcMain.handle(CHANNELS.COS_GET_SET, withService(async (_event, setId, options) => service.getSet(setId, options)));
+  ipcMain.handle(CHANNELS.COS_TRASH_SET, withService((_event, request) => (
+    service.trashSet(request?.setId, { locationId: request?.locationId }, {
+      trashItem: albumPath => shell.trashItem(albumPath),
+      favorites
+    })
+  )));
   ipcMain.handle(CHANNELS.COS_GET_MEDIA_THUMBNAIL, withService(async (event, mediaId, options) => {
     const imagePath = service.resolveMediaPath(mediaId);
     if (!imagePath) return null;

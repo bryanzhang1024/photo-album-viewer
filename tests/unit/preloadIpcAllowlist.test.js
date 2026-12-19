@@ -274,6 +274,15 @@ test.each(['on', 'once'])('preload %s hands listeners the complete payload but n
   }
 });
 
+test('whole-set trash is an invoke-only preload channel', () => {
+  const { api, ipcRenderer } = loadPreload();
+  const payload = { setId: 'CS-one', locationId: 'location:one' };
+  api.invoke(CHANNELS.COS_TRASH_SET, payload);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(CHANNELS.COS_TRASH_SET, payload);
+  expect(() => api.send(CHANNELS.COS_TRASH_SET, payload)).toThrow(/Blocked IPC/);
+  expect(() => api.on(CHANNELS.COS_TRASH_SET, () => {})).toThrow(/Blocked IPC/);
+});
+
 test('preload exposes the runtime platform as bootstrap data', () => {
   const { api } = loadPreload();
   expect(api.platform).toBe(process.platform);

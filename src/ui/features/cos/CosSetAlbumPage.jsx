@@ -75,6 +75,24 @@ export default function CosSetAlbumPage({
   const imageSnapshot = useRef(null);
   const randomPhotoRequest = useRef(null);
   const batchInProgress = useRef(false);
+  const trashedSet = useRef(null);
+  const showTrashed = useCallback(() => {
+    trashedSet.current = setId;
+    generationRef.current += 1;
+    manualRefreshRef.current = null;
+    reloadGeneration.current = null;
+    imageSnapshot.current = null;
+    loadingMoreRef.current = null;
+    setSet(null);
+    setImages([]);
+    setTotal(0);
+    setHasMore(false);
+    setLoading(false);
+    setViewerIndex(null);
+    setMenu(null);
+    setEntityMenu(null);
+    setError('套图已移到废纸篓');
+  }, [setId]);
 
   const fetchPage = useCallback((offset, limit = PAGE_SIZE, force = false, refreshIfMissing = true) => {
     const locationId = boundCopy.current?.setId === setId ? boundCopy.current.locationId : null;
@@ -105,6 +123,10 @@ export default function CosSetAlbumPage({
       if (offset) limit = prefix && !restarts ? PAGE_SIZE : requestedCount() - offset;
       page = await fetchPage(offset, limit, !offset && !restarts && force, refreshIfMissing);
       if (generationRef.current !== generation) return null;
+      if (page?.code === 'SET_TRASHED') {
+        showTrashed();
+        return null;
+      }
       if (page?.success === false) throw new Error(page.error || '套图目录当前不可用');
       if (offset && page?.snapshotRev !== snapshotRev) {
         // Never append an offset from an older snapshot. Read the entire needed prefix again.
@@ -128,7 +150,7 @@ export default function CosSetAlbumPage({
       total: page?.totalCount || 0,
       hasMore: Boolean(page?.hasMore && page.images?.length)
     };
-  }, [fetchPage, setId]);
+  }, [fetchPage, setId, showTrashed]);
 
   const applyImages = useCallback((snapshot) => {
     imageSnapshot.current = snapshot;
@@ -147,6 +169,7 @@ export default function CosSetAlbumPage({
     try {
       const snapshot = await readImages(generation, () => limit, { firstLimit: limit, force, refreshIfMissing });
       if (!snapshot || generationRef.current !== generation) return;
+      trashedSet.current = null;
       applyImages(snapshot);
       const record = snapshot.record ?? await getSet(setId, snapshot.locationId).catch(() => null);
       if (generationRef.current === generation) setSet(record);
@@ -180,9 +203,17 @@ export default function CosSetAlbumPage({
   }, [reloadImages, scrollMemory]);
 
   const refreshLimit = Math.max(initialLimit, images.length);
-  const onAutoRefresh = useCallback(() => {
-    if (manualRefreshRef.current === null) reloadImages(refreshLimit, false, false);
-  }, [reloadImages, refreshLimit]);
+  const onAutoRefresh = useCallback((update) => {
+    const copy = boundCopy.current;
+    if (update?.removedSetId === setId || (update?.trashed && copy?.setId === setId
+      && update.locationId === copy.locationId)) {
+      showTrashed();
+      return;
+    }
+    if (trashedSet.current !== setId && manualRefreshRef.current === null) {
+      reloadImages(refreshLimit, false, false);
+    }
+  }, [reloadImages, refreshLimit, setId, showTrashed]);
   const onManualRefresh = useCallback(() => {
     if (manualRefreshRef.current === null) reloadImages(refreshLimit, true);
   }, [reloadImages, refreshLimit]);
@@ -205,7 +236,14 @@ export default function CosSetAlbumPage({
     const offIndex = subscribe(CHANNELS.COS_LIBRARY_UPDATED, payload => {
       if (isCosIndexReady(payload)) reloadQueue();
     });
-    const offSet = subscribe(CHANNELS.COS_SET_UPDATED, reloadQueue);
+    const offSet = subscribe(CHANNELS.COS_SET_UPDATED, (update) => {
+      if (update?.removedSetId) {
+        setResolvedQueue(previous => previous?.key === queueKey ? {
+          ...previous, ids: previous.ids.filter(id => id !== update.removedSetId)
+        } : previous);
+      }
+      reloadQueue();
+    });
     return () => {
       request++;
       offIndex();

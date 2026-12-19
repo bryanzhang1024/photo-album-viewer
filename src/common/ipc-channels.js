@@ -54,6 +54,7 @@ module.exports = {
     COS_LIST_RANDOM_SET_IDS: 'cos-list-random-set-ids',
     COS_GET_SET: 'cos-get-set',
     COS_GET_SET_IMAGES: 'cos-get-set-images',
+    COS_TRASH_SET: 'cos-trash-set',
     COS_GET_MEDIA_THUMBNAIL: 'cos-get-media-thumbnail',
     COS_GET_MEDIA_PATH: 'cos-get-media-path',
     COS_SHOW_SET_IN_FOLDER: 'cos-show-set-in-folder',

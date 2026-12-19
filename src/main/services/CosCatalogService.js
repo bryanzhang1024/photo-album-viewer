@@ -378,6 +378,48 @@ class CosCatalogService {
     record.coverMediaId = location.media[0]?.id || null;
   }
 
+  removeSetLocation(setId, locationId) {
+    const record = this.sets.get(setId);
+    const location = record?.locations.find(copy => copy.locationId === locationId);
+    if (!location) return false;
+    if (this.setIdsByAlbumPath.get(location.albumPath) === setId) this.setIdsByAlbumPath.delete(location.albumPath);
+    for (const item of location.media) this.mediaPaths.delete(item.id);
+    record.locations = record.locations.filter(copy => copy !== location);
+    this.personGroupsCache = null;
+    this.clearSetListCache();
+    if (record.locations.length) {
+      this.selectLocation(record);
+      return true;
+    }
+
+    this.sets.delete(setId);
+    this.peopleBySet?.delete(setId);
+    this.firstIntakeDates?.delete(setId);
+    const removeFromMap = (map, key) => {
+      const ids = map.get(key);
+      ids?.delete(setId);
+      if (ids?.size === 0) map.delete(key);
+    };
+    for (const coser of record.cosers.length ? record.cosers : [UNKNOWN_COSER_ID]) {
+      removeFromMap(this.coserSets, coser);
+    }
+    for (const character of record.characters) {
+      removeFromMap(this.characterSets, character);
+      const looks = this.characterLookSets.get(character);
+      if (looks) {
+        for (const lookId of this.lookIdsForRecord(record)) removeFromMap(looks, lookId);
+        if (!looks.size) this.characterLookSets.delete(character);
+      }
+      this.characterAliases.delete(character);
+      for (const id of this.characterSets.get(character) || []) {
+        for (const alias of this.sets.get(id)?.characterAliases?.[character] || []) {
+          this.addToSetMap(this.characterAliases, character, alias);
+        }
+      }
+    }
+    return true;
+  }
+
   getLocation(setId, locationId) {
     const record = this.sets.get(setId);
     return record?.locations.find(location => location.locationId === (locationId || record.locationId));
@@ -953,6 +995,7 @@ class CosCatalogService {
 
 module.exports = {
   CosCatalogService,
+  makeLocationId,
   MIXED_LOOK_ID,
   UNSPECIFIED_LOOK_ID,
   UNKNOWN_COSER_ID,

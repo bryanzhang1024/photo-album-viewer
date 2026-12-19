@@ -34,8 +34,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
   const parentMemory = useContext(ScrollMemoryContext);
   const scrollMemory = memoryOverride === undefined ? parentMemory : memoryOverride;
   const [metadata, setMetadata] = useState(null);
-  const [items, setItems] = useState([]);
-  const [total, setTotal] = useState(0);
+  const [{ items, total }, setPage] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
@@ -55,8 +54,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
     if (!sameScope) {
       displayed.current = null;
       setMetadata(null);
-      setItems([]);
-      setTotal(0);
+      setPage({ items: [], total: 0 });
     }
     setLoading(true);
     setError('');
@@ -78,8 +76,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
       session.total = result.total;
       displayed.current = { fetcher, key, memory: scrollMemory, count: session.offset };
       setMetadata(result.metadata);
-      setItems(result.items);
-      setTotal(session.total);
+      setPage({ items: result.items, total: session.total });
     })
       .catch((reason) => {
         if (sessionRef.current === session) setError(reason?.message || '加载失败');
@@ -92,8 +89,16 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
     };
   }, [fetcher, key, tick, scrollMemory]);
 
-  const reload = useCallback(() => {
+  const reload = useCallback((update) => {
+    const removedSetId = update?.removedSetId;
     sessionRef.current = null;
+    // Remove the visible card immediately, then re-read the same loaded prefix.
+    if (removedSetId) {
+      setPage(previous => {
+        const items = previous.items.filter(item => item.id !== removedSetId);
+        return items.length === previous.items.length ? previous : { items, total: Math.max(0, previous.total - 1) };
+      });
+    }
     setTick(value => value + 1);
   }, []);
 
@@ -118,8 +123,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
           session.total = prefix.total;
           displayed.current.count = session.offset;
           setMetadata(prefix.metadata);
-          setItems(prefix.items);
-          setTotal(session.total);
+          setPage({ items: prefix.items, total: session.total });
           return;
         }
         const page = result.items || [];
@@ -127,8 +131,7 @@ export default function useCosPagedList(fetcher, options, memoryOverride) {
         displayed.current.count = session.offset;
         session.total = page.length ? (result.total || 0) : session.offset;
         setMetadata(result);
-        setItems(previous => [...previous, ...page]);
-        setTotal(session.total);
+        setPage(previous => ({ items: [...previous.items, ...page], total: session.total }));
       })
       .catch((reason) => { if (sessionRef.current === session) setError(reason?.message || '加载失败'); })
       .finally(() => {
