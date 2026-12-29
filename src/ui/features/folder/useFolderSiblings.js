@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getDirectoryLevel, toChildFolderItems } from '../../data/directory';
-import { compareFolders } from '../../data/folderSort';
+import { useFavoritesSnapshot } from '../../data/favorites';
+import { compareFolders, sortWithPinnedFolders } from '../../data/folderSort';
 import { getFolderSort } from '../../data/prefs';
+import useSettings from '../../hooks/useSettings';
 
 const EMPTY_PATHS = [];
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -9,6 +11,9 @@ const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 /** Sibling order comes from the parent snapshot, never from the history entry. */
 export default function useFolderSiblings(source, relativePath, refreshGeneration, refreshPending) {
   const { sourceId, rootPath } = source;
+  const { pinFavoriteFolders } = useSettings();
+  const { lookup } = useFavoritesSnapshot();
+  const pinnedFolderPaths = pinFavoriteFolders ? lookup.folderPaths : undefined;
   const request = useMemo(() => (
     relativePath && !refreshPending ? { sourceId, rootPath, parentPath: parentOf(relativePath) } : null
   ), [sourceId, rootPath, relativePath, refreshGeneration, refreshPending]);
@@ -21,8 +26,7 @@ export default function useFolderSiblings(source, relativePath, refreshGeneratio
       .then(snapshot => {
         if (!active) return;
         const sort = getFolderSort(request.sourceId, request.parentPath);
-        const paths = toChildFolderItems(snapshot).sort(compareFolders(sort)).map(item => item.relativePath);
-        setResolved({ request, paths });
+        setResolved({ request, sort, items: toChildFolderItems(snapshot) });
       })
       .catch(() => {
         // An unreadable parent leaves sibling navigation unavailable.
@@ -30,6 +34,10 @@ export default function useFolderSiblings(source, relativePath, refreshGeneratio
     return () => { active = false; };
   }, [request]);
 
-  const paths = request && resolved?.request === request ? resolved.paths : EMPTY_PATHS;
+  const paths = useMemo(() => {
+    if (!request || resolved?.request !== request) return EMPTY_PATHS;
+    return sortWithPinnedFolders(resolved.items, compareFolders(resolved.sort), rootPath, pinnedFolderPaths)
+      .map(item => item.relativePath);
+  }, [request, resolved, rootPath, pinnedFolderPaths]);
   return { paths, index: paths.indexOf(relativePath) };
 }

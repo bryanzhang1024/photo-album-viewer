@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 
 import App from '../../src/ui/App';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
+import { applyFavorites } from '../../src/ui/data/favorites';
 import { setFolderSort } from '../../src/ui/data/prefs';
+import { saveSettings } from '../../src/ui/data/settings';
 
 const source = { sourceId: 'src', rootPath: '/fixture', label: '照片来源' };
 const parent = 'weibo';
@@ -30,7 +32,7 @@ function level(children = [], paths = []) {
   };
 }
 
-function install() {
+function install(favorites = { folders: [], albums: [], images: [] }) {
   const levels = new Map([
     ['', level([child(parent, 0, 4, 4), child('other', 0, 0, 1)])],
     [parent, level([child(empty, 0, 0, 1), child(album, 2, 0, 3), child(mixed, 1, 1, 2), child(archive, 0, 1, 4)])],
@@ -48,7 +50,7 @@ function install() {
       return { ok: Boolean(data), data };
     }
     if (channel === 'list-directory-files-v1') return { success: true, files: [] };
-    if (channel === 'load-favorites') return { folders: [], albums: [], images: [] };
+    if (channel === 'load-favorites') return favorites;
     return { ok: true, data: {} };
   });
   window.electronAPI = {
@@ -78,6 +80,36 @@ function current(path) {
 }
 
 beforeEach(() => localStorage.clear());
+
+test('翻套顺序跟随父目录的红心置顶设置和收藏变化', async () => {
+  const favorites = { folders: [{ path: `${source.rootPath}/${empty}` }], albums: [], images: [] };
+  const { reads } = install(favorites);
+  setFolderSort(source.sourceId, parent, { field: 'mtimeMs', direction: 'desc' });
+  const { container } = startAt(parent);
+  const names = () => Array.from(container.querySelectorAll('.grid-card-name'), el => el.textContent);
+  await waitFor(() => expect(names()).toEqual(['空目录', '归档', '相簿', '混合']));
+
+  fireEvent.click(screen.getByText('空目录'));
+  await screen.findByText('1 / 4');
+  expect(previous()).toBeDisabled();
+  const parentReads = reads().filter(path => path === parent).length;
+
+  act(() => applyFavorites({ ...favorites, folders: [] }));
+  expect(at('4 / 4')).toBeVisible();
+  act(() => applyFavorites(favorites));
+  expect(at('1 / 4')).toBeVisible();
+
+  act(() => saveSettings({ pinFavoriteFolders: false }));
+  expect(at('4 / 4')).toBeVisible();
+  expect(next()).toBeDisabled();
+  expect(reads().filter(path => path === parent)).toHaveLength(parentReads);
+  fireEvent.click(previous());
+  await screen.findByText('cover.jpg');
+  current(mixed);
+
+  key('ArrowUp', { metaKey: true });
+  await waitFor(() => expect(names()).toEqual(['归档', '相簿', '混合', '空目录']));
+});
 
 test('按父级保存的排序从纯照片切到归档再切回，并可继续切到混合和空目录', async () => {
   const { invoke, reads, command } = install();

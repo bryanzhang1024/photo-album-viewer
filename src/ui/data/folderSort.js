@@ -1,4 +1,5 @@
 import { fileKindLabel } from './files';
+import { albumImageAbsolutePath } from './album';
 
 export function compareWith(key, direction) {
   const sign = direction === 'desc' ? -1 : 1;
@@ -20,4 +21,20 @@ export function compareWith(key, direction) {
 export function compareFolders({ field, direction }) {
   const folderField = ['name', 'imageCount', 'childCount', 'mtimeMs'].includes(field) ? field : 'name';
   return compareWith(folderField, direction);
+}
+
+/** Keep the favorite bucket first, independent of the comparator's direction. */
+export function sortWithPinnedFolders(items, compare, rootPath, pinnedFolderPaths) {
+  if (!pinnedFolderPaths?.size) return [...items].sort(compare);
+
+  const pinned = [];
+  const rest = [];
+  for (const item of items) {
+    if (item.kind === 'folder' && pinnedFolderPaths.has(albumImageAbsolutePath(rootPath, item.relativePath))) {
+      pinned.push(item);
+    } else {
+      rest.push(item);
+    }
+  }
+  return [...pinned.sort(compare), ...rest.sort(compare)];
 }

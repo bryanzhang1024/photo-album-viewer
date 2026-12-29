@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   defaultDualPageViewer: false,
   theme: 'auto',
   homeSortGrouping: 'grouped',
+  pinFavoriteFolders: true,
   folderCoverMode: 'auto',
   defaultViewMode: 'grid'
 };

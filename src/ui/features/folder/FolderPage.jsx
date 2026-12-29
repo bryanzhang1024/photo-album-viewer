@@ -30,7 +30,7 @@ import { startImageDrag } from '../../data/ipc';
 import { PaneImageMoveContext } from '../../hooks/usePaneImageMove';
 import useFolderWatch from './useFolderWatch';
 import { imageTrashTarget, openExternal, revealInFinder, trashBatchMessage, trashImage } from '../../data/files';
-import { compareFolders, compareWith } from '../../data/folderSort';
+import { compareFolders, compareWith, sortWithPinnedFolders } from '../../data/folderSort';
 import {
   DENSITY_LEVELS as DENSITIES,
   getFolderSort, setFolderSort, defaultSortDirection, getFolderDensity, setFolderDensity
@@ -104,9 +104,11 @@ export default function FolderPage({
     setFitMode(window.localStorage.getItem(fitKey) === '1');
   }, [fitKey]);
   const { lookup: favoritesLookup } = useFavoritesSnapshot();
+  const pinnedFolderPaths = settings.pinFavoriteFolders ? favoritesLookup.folderPaths : undefined;
+  const { rootPath } = source;
   const [menu, setMenu] = useState(null);
 
-  // 排序：文件夹层与照片层各用自己可用的字段；文件夹始终置顶；缺失值排最后。
+  // 文件夹层与照片层各用自己可用的字段；缺失值在各组内排最后。
   const sorted = useMemo(() => {
     const { field, direction } = sortState;
     const imageField = ['name', 'size', 'mtimeMs'].includes(field) ? field : 'name';
@@ -114,12 +116,14 @@ export default function FolderPage({
     // 「混合」分组：只有名称/日期这类两层都有的字段才允许文件夹与图片混排；
     // 按张数/大小排序时仍保持文件夹在前，否则拿两种单位互相比较没有意义。
     if (settings.homeSortGrouping === 'mixed' && (field === 'name' || field === 'mtimeMs')) {
-      return [...items].sort(compareWith(field, direction));
+      return sortWithPinnedFolders(items, compareWith(field, direction), rootPath, pinnedFolderPaths);
     }
-    const folders = items.filter((item) => item.kind === 'folder').sort(compareFolders(sortState));
+    const folders = sortWithPinnedFolders(
+      items.filter((item) => item.kind === 'folder'), compareFolders(sortState), rootPath, pinnedFolderPaths
+    );
     const images = items.filter((item) => item.kind === 'image').sort(compareWith(imageField, direction));
     return [...folders, ...images];
-  }, [items, sortState, settings.homeSortGrouping]);
+  }, [items, sortState, settings.homeSortGrouping, rootPath, pinnedFolderPaths]);
 
   const filtered = useMemo(() => {
     return sorted.filter((item) => !deletedKeys.has(item.key)

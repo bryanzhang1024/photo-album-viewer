@@ -1,10 +1,12 @@
 import { mockConfirmDialog } from '../helpers/confirmDialogMock';
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 import GridCard from '../../src/ui/features/folder/GridCard';
+import { setFolderSort } from '../../src/ui/data/prefs';
+import { saveSettings } from '../../src/ui/data/settings';
 
 const SOURCE = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
 
@@ -39,7 +41,10 @@ function installMock({ data = snapshot(), files = [], favorites = { folders: [],
       if (channel === 'get-directory-level-v1') return { ok: true, data };
       if (channel === 'list-directory-files-v1') return { success: true, files };
       if (channel === 'load-favorites') return JSON.parse(JSON.stringify(favorites));
-      if (channel === 'save-favorites') return { success: true };
+      if (channel === 'save-favorites') {
+        favorites = payload;
+        return { success: true, data: favorites };
+      }
       if (channel === 'copy-images-to-clipboard') return { success: true, count: payload.length };
       if (channel === 'trash-image') return { success: true };
       if (channel === 'show-in-folder') return { success: true };
@@ -157,6 +162,61 @@ describe('文件夹页 · 收藏入口', () => {
 
 describe('文件夹页 · 排序', () => {
   beforeEach(() => window.localStorage.clear());
+
+  const listNames = container => Array.from(
+    container.querySelectorAll('.folder-row .c-name span'), el => el.textContent
+  );
+
+  test.each([
+    ['name', 'asc', ['B', 'D', 'A', 'C']],
+    ['name', 'desc', ['D', 'B', 'C', 'A']],
+    ['imageCount', 'asc', ['D', 'B', 'C', 'A']],
+    ['imageCount', 'desc', ['B', 'D', 'A', 'C']],
+    ['childCount', 'asc', ['B', 'D', 'A', 'C']],
+    ['childCount', 'desc', ['D', 'B', 'C', 'A']],
+    ['mtimeMs', 'asc', ['B', 'D', 'A', 'C']],
+    ['mtimeMs', 'desc', ['D', 'B', 'C', 'A']]
+  ])('分组按 %s %s 排序时，两个文件夹分组各自排序、图片最后', async (field, direction, expected) => {
+    const data = snapshot({ folders: ['A', 'B', 'C', 'D'], images: ['0.jpg'] });
+    data.children.forEach((child, index) => {
+      child.facts = { directMediaCount: 40 - index * 10, childDirectoryCount: index + 1 };
+    });
+    installMock({ data, favorites: { folders: [{ path: '/A/B' }], albums: [{ path: '/A/D' }] } });
+    setFolderSort(SOURCE.sourceId, '', { field, direction });
+    const { container } = renderPage({ viewMode: 'list' });
+    await waitFor(() => expect(listNames(container)).toEqual([...expected, '0.jpg']));
+  });
+
+  test.each([
+    ['name', 'asc', 'Z.jpg', ['B', 'D', '0.jpg', 'A', 'Z.jpg'], ['0.jpg', 'A', 'B', 'D', 'Z.jpg']],
+    ['mtimeMs', 'desc', '0.jpg', ['D', 'B', 'Z.jpg', '0.jpg', 'A'], ['Z.jpg', '0.jpg', 'D', 'B', 'A']]
+  ])('混排按 %s %s 时只置顶红心文件夹，关闭后恢复混排', async (field, direction, likedImage, pinned, normal) => {
+    installMock({
+      data: snapshot({ folders: ['A', 'B', 'D'], images: ['0.jpg', 'Z.jpg'] }),
+      favorites: { folders: [{ path: '/A/B' }, { path: '/A/D' }], images: [{ path: `/A/${likedImage}` }] }
+    });
+    saveSettings({ homeSortGrouping: 'mixed' });
+    setFolderSort(SOURCE.sourceId, '', { field, direction });
+    const { container } = renderPage({ viewMode: 'list' });
+    await waitFor(() => expect(listNames(container)).toEqual(pinned));
+    expect(within(screen.getByText(likedImage).closest('.folder-row'))
+      .getByRole('button', { name: '取消收藏' })).toBeInTheDocument();
+
+    await act(async () => saveSettings({ pinFavoriteFolders: false }));
+    expect(listNames(container)).toEqual(normal);
+  });
+
+  test('网格点击文件夹红心后立即重排，取消后恢复', async () => {
+    installMock({ data: snapshot({ folders: ['A', 'B'] }) });
+    const { container } = renderPage();
+    const names = () => Array.from(container.querySelectorAll('.grid-card-name'), el => el.textContent);
+    const folder = within((await screen.findByText('B')).closest('article'));
+    expect(names()).toEqual(['A', 'B']);
+    await userEvent.click(folder.getByRole('button', { name: '收藏' }));
+    await waitFor(() => expect(names()).toEqual(['B', 'A']));
+    await userEvent.click(folder.getByRole('button', { name: '取消收藏' }));
+    await waitFor(() => expect(names()).toEqual(['A', 'B']));
+  });
 
   test('点列头切换排序与升降序', async () => {
     installMock({ data: snapshot({ folders: ['少的三张', '多的九张'] }) });
