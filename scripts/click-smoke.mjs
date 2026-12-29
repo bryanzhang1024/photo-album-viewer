@@ -166,7 +166,7 @@ const STEPS = [
     }
   },
   {
-    name: '侧栏自动收起与悬停浮出：预留 52px，不移动浏览区，Esc 不退目录',
+    name: '侧栏悬停浮出：移出收回 52px，不移动浏览区，Esc 不退目录',
     run: async (page) => {
       const move = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       const measure = () => page.evaluate(`(() => {
@@ -201,11 +201,22 @@ const STEPS = [
           && overlay.rail === 52 && JSON.stringify(overlay.layout) === JSON.stringify(before.layout),
         '浮层改动了浏览区布局，或图标条尺寸不正确', { before, overlay });
 
+        await move(overlay.sidebar + 40, before.y);
+        await sleep(150);
+        const afterLeave = await measure();
+        assert(afterLeave.sidebar === 52 && afterLeave.rail === 52
+          && JSON.stringify(afterLeave.layout) === JSON.stringify(before.layout),
+        '鼠标移出侧栏后没有收回 52px 图标条，或浏览区布局发生了变化', { before, overlay, afterLeave });
+
+        await move(24, before.y);
+        await sleep(150);
+        const reopened = await measure();
+        assert(reopened.sidebar === 248, '鼠标移回图标条后没有重新展开浮层', { reopened });
         await page.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
         await sleep(100);
         const after = await measure();
         assert(after.sidebar === 52 && after.path === before.path, 'Esc 关闭浮层时误退了目录', { before, after });
-        return { before, overlay, after };
+        return { before, overlay, afterLeave, after };
       } finally {
         await move(800, 130);
         if (toggledAutoHide) {

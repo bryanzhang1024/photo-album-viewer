@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import App from '../../src/ui/App';
 import CHANNELS from '../../src/common/ipc-channels';
 import { useWideSidebar } from '../helpers/sidebarLibrary';
@@ -224,7 +225,73 @@ test('dragging can reorder either group but cannot move a tab across groups', as
   expect(names()).toEqual(['我的收藏', '002-画师', 'Downloads', '文件夹']);
 });
 
-test('rail floats on hover, focus and click, survives menus and drag, and consumes Esc before directory up', async () => {
+test('hovering opens the rail and leaving it closes the overlay', async () => {
+  localStorage.setItem('pav.sidebar.autoHide.v1', 'true');
+  setup();
+  const rail = sidebar();
+  await ordinary().findByRole('tab', { name: '文件夹' });
+  fireEvent.mouseEnter(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'true');
+  fireEvent.mouseLeave(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'false');
+});
+
+test('pointer selection and passive focus restoration do not hold the overlay open', async () => {
+  localStorage.setItem('pav.sidebar.autoHide.v1', 'true');
+  setup({ tabs: [tab(roots), tab(onCollection)] });
+  const rail = sidebar();
+  const otherTab = await ordinary().findByTitle(collectionPath);
+  fireEvent.mouseEnter(rail);
+  await userEvent.click(otherTab);
+  expect(activeTab()).toBe(otherTab);
+  fireEvent.mouseLeave(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'false');
+  fireEvent.mouseEnter(rail);
+  act(() => { otherTab.blur(); otherTab.focus(); });
+  fireEvent.mouseLeave(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'false');
+  act(() => { otherTab.blur(); otherTab.focus(); });
+  expect(rail).toHaveAttribute('data-overlay', 'false');
+});
+
+test.each([
+  ['pointer movement beyond the sidebar', rail => {
+    jest.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 248, top: 40, bottom: 800 });
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 150, clientY: 100 }));
+    expect(rail).toHaveAttribute('data-overlay', 'true');
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 250, clientY: 100 }));
+  }],
+  ['pointer leaving the window', () => fireEvent.mouseLeave(document)],
+  ['window losing focus', () => fireEvent.blur(window)]
+])('the hover overlay closes on %s without a sidebar mouseleave', async (_reason, leave) => {
+  localStorage.setItem('pav.sidebar.autoHide.v1', 'true');
+  setup();
+  const rail = sidebar();
+  await ordinary().findByRole('tab', { name: '文件夹' });
+  fireEvent.mouseEnter(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'true');
+  leave(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'false');
+});
+
+test('the sidebar menu restores focus without trapping the mouse-driven overlay', async () => {
+  localStorage.setItem('pav.sidebar.autoHide.v1', 'true');
+  setup({ tabs: [pinned(onCollection)] });
+  const anchor = await pins().findByTitle(collectionPath);
+  const rail = sidebar();
+  fireEvent.mouseEnter(rail);
+  act(() => anchor.focus());
+  fireEvent.contextMenu(anchor);
+  expect(screen.getByRole('menu')).toContainElement(document.activeElement);
+  escape();
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(anchor).toHaveFocus();
+  expect(rail).toHaveAttribute('data-overlay', 'true');
+  fireEvent.mouseLeave(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'false');
+});
+
+test('rail preserves layout, survives menus and drag, and consumes Esc before directory up', async () => {
   const { container } = setup({ tabs: [pinned(onCollection)] });
   await pins().findByTitle(collectionPath);
   const rail = sidebar();
@@ -236,23 +303,32 @@ test('rail floats on hover, focus and click, survives menus and drag, and consum
   fireEvent.mouseEnter(rail);
   expect(rail).toHaveAttribute('data-overlay', 'true');
   fireEvent.contextMenu(activeTab());
-  fireEvent.mouseLeave(rail);
+  fireEvent.mouseLeave(document);
   expect(rail).toHaveAttribute('data-overlay', 'true');
   escape(); // menu is the top layer
   expect(activeTab()).toHaveAttribute('title', collectionPath);
   expect(screen.queryByRole('menu')).toBeNull();
+  expect(rail).toHaveAttribute('data-overlay', 'false');
 
   fireEvent.mouseEnter(rail);
   fireEvent.dragStart(pins().getByTitle(collectionPath), { dataTransfer: { setData: jest.fn() } });
-  fireEvent.mouseLeave(rail);
+  fireEvent.blur(window);
   expect(rail).toHaveAttribute('data-overlay', 'true');
   fireEvent.dragEnd(rail);
   expect(rail).toHaveAttribute('data-overlay', 'false');
 
-  act(() => activeTab().focus());
+  const user = userEvent.setup();
+  const toolbar = screen.getByRole('banner');
+  const toolbarControls = toolbar.querySelectorAll('button:not(:disabled), input:not(:disabled)');
+  act(() => toolbarControls[toolbarControls.length - 1].focus());
+  await user.tab();
+  expect(rail).toContainElement(document.activeElement);
+  expect(rail).toHaveAttribute('data-overlay', 'true');
+  fireEvent(window, new MouseEvent('pointermove', { clientX: 300, clientY: 100 }));
   expect(rail).toHaveAttribute('data-overlay', 'true');
   escape();
   expect(rail).toHaveAttribute('data-overlay', 'false');
+  expect(screen.getByRole('button', { name: '固定展开侧栏' })).toHaveFocus();
   expect(activeTab()).toHaveAttribute('title', collectionPath);
   expect(container.querySelector('.browse-panes')).toBe(main);
   expect(main).toHaveAttribute('data-direction', direction);
@@ -270,7 +346,15 @@ test('narrow overlay never writes the wide-window preference; legacy tab shortcu
   resize(1099);
   const toggle = await screen.findByRole('button', { name: '展开侧栏浮层' });
   fireEvent.click(toggle);
-  expect(sidebar()).toHaveAttribute('data-overlay', 'true');
+  const rail = sidebar();
+  expect(rail).toHaveAttribute('data-overlay', 'true');
+  jest.spyOn(rail, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 248, top: 40, bottom: 800 });
+  fireEvent(window, new MouseEvent('pointermove', { clientX: 110, clientY: 30 }));
+  expect(rail).toHaveAttribute('data-overlay', 'true');
+  fireEvent.mouseEnter(rail);
+  fireEvent.click(activeTab());
+  fireEvent.mouseLeave(rail);
+  expect(rail).toHaveAttribute('data-overlay', 'false');
   expect(localStorage.getItem('pav.sidebar.autoHide.v1')).toBeNull();
   resize(1100);
   await waitFor(() => expect(sidebar()).toHaveAttribute('data-rail', 'false'));
