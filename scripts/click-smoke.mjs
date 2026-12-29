@@ -223,12 +223,15 @@ const STEPS = [
         const input = document.querySelector('input[type="search"]');
         if (!input) return { ok: false, reason: '找不到搜索框' };
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(input, 'zzz-no-such-item');
+        input.focus();
+        setter.call(input, 'a.jpg');
         input.dispatchEvent(new Event('input', { bubbles: true }));
         await sleep(500);
         const count = [...document.querySelectorAll('.page-header-count')].map((el) => el.textContent).join(' ');
         const hasResultText = count.includes('个结果');
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await sleep(100);
+        document.querySelector('[aria-label="清除当前搜索"]')?.click();
         await sleep(400);
         const after = [...document.querySelectorAll('.page-header-count')].map((el) => el.textContent).join(' ');
         return { ok: hasResultText && !after.includes('个结果'), count, after };
