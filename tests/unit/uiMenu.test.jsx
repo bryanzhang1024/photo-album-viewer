@@ -3,6 +3,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
+import { openSidebarLibrary, useWideSidebar } from '../helpers/sidebarLibrary';
+
+useWideSidebar();
 import Menu from '../../src/ui/components/Menu';
 
 const SOURCE = { sourceId: 'src_11111111-1111-4111-8111-111111111111', label: 'A-库', rootPath: '/A' };
@@ -69,6 +72,7 @@ describe('菜单命令 → 渲染层行为', () => {
 
   test('目录页通过统一开窗通道发送当前目录目标', async () => {
     render(<App />);
+    openSidebarLibrary();
     const sidebar = within(screen.getByLabelText('侧栏'));
     await userEvent.click((await sidebar.findByText('A-库')).closest('button'));
 
@@ -87,6 +91,7 @@ describe('菜单命令 → 渲染层行为', () => {
 
   test('收藏页通过统一开窗通道请求空白窗口', async () => {
     render(<App />);
+    openSidebarLibrary();
     await userEvent.click(within(screen.getByLabelText('侧栏')).getByRole('button', { name: '我的收藏' }));
     expect(screen.getByRole('tab', { name: '我的收藏' })).toBeInTheDocument();
 
@@ -116,6 +121,7 @@ describe('菜单命令 → 渲染层行为', () => {
         : invoke(channel)
     ));
     const { container } = render(<App />);
+    openSidebarLibrary();
     await userEvent.click(within(screen.getByLabelText('侧栏')).getByRole('button', { name: '我的收藏' }));
     await screen.findByText('收藏的目录');
     const toolbar = within(screen.getByRole('banner', { name: '窗口工具栏' }));
@@ -142,6 +148,7 @@ describe('菜单命令 → 渲染层行为', () => {
 
   test('⌘1 网格 / ⌘2 列表 切换当前文件夹视图', async () => {
     const { container } = render(<App />);
+    openSidebarLibrary();
     const sidebar = within(screen.getByLabelText('侧栏'));
     await sidebar.findByText('A-库');
     await userEvent.click(sidebar.getByText('A-库').closest('button'));
@@ -156,6 +163,7 @@ describe('菜单命令 → 渲染层行为', () => {
 
   test('聚焦搜索与打开设置', async () => {
     render(<App />);
+    openSidebarLibrary();
     const sidebar = within(screen.getByLabelText('侧栏'));
     await sidebar.findByText('A-库');
     await userEvent.click(sidebar.getByText('A-库').closest('button'));
@@ -169,6 +177,7 @@ describe('菜单命令 → 渲染层行为', () => {
 
   test('刷新命令会让当前文件夹重新扫描', async () => {
     render(<App />);
+    openSidebarLibrary();
     const sidebar = within(screen.getByLabelText('侧栏'));
     await sidebar.findByText('A-库');
     await userEvent.click(sidebar.getByText('A-库').closest('button'));
@@ -244,6 +253,7 @@ test('实时发布当前页、选择与非查看器模态框的菜单状态', as
   window.localStorage.clear();
   installMock();
   render(<App />);
+  openSidebarLibrary();
   const snapshot = () => window.electronAPI.invoke.mock.calls.filter(([channel]) => channel === 'update-app-menu').at(-1)?.[1];
   expect(snapshot()).toMatchObject({ kind: 'roots', up: false, back: false, copyPath: false });
   await userEvent.click((await screen.findByText('A-库')).closest('button'));
@@ -289,6 +299,7 @@ test('普通文件夹响应 paste / move-paste 菜单命令，搜索框聚焦时
   });
 
   render(<App />);
+  openSidebarLibrary();
   const sidebar = within(screen.getByLabelText('侧栏'));
   await userEvent.click((await sidebar.findByText('A-库')).closest('button'));
   await screen.findByLabelText('文件网格');

@@ -42,11 +42,10 @@
   /* 尺寸 */
   --toolbar-height: 46px;
   --traffic-light-space: 78px;
-  --tabbar-height: 30px;
   --header-height: 56px;
   --statusbar-height: 24px;
-  --sidebar-width: 216px;
-  --sidebar-width-wide: 240px;
+  --sidebar-width: 248px;
+  --sidebar-rail-width: 52px;
   --content-pad-x: 22px;
   --content-pad-y: 16px;
   --grid-gap-x: 14px;

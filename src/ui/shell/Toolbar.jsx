@@ -7,6 +7,8 @@ import { SidebarIcon, ChevronLeftIcon, ChevronRightIcon, RefreshIcon, SplitPaneI
  */
 export default function Toolbar({
   sidebarCollapsed,
+  sidebarToggleLabel,
+  sidebarToggleRef,
   onToggleSidebar,
   onBack,
   onForward,
@@ -44,7 +46,9 @@ export default function Toolbar({
       <button
         className="icon-button"
         type="button"
-        aria-label={sidebarCollapsed ? '显示侧栏' : '隐藏侧栏'}
+        ref={sidebarToggleRef}
+        aria-label={sidebarToggleLabel || (sidebarCollapsed ? '显示侧栏' : '隐藏侧栏')}
+        title={sidebarToggleLabel}
         aria-pressed={!sidebarCollapsed}
         onClick={onToggleSidebar}
       >

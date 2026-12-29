@@ -2,6 +2,9 @@ import React from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../../src/ui/App';
+import { openSidebarLibrary, useWideSidebar } from '../helpers/sidebarLibrary';
+
+useWideSidebar();
 import { listRecentLocations, recordLocation } from '../../src/ui/data/recentLocations';
 
 const source = { sourceId: 'source', label: '测试相册', rootPath: '/photos' };
@@ -32,6 +35,7 @@ test('仅在目标文件夹读取成功后更新接着看，失败和已经离�
   });
   window.electronAPI = { invoke, platform: 'darwin' };
   render(<App />);
+  openSidebarLibrary();
   const sidebar = within(screen.getByLabelText('侧栏'));
   const sourceButton = await sidebar.findByRole('button', { name: '测试相册' });
   await screen.findByText('last-album');

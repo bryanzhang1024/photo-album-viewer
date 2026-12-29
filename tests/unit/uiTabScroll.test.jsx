@@ -1,6 +1,8 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from '../../src/ui/App';
+import { openSidebarLibrary } from '../helpers/sidebarLibrary';
+
 
 const SOURCE = { sourceId: 'scroll-source', label: '滚动测试', rootPath: '/scroll-fixture' };
 const folder = (relativePath = '') => ({ kind: 'folder', sourceId: SOURCE.sourceId, relativePath });
@@ -275,7 +277,7 @@ test('退出重启保留搜索与位置，并删除已关闭标签的存档', as
   render(<App />); await ready();
   expect(screen.getByRole('searchbox')).toHaveValue('.jpg');
   await waitFor(() => expect(viewport().scrollTop).toBe(1500));
-  fireEvent.click(screen.getAllByRole('tab')[1].querySelector('button'));
+  fireEvent.click(screen.getAllByRole('tab')[1].closest('.tab-row').querySelector('.tab-close'));
   fireEvent(window, new Event('beforeunload'));
   expect(JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs).toHaveLength(1);
 });
@@ -587,6 +589,8 @@ test('没有结果的连续搜索不生成空滚动记录，截断历史清除�
     await enterSearch(`no-results-${i}`);
     await screen.findByText(/没有找到/);
   }
+  fireEvent.mouseEnter(screen.getByLabelText('侧栏'));
+  openSidebarLibrary();
   fireEvent.click(screen.getByRole('button', { name: '我的收藏' }));
   fireEvent(window, new Event('beforeunload'));
   const { browsing } = JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0];

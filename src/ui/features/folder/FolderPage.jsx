@@ -66,6 +66,7 @@ export default function FolderPage({
   searchQuery = '',
   onSearchChange,
   onOpenInNewTab,
+  folderPinMenuItem,
   onOpenInNewWindow,
   selectionScope = '',
   watchPaneId = 'first'
@@ -567,6 +568,8 @@ export default function FolderPage({
       } }
     ];
     if (item.kind === 'folder') {
+      const pin = folderPinMenuItem?.({ kind: 'folder', sourceId: source.sourceId, relativePath: item.relativePath });
+      if (pin) items.push(pin);
       items.push(
         {
           key: 'new-tab',

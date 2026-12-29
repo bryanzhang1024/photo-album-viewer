@@ -8,6 +8,7 @@ const FileSystemService = require('./services/FileSystemService');
 const DirectorySnapshotService = require('./services/DirectorySnapshotService');
 const ThumbnailService = require('./services/ThumbnailService');
 const FavoritesService = require('./services/FavoritesService');
+const { PinnedEntriesService } = require('./services/PinnedEntriesService');
 const { createThumbnailLeases } = require('./services/ThumbnailLeases');
 const { readFavoriteCosSetId, sameFileSnapshot } = require('./services/FavoriteIdentity');
 const { findUniqueLongestSourceRoot, getPortableRelativePath, resolvePortableRelativePath } = require('../common/path-codec');
@@ -71,6 +72,34 @@ function getDialogWindow(event) {
 
 const sourceRootService = createSourceRootService({
   registryPath: path.join(app.getPath('userData'), 'library-sources-v3.json')
+});
+
+const pinnedEntries = new PinnedEntriesService({
+  filePath: path.join(app.getPath('userData'), 'pinned-entries.json'),
+  sourceRoots: sourceRootService,
+  publish: (snapshot) => {
+    for (const window of windows) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(CHANNELS.PINNED_ENTRIES_UPDATED, snapshot);
+      }
+    }
+  }
+});
+
+ipcMain.handle(CHANNELS.PINNED_ENTRIES_LIST, async () => {
+  try {
+    return { ok: true, snapshot: await pinnedEntries.list() };
+  } catch (_) {
+    return { ok: false, error: '无法读取常驻入口' };
+  }
+});
+
+ipcMain.handle(CHANNELS.PINNED_ENTRIES_MUTATE, async (_event, request) => {
+  try {
+    return await pinnedEntries.mutate(request);
+  } catch (error) {
+    return { ok: false, error: error.code ? '无法保存常驻入口' : error.message };
+  }
 });
 
 // 性能设置默认值 - 基于 CPU 核心数优化
