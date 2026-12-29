@@ -36,7 +36,7 @@ function sameLocation(previous, target) {
 
 /** The closures here always address one physical pane and one tab visit. */
 export default function useBrowsePane(paneId, tab, { visible, focused,
-  session, sources, sourceLoadState, settings, topLayer, bindTab, setMenu, setSourceError, upsertSource, showNotice
+  session, sources, sourceLoadState, settings, topLayer, bindTab, setMenu, setSourceError, upsertSource, showNotice, folderPinMenuItem
 }) {
   const empty = !tab;
   const activeTab = tab || { id: `${paneId}:roots`, history: [ROOTS], historyIndex: 0 };
@@ -370,6 +370,7 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
         onOpenRoots={() => navigate({ kind: 'roots' })}
         searchQuery={searchQuery}
         onSearchChange={search.clear}
+        folderPinMenuItem={folderPinMenuItem}
         onOpenInNewTab={(target) => navigate({
           kind: 'folder',
           sourceId: target.sourceId,

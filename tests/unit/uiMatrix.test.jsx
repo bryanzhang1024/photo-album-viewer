@@ -4,6 +4,9 @@ import { act, render, screen, fireEvent, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
+import { openSidebarLibrary, useWideSidebar } from '../helpers/sidebarLibrary';
+
+useWideSidebar();
 import ImageViewer from '../../src/ui/components/ImageViewer';
 import FolderPage from '../../src/ui/features/folder/FolderPage';
 import RootsPage from '../../src/ui/features/roots/RootsPage';
@@ -68,6 +71,7 @@ describe('能力矩阵收尾', () => {
     installMock(baseHandler);
     render(<App />);
     const sidebar = within(screen.getByLabelText('侧栏'));
+    openSidebarLibrary();
     await sidebar.findByText('A-库');
     await userEvent.click(sidebar.getByText('A-库').closest('button'));
     await waitFor(() => expect(screen.getByRole('button', { name: '后退' })).toBeEnabled());
@@ -112,6 +116,7 @@ describe('能力矩阵收尾', () => {
 
     render(<App />);
     const sidebar = within(screen.getByLabelText('侧栏'));
+    openSidebarLibrary();
     await sidebar.findByText('A-库');
     await userEvent.click(sidebar.getByText('A-库').closest('button'));
 
@@ -306,6 +311,7 @@ describe('能力矩阵收尾', () => {
 
     render(<App />);
     const sidebar = within(screen.getByLabelText('侧栏'));
+    openSidebarLibrary();
     await userEvent.click(await sidebar.findByRole('button', { name: '按原作' }));
     expect(await screen.findByText('2 部 · 1 套')).toBeInTheDocument();
     expect(calls).toContainEqual(['cos-list-works', expect.objectContaining({ groupSingletons: true })]);

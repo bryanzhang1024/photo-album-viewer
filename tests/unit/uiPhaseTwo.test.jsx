@@ -3,6 +3,9 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import App from '../../src/ui/App';
+import { openSidebarLibrary, useWideSidebar } from '../helpers/sidebarLibrary';
+
+useWideSidebar();
 import CHANNELS from '../../src/common/ipc-channels';
 import { setupMainProcess } from '../helpers/mainProcessHarness';
 
@@ -18,6 +21,7 @@ const viewport = () => screen.getByLabelText('文件网格');
 const selected = () => viewport().querySelector('.grid-card.selected .grid-card-name');
 const openLibrary = async () => {
   render(<App />);
+  openSidebarLibrary();
   fireEvent.click(await screen.findByRole('button', { name: SOURCE.label }));
   await screen.findByText(photo(0).name);
   viewport().focus();

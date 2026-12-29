@@ -3,6 +3,9 @@ import { act, render, screen, fireEvent, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
+import { openSidebarLibrary, useWideSidebar } from '../helpers/sidebarLibrary';
+
+useWideSidebar();
 
 const SOURCE_A = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
 
@@ -95,6 +98,7 @@ function install() {
 
 async function renderApp() {
   const view = render(<App />);
+  openSidebarLibrary();
   await screen.findByRole('tablist');
   return view;
 }

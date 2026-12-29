@@ -3,6 +3,9 @@ import { act, render, screen, waitFor, within, fireEvent } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 
 import App from '../../src/ui/App';
+import { openSidebarLibrary, useWideSidebar } from '../helpers/sidebarLibrary';
+
+useWideSidebar();
 
 const SOURCE_A = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
 const NEW_SOURCE = { sourceId: 'src_new', label: 'new-root', rootPath: '/tmp/new-root' };
@@ -65,6 +68,7 @@ describe('App · 标签页与照片来源', () => {
         return baseInvoke(channel, ...args);
       });
       render(<App />);
+      openSidebarLibrary();
       const button = sidebar().getByRole('button', { name: title });
       const openEntity = async () => {
         const card = await screen.findByText(entity.name, { selector: '.grid-card-name' });
@@ -165,6 +169,7 @@ describe('App · 标签页与照片来源', () => {
       return baseInvoke(channel, payload);
     });
     render(<App />);
+    openSidebarLibrary();
     await screen.findByText('作品 first');
     fireEvent.keyDown(window, { key: 'd' });
     expect(invoke).toHaveBeenCalledWith('open-favorite-folder', { collection: 'albums', id: 'delayed' });
@@ -198,6 +203,7 @@ describe('App · 标签页与照片来源', () => {
       return baseInvoke(channel, payload, ...args);
     });
     render(<App />);
+    openSidebarLibrary();
 
     await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
     const favorite = await screen.findByText('收藏的 Cos 套图');
@@ -231,6 +237,7 @@ describe('App · 标签页与照片来源', () => {
       return baseInvoke(channel, payload);
     });
     render(<App />);
+    openSidebarLibrary();
 
     await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
     await userEvent.click(await screen.findByText('旧收藏'));
@@ -261,6 +268,7 @@ describe('App · 标签页与照片来源', () => {
   test('打开文件夹：选目录 → 注册来源 → 三选一，选「新标签页」后多一个标签', async () => {
     const { calls } = installElectronMock();
     render(<App />);
+    openSidebarLibrary();
     await screen.findByRole('tablist');
 
     await userEvent.click(sidebar().getByRole('button', { name: '打开文件夹' }));
@@ -279,12 +287,13 @@ describe('App · 标签页与照片来源', () => {
 
     await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2));
     // 新来源出现在侧栏
-    expect(sidebar().getByText('new-root')).toBeInTheDocument();
+    expect(sidebar().getByRole('button', { name: 'new-root' })).toBeInTheDocument();
   });
 
   test('移除来源：菜单写明不会删磁盘，确认后侧栏少一条且调用移除通道', async () => {
     const { calls } = installElectronMock();
     render(<App />);
+    openSidebarLibrary();
     await screen.findByRole('tablist');
     await sidebar().findByText('A-库');
 
@@ -299,36 +308,6 @@ describe('App · 标签页与照片来源', () => {
     expect(calls.some(([channel, payload]) => (
       channel === 'remove-source-root-v1' && payload.sourceId === 'src_a'
     ))).toBe(true);
-  });
-
-  test('窄窗口手动展开侧栏后保持展开，拉宽时按默认规则恢复', async () => {
-    const originalWidth = window.innerWidth;
-    window.innerWidth = 1200;
-    try {
-      installElectronMock();
-      render(<App />);
-      const sidebar = screen.getByLabelText('侧栏');
-      const resize = (width) => {
-        window.innerWidth = width;
-        window.dispatchEvent(new Event('resize'));
-      };
-
-      expect(sidebar).toHaveAttribute('data-collapsed', 'false');
-      resize(1000);
-      await screen.findByRole('button', { name: '显示侧栏' });
-      await userEvent.click(screen.getByRole('button', { name: '显示侧栏' }));
-      expect(sidebar).toHaveAttribute('data-collapsed', 'false');
-      await userEvent.click(screen.getByRole('button', { name: '隐藏侧栏' }));
-      expect(sidebar).toHaveAttribute('data-collapsed', 'true');
-
-      resize(1200);
-      await waitFor(() => expect(sidebar).toHaveAttribute('data-collapsed', 'false'));
-      await userEvent.click(screen.getByRole('button', { name: '隐藏侧栏' }));
-      resize(1500);
-      await waitFor(() => expect(sidebar).toHaveAttribute('data-collapsed', 'true'));
-    } finally {
-      window.innerWidth = originalWidth;
-    }
   });
 
   test('前进后退按钮在初始状态下是禁用的', async () => {
@@ -361,6 +340,7 @@ describe('App · 标签页与照片来源', () => {
     const input = document.createElement('input');
     try {
       render(<App />);
+      openSidebarLibrary();
       await userEvent.click(sidebar().getByRole('button', { name: '我的收藏' }));
       const back = screen.getByRole('button', { name: '后退' });
       expect(back).toBeEnabled();
@@ -403,6 +383,7 @@ describe('App · 标签页与照片来源', () => {
     }
 
     render(<App />);
+    openSidebarLibrary();
     await sidebar().findByText('A-库');
     await userEvent.click(sidebar().getByText('A-库').closest('button'));
 
@@ -545,6 +526,7 @@ test('restored folder waits for sources and ignores a load superseded by another
     if (channel === 'source-roots-updated-v1') onSnapshot = listener;
   };
   render(<App startup={{ ephemeral: true, initialLocation: { kind: 'folder', sourceId: SOURCE_A.sourceId, relativePath: '' } }} />);
+  openSidebarLibrary();
   expect(screen.queryByText(/照片来源已不存在/)).not.toBeInTheDocument();
   await act(async () => {
     onSnapshot({ contractVersion: 1, revision: 2, sources: [SOURCE_A] });

@@ -138,7 +138,17 @@ const STEPS = [
       const detail = await page.evaluate(`(async () => {
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const label = window.sessionStorage.getItem('pavE2ELabel');
-        const target = [...document.querySelectorAll('.sidebar-item')]
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar.dataset.rail === 'true' && sidebar.dataset.overlay === 'false') {
+          document.querySelector('[aria-label="展开侧栏浮层"]')?.click();
+          await sleep(50);
+        }
+        const library = sidebar.querySelector('.sidebar-library-toggle');
+        if (library.getAttribute('aria-expanded') !== 'true') {
+          library.click();
+          await sleep(50);
+        }
+        const target = [...sidebar.querySelectorAll('.sidebar-scroll .sidebar-item')]
           .find((el) => el.textContent.trim() === label);
         if (!target) return { ok: false, reason: '侧栏没有刚注册的临时来源', label };
         target.click();
@@ -153,6 +163,56 @@ const STEPS = [
       })()`);
       assert(detail.ok, '进入来源后没有面包屑或工具栏搜索框', detail);
       return detail;
+    }
+  },
+  {
+    name: '侧栏自动收起与悬停浮出：预留 52px，不移动浏览区，Esc 不退目录',
+    run: async (page) => {
+      const move = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      const measure = () => page.evaluate(`(() => {
+        const sidebar = document.querySelector('.sidebar');
+        const pane = document.querySelector('.browse-panes');
+        const rect = pane.getBoundingClientRect();
+        return {
+          rail: sidebar.parentElement.getBoundingClientRect().width,
+          sidebar: sidebar.getBoundingClientRect().width,
+          y: sidebar.getBoundingClientRect().top + 26,
+          layout: [rect.x, rect.y, rect.width, rect.height, pane.dataset.direction],
+          path: document.querySelector('[aria-label="面包屑"]')?.textContent
+        };
+      })()`);
+      let toggledAutoHide = false;
+      try {
+        toggledAutoHide = await page.evaluate(`(() => {
+          const btn = document.querySelector('[aria-label="自动收起侧栏"]');
+          if (!btn) return false;
+          btn.click();
+          return true;
+        })()`);
+        await move(800, 130);
+        await sleep(150);
+        const before = await measure();
+        const label = await page.evaluate("sessionStorage.getItem('pavE2ELabel')");
+        assert(before.path?.includes(label), '浮层测试没有在照片来源里开始', before);
+        await move(24, before.y);
+        await sleep(150);
+        const overlay = await measure();
+        assert(before.rail === 52 && before.sidebar === 52 && overlay.sidebar === 248
+          && overlay.rail === 52 && JSON.stringify(overlay.layout) === JSON.stringify(before.layout),
+        '浮层改动了浏览区布局，或图标条尺寸不正确', { before, overlay });
+
+        await page.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+        await sleep(100);
+        const after = await measure();
+        assert(after.sidebar === 52 && after.path === before.path, 'Esc 关闭浮层时误退了目录', { before, after });
+        return { before, overlay, after };
+      } finally {
+        await move(800, 130);
+        if (toggledAutoHide) {
+          await page.evaluate(`document.querySelector('[aria-label="固定展开侧栏"]')?.click()`);
+          await sleep(100);
+        }
+      }
     }
   },
   {
@@ -236,8 +296,8 @@ const STEPS = [
         const items = menu ? [...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent) : [];
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await sleep(300);
-        // 文件夹卡片应有五项；图片卡片至少三项
-        const folderMenu = ['打开', '在新标签页打开', '在新窗口中打开', '添加到收藏', '在 Finder 中显示'];
+        // 文件夹卡片应有六项（含设为常驻）；图片卡片至少三项
+        const folderMenu = ['打开', '在新标签页打开', '在新窗口中打开', '设为常驻', '添加到收藏', '在 Finder 中显示'];
         const imageMenu = ['打开', '添加到收藏', '在 Finder 中显示'];
         const required = isFolderCard ? folderMenu : imageMenu;
         const hasAll = required.every((text) => items.some((item) => item.includes(text)));
@@ -385,6 +445,16 @@ const STEPS = [
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const label = window.sessionStorage.getItem('pavE2ELabel');
         const sourceId = window.sessionStorage.getItem('pavE2ESourceId');
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar.dataset.rail === 'true' && sidebar.dataset.overlay === 'false') {
+          document.querySelector('[aria-label="展开侧栏浮层"]')?.click();
+          await sleep(50);
+        }
+        const library = sidebar.querySelector('.sidebar-library-toggle');
+        if (library.getAttribute('aria-expanded') !== 'true') {
+          library.click();
+          await sleep(50);
+        }
         const row = [...document.querySelectorAll('.sidebar-item-row')]
           .find((el) => el.textContent.trim().startsWith(label));
         if (!row) return { ok: false, reason: '侧栏找不到临时来源行' };

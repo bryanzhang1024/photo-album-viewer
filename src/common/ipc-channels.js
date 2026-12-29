@@ -1,6 +1,9 @@
 module.exports = {
     SELECT_DIRECTORY: 'select-directory',
     GET_DIRECTORY_LEVEL_V1: 'get-directory-level-v1',
+    PINNED_ENTRIES_LIST: 'pinned-entries-list',
+    PINNED_ENTRIES_MUTATE: 'pinned-entries-mutate',
+    PINNED_ENTRIES_UPDATED: 'pinned-entries-updated',
     LOAD_SOURCE_ROOTS_V1: 'load-source-roots-v1',
     SAVE_SOURCE_ROOT_V1: 'save-source-root-v1',
     REMOVE_SOURCE_ROOT_V1: 'remove-source-root-v1',

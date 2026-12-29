@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  FolderIcon, HeartIcon, GridIcon, PersonIcon, PlusIcon
+  FolderIcon, HeartIcon, GridIcon, PersonIcon, PlusIcon, CollectionsIcon
 } from '../icons';
 
 const NAV_GROUPS = [
@@ -42,7 +42,10 @@ function sourceLabel(source, allSources) {
  * 照片来源每行悬停出现移除入口；移除只删注册记录，不动磁盘。
  */
 export default function Sidebar({
-  collapsed,
+  rail = false,
+  overlay = false,
+  events,
+  children,
   sources = [],
   sourceError = '',
   active = 'folder',
@@ -50,6 +53,7 @@ export default function Sidebar({
   onRequestRemoveSource,
   onReorderSource
 }) {
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [draggingId, setDraggingId] = useState('');
   const [dropHint, setDropHint] = useState(null);
   const sourceIds = sources.map((source) => source.sourceId);
@@ -59,7 +63,7 @@ export default function Sidebar({
     setDraggingId(source.sourceId);
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', source.sourceId);
+      event.dataTransfer.setData('application/x-pav-source', source.sourceId);
     }
   };
 
@@ -101,8 +105,22 @@ export default function Sidebar({
   };
 
   return (
-    <aside className="sidebar" data-collapsed={collapsed ? 'true' : 'false'} aria-label="侧栏">
-      <div className="sidebar-scroll">
+    <div className="sidebar-slot" data-rail={rail}>
+    <aside className="sidebar" data-rail={rail} data-overlay={overlay} aria-label="侧栏" {...events}>
+      <div className="sidebar-locations">{children}</div>
+      <button
+        type="button"
+        className="sidebar-item sidebar-library-toggle"
+        aria-label="图库与照片来源"
+        aria-expanded={libraryOpen && (!rail || overlay)}
+        title="图库与照片来源"
+        onClick={() => setLibraryOpen(open => !open)}
+      >
+        <CollectionsIcon />
+        <span className="sidebar-copy">图库与照片来源</span>
+        <span className="sidebar-disclosure" aria-hidden="true">{libraryOpen ? '▾' : '▸'}</span>
+      </button>
+      <div className="sidebar-scroll" hidden={!libraryOpen || (rail && !overlay)}>
         {NAV_GROUPS.map((group) => (
           <React.Fragment key={group.title}>
             <div className="sidebar-group">{group.title}</div>
@@ -168,12 +186,15 @@ export default function Sidebar({
         <button
           className="sidebar-item"
           type="button"
+          aria-label="打开文件夹"
+          title="打开文件夹"
           onClick={(event) => onNavigate?.('open-folder', event.currentTarget)}
         >
           <PlusIcon />
-          <span>打开文件夹</span>
+          <span className="sidebar-copy">打开文件夹</span>
         </button>
       </div>
     </aside>
+    </div>
   );
 }

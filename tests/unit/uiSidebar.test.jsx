@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import Sidebar from '../../src/ui/shell/Sidebar';
+import { openSidebarLibrary } from '../helpers/sidebarLibrary';
 
 const SOURCES = [
   { sourceId: 'src_300', label: '300-Cosplayer', rootPath: '/Volumes/Collection/300-Cosplayer' },
@@ -23,6 +24,7 @@ describe('侧栏 · 照片来源', () => {
     const onRequestRemoveSource = jest.fn();
     render(<Sidebar sources={SOURCES} onRequestRemoveSource={onRequestRemoveSource} />);
 
+    openSidebarLibrary();
     await userEvent.click(screen.getByRole('button', { name: '移除来源 300-Cosplayer' }));
 
     expect(onRequestRemoveSource).toHaveBeenCalledTimes(1);
@@ -85,11 +87,13 @@ describe('侧栏 · 照片来源', () => {
   });
 });
 
-test('Cos 图库是标题，下面只有三个平级入口', () => {
+test('图库与照片来源默认折叠，打开后显示全部五个 Cos 入口', () => {
   render(<Sidebar />);
+  expect(screen.queryByRole('button', { name: '全部作品' })).not.toBeInTheDocument();
+  openSidebarLibrary();
   const heading = screen.getByText('Cos 图库');
   expect(heading).not.toHaveAttribute('type', 'button');
   expect(screen.queryByRole('button', { name: 'Cos 图库' })).not.toBeInTheDocument();
-  const items = [...heading.parentElement.children].slice(4, 7);
-  expect(items.map(item => item.textContent)).toEqual(['全部作品', '按角色', '按署名']);
+  const items = [...heading.parentElement.children].slice(4, 9);
+  expect(items.map(item => item.textContent)).toEqual(['全部作品', '按角色', '按署名', '按原作', '按风格']);
 });
