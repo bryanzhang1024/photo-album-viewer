@@ -38,11 +38,12 @@ function Segmented({ value, options, onChange }) {
   );
 }
 
-function Switch({ checked, onChange }) {
+function Switch({ label, checked, onChange }) {
   return (
     <button
       type="button"
       className={`switch${checked ? ' on' : ''}`}
+      aria-label={label}
       aria-pressed={checked}
       onClick={() => onChange(!checked)}
     ><i /></button>
@@ -207,6 +208,13 @@ export default function SettingsPage() {
                 <option value="grouped">文件夹置顶</option>
                 <option value="mixed">按名称混排</option>
               </select>
+            </Row>
+            <Row label="红心文件夹置顶" hint="已收藏的文件夹优先排在前面，各自仍按当前排序方式排列">
+              <Switch
+                label="红心文件夹置顶"
+                checked={settings.pinFavoriteFolders}
+                onChange={(value) => update('pinFavoriteFolders', value)}
+              />
             </Row>
             <Row label="封面">
               <select

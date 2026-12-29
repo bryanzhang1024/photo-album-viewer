@@ -107,6 +107,25 @@ describe('设置真的生效', () => {
     }));
     expect(loadSettings().homeSortGrouping).toBe('mixed');
   });
+
+  test('红心文件夹默认置顶，已有设置缺少字段时也继承默认值', () => {
+    expect(loadSettings().pinFavoriteFolders).toBe(true);
+    setSettings({ settingsVersion: 2, homeSortGrouping: 'mixed' });
+    expect(loadSettings()).toMatchObject({ settingsVersion: 2, homeSortGrouping: 'mixed', pinFavoriteFolders: true });
+  });
+
+  test('浏览设置可以关闭并重新打开红心文件夹置顶', async () => {
+    render(<SettingsPage />);
+    await userEvent.click(screen.getByRole('button', { name: '浏览' }));
+    const toggle = screen.getByRole('button', { name: '红心文件夹置顶' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    for (const enabled of [false, true]) {
+      await userEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-pressed', String(enabled));
+      expect(JSON.parse(localStorage.getItem('photoViewerSettings')).pinFavoriteFolders).toBe(enabled);
+    }
+  });
 });
 
 test.each([
