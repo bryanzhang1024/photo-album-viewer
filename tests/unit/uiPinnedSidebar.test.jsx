@@ -4,66 +4,38 @@ import App from '../../src/ui/App';
 import CHANNELS from '../../src/common/ipc-channels';
 import { useWideSidebar } from '../helpers/sidebarLibrary';
 
-const DOWNLOADS = {
-  sourceId: 'src_11111111-1111-4111-8111-111111111111', label: 'Downloads',
-  rootPath: '/Users/test/Downloads', sourceGeneration: 1
-};
-const COLLECTION = {
-  sourceId: 'src_22222222-2222-4222-8222-222222222222', label: 'Collection',
-  rootPath: '/Volumes/Collection', sourceGeneration: 3
-};
-const folder = (sourceId, relativePath = '') => ({ kind: 'folder', sourceId, relativePath });
-const favorites = { kind: 'favorites' };
+const DOWNLOADS = { sourceId: 'downloads', label: 'Downloads', rootPath: '/Users/clover/Downloads', sourceGeneration: 1 };
+const COLLECTION = { sourceId: 'collection', label: 'Collection', rootPath: '/Volumes/1TB/Collection', sourceGeneration: 1 };
+const MIRROR = { ...COLLECTION, sourceId: 'mirror', rootPath: '/Volumes/1TB-2/Collection' };
+const folder = (source, relativePath = '') => ({ kind: 'folder', sourceId: source.sourceId, relativePath });
 const roots = { kind: 'roots' };
-const onDownloads = folder(DOWNLOADS.sourceId, '同名');
-const onCollection = folder(COLLECTION.sourceId, '下载/同名');
+const favorites = { kind: 'favorites' };
+const onDownloads = folder(DOWNLOADS, '同名');
+const onCollection = folder(COLLECTION, '下载/同名');
+const onArtists = folder(COLLECTION, '兴趣/002-画师');
+const onTerada = folder(COLLECTION, '兴趣/002-画师/寺田');
+const collectionPath = `${COLLECTION.rootPath}/${onCollection.relativePath}`;
+const downloadsPath = `${DOWNLOADS.rootPath}/${onDownloads.relativePath}`;
+const tab = (...history) => ({ history, historyIndex: history.length - 1 });
+const pinned = (home, ...visits) => ({ ...tab(home, ...visits), pinned: true, pinnedHome: home });
 
-function folderEntry(id, location, source) {
-  const absolutePath = [source.rootPath, location.relativePath].filter(Boolean).join('/');
-  return { id, target: { ...location, sourceGeneration: source.sourceGeneration }, available: true,
-    absolutePath, labelHint: { title: absolutePath.split('/').at(-1), path: absolutePath } };
-}
-const downloadsPin = folderEntry('downloads', onDownloads, DOWNLOADS);
-const collectionPin = folderEntry('collection', onCollection, COLLECTION);
-const favoritesPin = { id: 'fav', target: favorites, available: true, labelHint: { title: '我的收藏' } };
-
-function setup({ history = [[roots]], entries = [], startup } = {}) {
-  let snapshot = { revision: 0, entries };
+function setup({ tabs = [tab(roots)], activeIndex = 0, restore = false } = {}) {
   const listeners = new Map();
   const emit = (channel, payload) => listeners.get(channel)?.(payload);
-  localStorage.setItem('pav.tabs.v1', JSON.stringify(history.map(visits => ({
-    history: visits, historyIndex: visits.length - 1
-  }))));
+  if (!restore) localStorage.setItem('pav.tabs.v1', JSON.stringify({ tabs, activeIndex }));
   const invoke = jest.fn(async (channel, request) => {
     switch (channel) {
-      case CHANNELS.PINNED_ENTRIES_LIST:
-        return { ok: true, snapshot };
-      case CHANNELS.PINNED_ENTRIES_MUTATE: {
-        const current = snapshot.entries;
-        let next;
-        if (request.action === 'add') {
-          const source = [DOWNLOADS, COLLECTION].find(root => root.sourceId === request.target.sourceId);
-          next = [...current, source ? folderEntry('new', request.target, source) : favoritesPin];
-        } else if (request.action === 'relink') {
-          next = current.map(entry => entry.id === request.id ? { ...collectionPin, id: entry.id } : entry);
-        } else if (request.action === 'reorder') {
-          next = request.ids.map(id => current.find(entry => entry.id === id));
-        } else {
-          next = current.filter(entry => entry.id !== request.id);
-        }
-        snapshot = { revision: snapshot.revision + 1, entries: next };
-        return { ok: true, snapshot };
-      }
       case CHANNELS.LOAD_SOURCE_ROOTS_V1:
-        return { ok: true, data: { sources: [DOWNLOADS, COLLECTION] } };
+        return { ok: true, data: { sources: [DOWNLOADS, COLLECTION, MIRROR] } };
       case CHANNELS.GET_DIRECTORY_LEVEL_V1: {
-        const current = request.ref.relativePath;
-        const children = !current ? [{ name: '同名', ref: { relativePath: '同名' } }] : [];
+        const { relativePath, sourceId } = request.ref;
+        const path = !relativePath && sourceId === DOWNLOADS.sourceId ? '同名'
+          : relativePath === '兴趣' ? onArtists.relativePath
+          : relativePath === onArtists.relativePath ? onTerada.relativePath : null;
+        const children = path ? [{ name: path.split('/').at(-1), ref: { relativePath: path } }] : [];
         return { ok: true, data: { status: 'ready', directMedia: [], children,
           facts: { childDirectoryCount: children.length, directMediaCount: 0 } } };
       }
-      case CHANNELS.SELECT_DIRECTORY:
-        return collectionPin.absolutePath;
       case CHANNELS.LOAD_FAVORITES:
         return { folders: [], albums: [], images: [] };
       case CHANNELS.LIST_DIRECTORY_FILES_V1:
@@ -79,159 +51,182 @@ function setup({ history = [[roots]], entries = [], startup } = {}) {
       return () => listeners.delete(channel);
     }
   };
-  const view = render(<App startup={startup} />);
-  return {
-    ...view, invoke, emit,
-    updatePins(next) {
-      snapshot = next;
-      act(() => emit(CHANNELS.PINNED_ENTRIES_UPDATED, next));
-    }
-  };
+  return { ...render(<App />), emit };
 }
 
 const sidebar = () => screen.getByRole('complementary', { name: '侧栏' });
-const pins = () => within(screen.getByRole('region', { name: '常驻入口' }));
+const pins = () => within(screen.getByRole('region', { name: '固定标签' }));
+const ordinary = () => within(screen.getByRole('region', { name: '已打开标签' }));
 const activeTab = () => screen.getByRole('tab', { selected: true });
 const menuAction = name => fireEvent.click(screen.getByRole('menuitem', { name, exact: true }));
+const tabAction = (target, action) => {
+  fireEvent.contextMenu(target);
+  menuAction(action);
+};
 const escape = () => fireEvent.keyDown(document.activeElement, { key: 'Escape' });
 const tabCount = () => screen.getAllByRole('tab').length;
+const flush = () => fireEvent(window, new Event('beforeunload'));
+const folderCard = async name => (await screen.findByText(name, { selector: '.grid-card-name' })).closest('.grid-card');
 
 useWideSidebar();
 beforeEach(() => localStorage.clear());
 afterEach(() => jest.restoreAllMocks());
 
-test('pins the right-clicked tab current location, and group restore / close below leave pins alone', async () => {
-  const { invoke } = setup({ history: [[roots, favorites], [roots], [roots]] });
-  await act(async () => {});
-  expect(within(sidebar()).getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
+test('shows nearest parents first while retaining full paths and distinct volume names', async () => {
+  const deep = '兴趣/006-生图参考/01-真人模特';
+  setup({ tabs: [tab(folder(COLLECTION, deep)), tab(folder(COLLECTION, '下载')),
+    tab(folder(MIRROR, '下载')), tab(folder(DOWNLOADS))] });
+  const model = await screen.findByTitle(`${COLLECTION.rootPath}/${deep}`);
+  expect(model).toHaveAccessibleName('01-真人模特');
+  expect(model).toHaveAccessibleDescription('006-生图参考 ‹ 兴趣 ‹ Collection ‹ 1TB');
+  expect(screen.getByTitle(`${COLLECTION.rootPath}/下载`)).toHaveAccessibleDescription('Collection ‹ 1TB');
+  expect(screen.getByTitle(`${MIRROR.rootPath}/下载`)).toHaveAccessibleDescription('Collection ‹ 1TB-2');
+  expect(ordinary().getByRole('tab', { name: 'Downloads' })).toHaveAccessibleDescription('clover ‹ Users');
+});
+
+test('pins the same tab, protects pins from both bulk close actions, and unpins to the ordinary top', async () => {
+  setup({ tabs: [tab(roots, favorites), tab(roots), pinned(onCollection), tab(folder(DOWNLOADS))] });
+  await screen.findByTitle(collectionPath);
   expect(within(screen.getByRole('banner')).queryByRole('tablist')).toBeNull();
   expect(screen.getByRole('button', { name: '图库与照片来源' })).toHaveAttribute('aria-expanded', 'false');
-
-  fireEvent.contextMenu(screen.getByRole('tab', { name: '我的收藏' }));
-  menuAction('设为常驻');
-  await pins().findByRole('button', { name: '我的收藏' });
-  expect(invoke).toHaveBeenCalledWith(CHANNELS.PINNED_ENTRIES_MUTATE, {
-    action: 'add', revision: 0, target: favorites, labelHint: { title: '我的收藏' }
-  });
+  tabAction(activeTab(), '固定标签');
+  expect(tabCount()).toBe(4);
+  expect(pins().getByRole('tab', { name: '我的收藏' })).toBe(activeTab());
   expect(pins().queryByRole('button', { name: /关闭/ })).toBeNull();
-
-  fireEvent.contextMenu(activeTab());
-  menuAction('保存当前标签组');
-  fireEvent.contextMenu(activeTab());
-  menuAction('关闭下方标签页');
-  expect(tabCount()).toBe(1);
-  expect(within(sidebar()).getByRole('button', { name: '新建标签页' })).toBeVisible();
-  fireEvent.contextMenu(activeTab());
-  menuAction('恢复已保存标签组');
+  expect(ordinary().getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
+  tabAction(ordinary().getByRole('tab', { name: '文件夹' }), '关闭下方标签页');
   expect(tabCount()).toBe(3);
-  expect(pins().getByRole('button', { name: '我的收藏' })).toBeVisible();
-  fireEvent.contextMenu(activeTab());
-  menuAction('取消常驻');
-  await waitFor(() => expect(pins().queryByRole('button', { name: '我的收藏' })).toBeNull());
+  fireEvent.click(ordinary().getByRole('button', { name: '新建标签页' }));
+  expect(tabCount()).toBe(4);
+  tabAction(ordinary().getByRole('tab', { name: '文件夹' }), '关闭其他标签页');
+  expect(tabCount()).toBe(3);
+  expect(pins().getAllByRole('tab')).toHaveLength(2);
+  tabAction(pins().getByRole('tab', { name: '我的收藏' }), '取消固定');
+  expect(ordinary().getAllByRole('tab')[0]).toHaveAccessibleName('我的收藏');
+  expect(tabCount()).toBe(3);
+  flush();
+  expect(JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[1]).not.toHaveProperty('pinnedHome');
 });
 
-test('pins a folder card without entering it and distinguishes identical labels by parent and tooltip', async () => {
-  const { container, invoke } = setup({ history: [[folder(DOWNLOADS.sourceId)]], entries: [collectionPin] });
-  await screen.findByText('同名', { selector: '.grid-card-name' });
-  const card = container.querySelector('.grid-card');
-  fireEvent.contextMenu(card);
-  menuAction('设为常驻');
-  await waitFor(() => expect(pins().getAllByRole('button', { name: '同名' })).toHaveLength(2));
-  expect(activeTab()).toHaveAccessibleName('Downloads');
-  expect(invoke).toHaveBeenCalledWith(CHANNELS.PINNED_ENTRIES_MUTATE, expect.objectContaining({
-    target: downloadsPin.target
-  }));
-  const [collection, downloads] = pins().getAllByRole('button', { name: '同名' });
-  expect(collection).toHaveAccessibleDescription('Volumes / Collection / 下载');
-  expect(downloads).toHaveAccessibleDescription('Users / test / Downloads');
-  expect(collection).toHaveAttribute('title', collectionPin.absolutePath);
-  expect(downloads).toHaveAttribute('title', downloadsPin.absolutePath);
-  fireEvent.contextMenu(card);
-  menuAction('取消常驻');
-  await waitFor(() => expect(pins().getAllByRole('button', { name: '同名' })).toHaveLength(1));
+test.each([false, true])('pins a folder card with an existing ordinary tab: %s', async existing => {
+  setup({ tabs: [tab(folder(DOWNLOADS)), ...(existing ? [tab(roots, onDownloads)] : [])] });
+  expect(screen.queryByRole('region', { name: '固定标签' })).toBeNull();
+  tabAction(await folderCard('同名'), '固定为常驻标签');
+  expect(activeTab()).toHaveAttribute('title', downloadsPath);
+  expect(pins().getAllByRole('tab')).toHaveLength(1);
+  expect(tabCount()).toBe(2);
+  fireEvent.click(ordinary().getByRole('tab', { name: 'Downloads' }));
+  tabAction(await folderCard('同名'), '固定为常驻标签');
+  expect(activeTab()).toHaveAttribute('title', downloadsPath);
+  expect(tabCount()).toBe(2);
+  if (existing) {
+    fireEvent.click(screen.getByRole('button', { name: '后退' }));
+    expect(pins().getByRole('tab', { name: '文件夹' })).toBe(activeTab());
+    fireEvent.click(ordinary().getByRole('tab', { name: 'Downloads' }));
+    tabAction(await folderCard('同名'), '固定为常驻标签');
+    expect(activeTab()).toHaveAccessibleName('文件夹');
+    expect(tabCount()).toBe(2);
+  }
 });
 
-test('uses current locations only; focuses a matching split pane without replacing its neighbor', async () => {
-  setup({ history: [[roots], [onCollection], [onDownloads, favorites]], entries: [collectionPin, downloadsPin] });
-  await pins().findByTitle(collectionPin.absolutePath);
-  fireEvent.click(screen.getByRole('tab', { name: '同名' }));
-  fireEvent.click(screen.getByRole('tab', { name: '文件夹' }));
+test('a folder-card action matches a pin by its home and focuses the other pane without duplicating it', async () => {
+  setup({ tabs: [tab(folder(COLLECTION, '兴趣')), pinned(onArtists, onTerada)] });
+  await folderCard('002-画师');
   fireEvent.click(screen.getByRole('button', { name: '开启分屏' }));
   const main = screen.getByRole('region', { name: '主窗格' });
   const other = screen.getByRole('region', { name: '副窗格' });
-  expect(main).toHaveAttribute('data-focused', 'true');
-
-  fireEvent.click(pins().getByTitle(collectionPin.absolutePath));
-  await waitFor(() => expect(other).toHaveAttribute('data-focused', 'true'));
-  expect(tabCount()).toBe(3);
-  fireEvent.click(pins().getByTitle(collectionPin.absolutePath));
-  await waitFor(() => expect(activeTab()).toHaveAttribute('title', collectionPin.absolutePath));
-  expect(tabCount()).toBe(3);
-
-  fireEvent.click(pins().getByTitle(downloadsPin.absolutePath));
-  await waitFor(() => expect(activeTab()).toHaveAttribute('title', downloadsPin.absolutePath));
-  expect(tabCount()).toBe(4);
+  tabAction(await folderCard('002-画师'), '固定为常驻标签');
+  expect(main).toHaveAttribute('data-focused', 'false');
   expect(other).toHaveAttribute('data-focused', 'true');
-  expect(within(main).getByRole('heading', { name: '最近有变化' })).toBeVisible();
+  expect(activeTab()).toHaveAccessibleName('寺田');
+  expect(tabCount()).toBe(2);
+});
+
+test('the pinned tab follows navigation and returns via button, menu, and close-tab without closing', async () => {
+  const { emit } = setup({ tabs: [pinned(onArtists)] });
+  const closeWindow = jest.spyOn(window, 'close').mockImplementation(() => {});
+  const homeAction = () => pins().queryByRole('button', { name: '回到起点：002-画师' });
+  expect(homeAction()).toBeNull();
+  fireEvent.click(await folderCard('寺田'));
+  expect(activeTab()).toHaveAccessibleName('寺田');
+  expect(activeTab()).toHaveAccessibleDescription('002-画师 ‹ 兴趣 ‹ Collection ‹ 1TB');
+  expect(homeAction()).toHaveAttribute('title', '回到起点：002-画师');
+  fireEvent.click(homeAction());
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(homeAction()).toBeNull();
+  const back = screen.getByRole('button', { name: '后退' });
+  const forward = screen.getByRole('button', { name: '前进' });
+  fireEvent.click(back);
+  expect(activeTab()).toHaveAccessibleName('寺田');
+  fireEvent.click(forward);
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  fireEvent.click(back);
+  tabAction(activeTab(), '回到起点');
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  fireEvent.click(back);
   fireEvent.keyDown(window, { key: 'w', metaKey: true });
-  expect(tabCount()).toBe(3);
-  expect(pins().getByTitle(downloadsPin.absolutePath)).toBeVisible();
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  fireEvent.click(back);
+  act(() => emit(CHANNELS.MENU_COMMAND, { command: 'close-tab' }));
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  flush();
+  const atHome = localStorage.getItem('pav.tabs.v1');
+  fireEvent.keyDown(window, { key: 'w', metaKey: true });
+  flush();
+  expect(localStorage.getItem('pav.tabs.v1')).toBe(atHome);
+  expect(tabCount()).toBe(1);
+  expect(closeWindow).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: 'w', metaKey: true, shiftKey: true });
+  expect(closeWindow).toHaveBeenCalledTimes(1);
 });
 
-test('selects an existing invisible tab in the focused pane and keeps the other pane', async () => {
-  setup({ history: [[onDownloads], [onCollection], [favorites]], entries: [favoritesPin] });
-  await pins().findByRole('button', { name: '我的收藏' });
-  fireEvent.click(screen.getByRole('button', { name: '开启分屏' }));
-  const other = screen.getByRole('region', { name: '副窗格' });
-  const crumbs = await within(other).findByLabelText('面包屑');
-  fireEvent.click(pins().getByRole('button', { name: '我的收藏' }));
-  expect(activeTab()).toHaveAccessibleName('我的收藏');
-  expect(tabCount()).toBe(3);
-  expect(other).toContainElement(crumbs);
-  expect(other).toHaveAttribute('data-focused', 'false');
+test('restores the pin and its current visit from both automatic and manually saved sessions', async () => {
+  const app = setup({ tabs: [tab(roots), tab(onArtists)], activeIndex: 1 });
+  await folderCard('寺田');
+  flush(); // Prime the session cache before adding pin metadata to the same history.
+  tabAction(activeTab(), '固定标签');
+  flush();
+  expect(JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0]).toMatchObject(pinned(onArtists));
+  fireEvent.click(await folderCard('寺田'));
+  tabAction(activeTab(), '保存当前标签组');
+  flush();
+  const saved = pinned(onArtists, onTerada);
+  expect(JSON.parse(localStorage.getItem('pav.tabs.v1')).tabs[0]).toMatchObject(saved);
+  expect(JSON.parse(localStorage.getItem('pav.tabgroup.v1')).tabs[0]).toMatchObject(saved);
+  app.unmount();
+  setup({ restore: true });
+  expect(activeTab()).toHaveAccessibleName('寺田');
+  expect(pins().getByRole('button', { name: '回到起点：002-画师' })).toBeInTheDocument();
+  expect(ordinary().getByRole('tab', { name: '文件夹' })).toBeInTheDocument();
+  tabAction(activeTab(), '取消固定');
+  tabAction(activeTab(), '恢复已保存标签组');
+  expect(pins().getByRole('tab', { name: '寺田' })).toBe(activeTab());
 });
 
-test('relink keeps the entry and external updates appear in an ephemeral window without writing auto-session', async () => {
-  const app = setup({ startup: { ephemeral: true, initialLocation: roots } });
-  const original = localStorage.getItem('pav.tabs.v1');
-  app.updatePins({ revision: 2, entries: [{ ...downloadsPin, available: false, absolutePath: null }] });
-  fireEvent.click(pins().getByRole('button', { name: '同名（位置未连接）' }));
-  await screen.findByRole('menu', { name: '常驻入口菜单' });
-  menuAction('重新定位');
-  await pins().findByTitle(collectionPin.absolutePath);
-  expect(app.invoke).toHaveBeenCalledWith(CHANNELS.PINNED_ENTRIES_MUTATE, {
-    action: 'relink', revision: 2, id: 'downloads', absolutePath: collectionPin.absolutePath
-  });
-  expect(app.invoke).not.toHaveBeenCalledWith(CHANNELS.SAVE_SOURCE_ROOT_V1, expect.anything());
-  fireEvent.click(pins().getByTitle(collectionPin.absolutePath));
-  await waitFor(() => expect(tabCount()).toBe(2));
-  fireEvent(window, new Event('beforeunload'));
-  expect(localStorage.getItem('pav.tabs.v1')).toBe(original);
-});
-
-test('pin drops are scoped to the pin section and include the revision captured at drag start', async () => {
-  const { invoke } = setup({ entries: [downloadsPin, collectionPin] });
-  const first = (await pins().findByTitle(downloadsPin.absolutePath)).closest('.pin-row');
-  const second = pins().getByTitle(collectionPin.absolutePath).closest('.pin-row');
-  jest.spyOn(second, 'getBoundingClientRect').mockReturnValue({ top: 20, height: 20 });
-  const transfer = { setData: jest.fn() };
-  fireEvent.dragStart(first, { dataTransfer: transfer });
-  fireEvent.drop(activeTab(), { dataTransfer: transfer });
-  expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.PINNED_ENTRIES_MUTATE)).toBe(false);
-  fireEvent.dragEnd(first, { dataTransfer: transfer });
-  fireEvent.dragStart(first, { dataTransfer: transfer });
-  const event = new MouseEvent('drop', { clientY: 39, bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'dataTransfer', { value: transfer });
-  fireEvent(second, event);
-  await waitFor(() => expect(pins().getAllByRole('button')[0]).toHaveAttribute('title', collectionPin.absolutePath));
-  expect(invoke).toHaveBeenCalledWith(CHANNELS.PINNED_ENTRIES_MUTATE, {
-    action: 'reorder', revision: 0, ids: ['collection', 'downloads']
-  });
+test('dragging can reorder either group but cannot move a tab across groups', async () => {
+  setup({ tabs: [pinned(onArtists), pinned(favorites), tab(roots), tab(folder(DOWNLOADS))] });
+  await ordinary().findByRole('tab', { name: 'Downloads' });
+  const names = () => screen.getAllByRole('tab').map(node => node.getAttribute('aria-label'));
+  const drag = (source, target) => {
+    const from = screen.getByRole('tab', { name: source }).closest('.tab-row');
+    const to = screen.getByRole('tab', { name: target }).closest('.tab-row');
+    const dataTransfer = { setData: jest.fn() };
+    fireEvent.dragStart(from, { dataTransfer });
+    fireEvent.dragOver(to, { dataTransfer });
+    fireEvent.drop(to, { dataTransfer });
+    fireEvent.dragEnd(from, { dataTransfer });
+  };
+  drag('002-画师', 'Downloads');
+  drag('文件夹', '我的收藏');
+  expect(names()).toEqual(['002-画师', '我的收藏', '文件夹', 'Downloads']);
+  drag('002-画师', '我的收藏');
+  drag('文件夹', 'Downloads');
+  expect(names()).toEqual(['我的收藏', '002-画师', 'Downloads', '文件夹']);
 });
 
 test('rail floats on hover, focus and click, survives menus and drag, and consumes Esc before directory up', async () => {
-  const { container } = setup({ history: [[onCollection]], entries: [collectionPin] });
-  await pins().findByTitle(collectionPin.absolutePath);
+  const { container } = setup({ tabs: [pinned(onCollection)] });
+  await pins().findByTitle(collectionPath);
   const rail = sidebar();
   fireEvent.click(screen.getByRole('button', { name: '自动收起侧栏' }));
   expect(rail).toHaveAttribute('data-rail', 'true');
@@ -244,11 +239,11 @@ test('rail floats on hover, focus and click, survives menus and drag, and consum
   fireEvent.mouseLeave(rail);
   expect(rail).toHaveAttribute('data-overlay', 'true');
   escape(); // menu is the top layer
-  expect(activeTab()).toHaveAttribute('title', collectionPin.absolutePath);
+  expect(activeTab()).toHaveAttribute('title', collectionPath);
   expect(screen.queryByRole('menu')).toBeNull();
 
   fireEvent.mouseEnter(rail);
-  fireEvent.dragStart(pins().getByTitle(collectionPin.absolutePath), { dataTransfer: { setData: jest.fn() } });
+  fireEvent.dragStart(pins().getByTitle(collectionPath), { dataTransfer: { setData: jest.fn() } });
   fireEvent.mouseLeave(rail);
   expect(rail).toHaveAttribute('data-overlay', 'true');
   fireEvent.dragEnd(rail);
@@ -258,7 +253,7 @@ test('rail floats on hover, focus and click, survives menus and drag, and consum
   expect(rail).toHaveAttribute('data-overlay', 'true');
   escape();
   expect(rail).toHaveAttribute('data-overlay', 'false');
-  expect(activeTab()).toHaveAttribute('title', collectionPin.absolutePath);
+  expect(activeTab()).toHaveAttribute('title', collectionPath);
   expect(container.querySelector('.browse-panes')).toBe(main);
   expect(main).toHaveAttribute('data-direction', direction);
   escape();
@@ -266,8 +261,8 @@ test('rail floats on hover, focus and click, survives menus and drag, and consum
 });
 
 test('narrow overlay never writes the wide-window preference; legacy tab shortcuts still work', async () => {
-  const { emit } = setup({ history: [[onDownloads]] });
-  await waitFor(() => expect(activeTab()).toHaveAttribute('title', downloadsPin.absolutePath));
+  const { emit } = setup({ tabs: [tab(onDownloads)] });
+  await waitFor(() => expect(activeTab()).toHaveAttribute('title', downloadsPath));
   const resize = (width) => {
     window.innerWidth = width;
     fireEvent(window, new Event('resize'));

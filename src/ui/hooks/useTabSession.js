@@ -47,7 +47,10 @@ export default function useTabSession({ ephemeral, initialLocation }) {
   };
 
   useEffect(() => {
-    const retained = new Set(tabs.flatMap(tab => tab.history.map(entry => JSON.stringify([tab.id, pageIdentity(entry)]))));
+    const retained = new Set(tabs.flatMap(tab => {
+      const locations = tab.pinnedHome ? [...tab.history, tab.pinnedHome] : tab.history;
+      return locations.map(entry => JSON.stringify([tab.id, pageIdentity(entry)]));
+    }));
     for (const [key, memory] of scrollMemories.current) {
       if (!retained.has(JSON.parse(key)[0])) {
         scrollMemories.current.delete(key);
