@@ -299,8 +299,8 @@ const STEPS = [
         const items = menu ? [...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent) : [];
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await sleep(300);
-        // 文件夹卡片应有六项（含设为常驻）；图片卡片至少三项
-        const folderMenu = ['打开', '在新标签页打开', '在新窗口中打开', '设为常驻', '添加到收藏', '在 Finder 中显示'];
+        // 文件夹卡片应有六项（含固定为常驻标签）；图片卡片至少三项
+        const folderMenu = ['打开', '在新标签页打开', '在新窗口中打开', '固定为常驻标签', '添加到收藏', '在 Finder 中显示'];
         const imageMenu = ['打开', '添加到收藏', '在 Finder 中显示'];
         const required = isFolderCard ? folderMenu : imageMenu;
         const hasAll = required.every((text) => items.some((item) => item.includes(text)));

@@ -13,7 +13,7 @@ import CosSetListPage from '../features/cos/CosSetListPage';
 import CosSetAlbumPage from '../features/cos/CosSetAlbumPage';
 import FavoritesPage from '../features/favorites/FavoritesPage';
 import parentLocation, { COS_ENTITY_PAGE_KINDS } from '../data/hierarchy';
-import { cosListVariant } from '../data/tabBrowsing';
+import { appendTabVisit, cosListVariant } from '../data/tabBrowsing';
 import { openFavoriteFolder } from '../data/favorites';
 import { MenuCapabilitiesContext } from '../hooks/useMenuCapabilities';
 import { SINGLETON_WORKS_ID } from '../../common/cosWorks';
@@ -127,11 +127,7 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
       bindTab(paneId, tab.id);
       return;
     }
-    setTabs((prev) => prev.map((tab) => {
-      if (tab.id !== activeTabId) return tab;
-      const history = [...tab.history.slice(0, tab.historyIndex + 1), next];
-      return { ...tab, history, historyIndex: history.length - 1 };
-    }));
+    setTabs(previous => previous.map(tab => tab.id === activeTabId ? appendTabVisit(tab, next) : tab));
   };
 
   const openFavorite = (queue, startIndex, step = 0) => requestNavigation(async isCurrent => {

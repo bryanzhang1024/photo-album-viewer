@@ -3,15 +3,12 @@ import Toolbar from './shell/Toolbar';
 import { CloseIcon, GridIcon, ListIcon, SearchIcon } from './icons';
 import TabBar from './shell/TabBar';
 import Sidebar from './shell/Sidebar';
-import PinnedSection from './shell/PinnedSection';
-import usePinnedEntries from './hooks/usePinnedEntries';
 import useSidebarRail from './hooks/useSidebarRail';
-import { locationForPin, targetForLocation } from './data/pinnedEntries';
-import { pinnedTargetKey } from '../common/pinned-target';
 import Menu from './components/Menu';
 import useBreakpoint, { isNarrowBreakpoint } from './hooks/useBreakpoint';
 import useSettings from './hooks/useSettings';
 import useTabSession, { createTab } from './hooks/useTabSession';
+import { appendTabVisit, sameTabLocation } from './data/tabBrowsing';
 import useBrowsePane from './hooks/useBrowsePane';
 import usePaneImageMove, { PaneImageMoveContext } from './hooks/usePaneImageMove';
 import { isImageMoveDrag } from './data/imageMove';
@@ -19,7 +16,7 @@ import { assignTab, openSplit, PANE_IDS, selectPaneTab, singlePane, splitDirecti
 import BrowsePane from './shell/BrowsePane';
 import {
   listSourceRoots, saveSourceRoot, removeSourceRoot, reorderSourceRoots, openInNewWindow,
-  resolveDroppedFolders, subscribeSourceRoots, selectDirectory
+  resolveDroppedFolders, subscribeSourceRoots
 } from './data/sources';
 import useAppTheme from './hooks/useAppTheme';
 import { invoke, CHANNELS } from './data/ipc';
@@ -66,16 +63,17 @@ function titleFor(location, sources) {
 function parentPathLabel(path) {
   if (typeof path !== 'string') return '';
   const segments = path.split('/').filter(Boolean);
-  if (segments.length > 1) return segments.slice(0, -1).join(' / ');
-  return path.startsWith('/') ? '/' : '';
+  const parents = segments.slice(0, -1);
+  if (path.startsWith('/Volumes/')) parents.shift();
+  return parents.reverse().join(' ‹ ');
 }
 
-function routeParentLabel(location) {
-  if (location.kind === 'roots' || location.kind === 'favorites') return '浏览';
-  if (!location.kind.startsWith('cos-')) return '';
+function routeParentLabels(location) {
+  if (location.kind === 'roots' || location.kind === 'favorites') return ['浏览'];
+  if (!location.kind.startsWith('cos-')) return [];
   const parents = cosAncestors(location);
   const group = parents[0]?.kind === 'favorites' ? '浏览' : 'Cos 图库';
-  return [group, ...parents.map(cosLocationLabel).filter(Boolean)].join(' / ');
+  return [group, ...parents.map(cosLocationLabel).filter(Boolean)];
 }
 
 export default function App({ startup = getBrowseWindowStartup(window.location) }) {
@@ -90,7 +88,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   } = session;
   const [layout, setLayout] = useState(() => singlePane(session.activeTabId));
   const lastUsed = useRef([]);
-  const activatePin = useRef(null);
   const [menu, setMenu] = useState(null);
   const { registry: uiLayers, top: topLayer } = useUILayers();
   const searchInputRef = useRef(null);
@@ -118,7 +115,6 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (sessionWriteFailed) showNotice(message);
     else setNotice(current => current === message ? '' : current);
   }, [sessionWriteFailed]);
-  const pins = usePinnedEntries(sources, showNotice);
 
   useAppTheme(settings.theme);
 
@@ -221,9 +217,35 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     });
   };
 
+  const homeAwayFromCurrent = tab => {
+    if (!tab?.pinned || sameTabLocation(tab.history[tab.historyIndex], tab.pinnedHome)) return null;
+    return tab.pinnedHome;
+  };
+
+  const returnToPinnedHome = tab => {
+    const home = homeAwayFromCurrent(tab);
+    if (!home) return;
+    const pane = Object.values(panes).find(item => item.activeTabId === tab.id);
+    if (pane) pane.navigate(home);
+    else setTabs(previous => previous.map(item => item.id === tab.id ? appendTabVisit(item, home) : item));
+    selectTab(tab.id);
+  };
+
+  const setTabPinned = (target, pinned) => {
+    setTabs(previous => {
+      const latest = previous.find(tab => tab.id === target.id) || target;
+      const { pinned: _pinned, pinnedHome: _home, ...ordinary } = latest;
+      const updated = pinned
+        ? { ...ordinary, pinned: true, pinnedHome: latest.history[latest.historyIndex] }
+        : ordinary;
+      const rest = previous.filter(tab => tab.id !== target.id);
+      return [...rest.filter(tab => tab.pinned), updated, ...rest.filter(tab => !tab.pinned)];
+    });
+  };
+
   const closeTab = id => {
     const index = tabs.findIndex(tab => tab.id === id);
-    if (index < 0) return;
+    if (index < 0 || tabs[index].pinned) return;
     const next = tabs.filter(tab => tab.id !== id);
     if (!next.length) next.push(createTab({ kind: 'roots' }));
     retainTabs(next, next[Math.max(0, index - 1)].id);
@@ -231,18 +253,18 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
 
   const closeOtherTabs = id => {
     const keep = tabs.find(tab => tab.id === id);
-    if (keep) retainTabs([keep], id);
+    if (keep) retainTabs(tabs.filter(tab => tab.pinned || tab.id === id), id);
   };
 
   const closeTabsBelow = id => {
     const index = tabs.findIndex(tab => tab.id === id);
-    if (index >= 0) retainTabs(tabs.slice(0, index + 1), id);
+    if (index >= 0) retainTabs(tabs.filter((tab, position) => tab.pinned || position <= index), id);
   };
 
   const reorderTabs = (sourceId, targetId) => {
     const from = tabs.findIndex((tab) => tab.id === sourceId);
     const to = tabs.findIndex((tab) => tab.id === targetId);
-    if (from < 0 || to < 0 || from === to) return;
+    if (from < 0 || to < 0 || from === to || Boolean(tabs[from].pinned) !== Boolean(tabs[to].pinned)) return;
     const next = [...tabs];
     const [moved] = next.splice(from, 1);
     next.splice(to, 0, moved);
@@ -396,6 +418,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     if (wholeWindow) window.close();
     else if (layer) layer.close();
     else if (layout.split && !activeTabId) toggleSplit();
+    else if (activeTab.pinned) returnToPinnedHome(activeTab);
     else if (tabs.length > 1 || layout.split) closeTab(activeTabId);
     else window.close();
   };
@@ -652,6 +675,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const toolbarViewMode = isFavorites ? favoritesViewMode : viewMode;
   const changeToolbarView = isFavorites ? changeFavoritesViewMode : changeViewMode;
 
+  const activePinnedHome = homeAwayFromCurrent(activeTab);
   const lastMenuSnapshot = useRef('');
   useEffect(() => {
     const publish = () => {
@@ -664,7 +688,8 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         overlay,
         layer: topLayer?.type || null,
         closeBlocked: Boolean(topLayer?.blocksClose),
-        singleTab: !layout.split && tabs.length === 1,
+        singleTab: !activeTab.pinned && !layout.split && tabs.length === 1,
+        returnToPinnedHome: Boolean(activePinnedHome),
         back: activeTab.historyIndex > 0,
         forward: activeTab.historyIndex < activeTab.history.length - 1,
         up: Boolean(up),
@@ -689,66 +714,27 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       document.removeEventListener('focusin', publish);
       document.removeEventListener('focusout', publish);
     };
-  }, [location.kind, Boolean(source), layout.split, tabs.length, activeTab.historyIndex, activeTab.history.length, Boolean(up),
+  }, [location.kind, Boolean(source), layout.split, tabs.length, activeTab.pinned, activePinnedHome, activeTab.historyIndex, activeTab.history.length, Boolean(up),
     hasViewToggle, toolbarViewMode, searchable, refreshable, pageCapabilities, topLayer]);
 
   function pinMenuItem(targetLocation) {
-    const target = targetForLocation(targetLocation, sources);
-    if (!target) return null;
-    const key = pinnedTargetKey(target);
-    const existing = pins.entries.find(entry => pinnedTargetKey(entry.target) === key);
     return {
       key: 'pin',
-      label: existing ? '取消常驻' : '设为常驻',
-      disabled: pins.revision == null,
-      onSelect: () => pins.mutate(existing
-        ? { action: 'remove', id: existing.id }
-        : { action: 'add', target, labelHint: { title: titleFor(targetLocation, sources) } }, pins.revision)
+      label: '固定为常驻标签',
+      onSelect: () => {
+        const matches = tab => sameTabLocation(tab.history[tab.historyIndex], targetLocation);
+        const pinned = tabs.find(tab => tab.pinned && (matches(tab) || sameTabLocation(tab.pinnedHome, targetLocation)));
+        if (pinned) {
+          selectTab(pinned.id);
+          return;
+        }
+        const ordinary = tabs.find(tab => !tab.pinned && matches(tab));
+        const target = ordinary || createTab(targetLocation);
+        setTabPinned(target, true);
+        selectTab(target.id);
+      }
     };
   }
-
-  const showPinMenu = (entry, anchor, point) => setMenu({ kind: 'pin', id: entry.id, anchor, point });
-
-  activatePin.current = (entry, anchor, initiatingPane) => {
-    if (layout.focus !== initiatingPane) return;
-    if (!entry.available) {
-      showPinMenu(entry, anchor);
-      return;
-    }
-    const key = pinnedTargetKey(entry.target);
-    const matches = candidate => pinnedTargetKey(targetForLocation(candidate, sources)) === key;
-    if (matches(location)) return;
-    const otherPane = PANE_IDS.find(id => id !== layout.focus);
-    if (layout.split && layout.tabs[otherPane] && matches(panes[otherPane].location)) {
-      selectTab(layout.tabs[otherPane]);
-      return;
-    }
-    const matchingTab = tabs.find(tab => matches(tab.history[tab.historyIndex]));
-    if (matchingTab) selectTab(matchingTab.id);
-    else navigate(locationForPin(entry), { newTab: true });
-  };
-
-  const openPin = (entry, anchor) => {
-    if (entry.target.kind !== 'folder') {
-      activatePin.current(entry, anchor, layout.focus);
-      return;
-    }
-    // A disk can disconnect without a source registry mutation. Check at use
-    // time, and do not navigate if the initiating visit has since changed.
-    void requestNavigation(pins.refresh, snapshot => {
-      const current = snapshot.entries.find(item => item.id === entry.id);
-      if (current) activatePin.current(current, anchor, layout.focus);
-    });
-  };
-
-  const relinkPin = async (id, revision) => {
-    try {
-      const absolutePath = await selectDirectory();
-      if (absolutePath) await pins.mutate({ action: 'relink', id, absolutePath }, revision);
-    } catch (error) {
-      showNotice(error.message || '无法重新定位常驻入口');
-    }
-  };
 
   const menuItems = (() => {
     if (!menu) return [];
@@ -768,31 +754,14 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         }
       ];
     }
-    if (menu.kind === 'pin') {
-      const index = pins.entries.findIndex(entry => entry.id === menu.id);
-      const entry = pins.entries[index];
-      if (!entry) return [];
-      const remove = () => pins.mutate({ action: 'remove', id: entry.id }, pins.revision);
-      const move = (step) => {
-        const ids = pins.entries.map(item => item.id);
-        ids.splice(index, 1);
-        ids.splice(index + step, 0, entry.id);
-        pins.mutate({ action: 'reorder', ids }, pins.revision);
-      };
-      return [
-        ...(!entry.available ? [
-          { key: 'relink', label: '重新定位', onSelect: () => relinkPin(entry.id, pins.revision) }
-        ] : []),
-        { key: 'remove', label: entry.available ? '取消常驻' : '移除常驻', onSelect: remove },
-        { key: 'up', label: '上移', disabled: index === 0, onSelect: () => move(-1) },
-        { key: 'down', label: '下移', disabled: index === pins.entries.length - 1, onSelect: () => move(1) }
-      ];
-    }
     if (menu.kind === 'tab') {
       const tab = tabs.find(item => item.id === menu.tabId);
-      const pin = tab && pinMenuItem(tab.history[tab.historyIndex]);
+      if (!tab) return [];
       return [
-        ...(pin ? [pin] : []),
+        { key: 'pin', label: tab.pinned ? '取消固定' : '固定标签', onSelect: () => setTabPinned(tab, !tab.pinned) },
+        ...(homeAwayFromCurrent(tab) ? [
+          { key: 'return-home', label: '回到起点', onSelect: () => returnToPinnedHome(tab) }
+        ] : []),
         { key: 'other', label: '关闭其他标签页', onSelect: () => closeOtherTabs(menu.tabId) },
         { key: 'below', label: '关闭下方标签页', onSelect: () => closeTabsBelow(menu.tabId) },
         { key: 'save-group', label: '保存当前标签组', onSelect: saveTabGroup },
@@ -851,20 +820,16 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     const absolutePath = folder && root && isPortableRelativePath(relativePath)
       ? resolvePortableRelativePath(root.rootPath, relativePath) : '';
     const title = titleFor(current, sources);
-    const subtitle = folder ? parentPathLabel(absolutePath || relativePath) : routeParentLabel(current);
+    const parents = routeParentLabels(current);
+    const subtitle = folder ? parentPathLabel(absolutePath || relativePath) : [...parents].reverse().join(' ‹ ');
+    const home = homeAwayFromCurrent(tab);
     return {
       id: tab.id, kind: current.kind, title, subtitle,
-      path: absolutePath || [subtitle, title].filter(Boolean).join(' / '),
+      path: absolutePath || (folder ? relativePath || title : [...parents, title].join(' / ')),
+      pinned: tab.pinned,
+      returnLabel: home ? `回到起点：${titleFor(home, sources)}` : null,
       active: tab.id === activeTabId
     };
-  });
-
-  const pinItems = pins.entries.map(entry => {
-    const targetLocation = locationForPin(entry);
-    const title = entry.labelHint.title || titleFor(targetLocation, sources);
-    const absolutePath = entry.absolutePath || entry.labelHint.path;
-    const subtitle = entry.target.kind === 'folder' ? parentPathLabel(absolutePath) : routeParentLabel(targetLocation);
-    return { ...entry, title, subtitle, path: absolutePath || [subtitle, title].filter(Boolean).join(' / ') };
   });
 
   return (
@@ -940,18 +905,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
           onRequestRemoveSource={requestRemoveSource}
           onReorderSource={moveSource}
         >
-          <PinnedSection
-            entries={pinItems}
-            revision={pins.revision}
-            error={pins.loadError}
-            onOpen={openPin}
-            onContextMenu={showPinMenu}
-            onReorder={(ids, revision) => pins.mutate({ action: 'reorder', ids }, revision)}
-          />
           <TabBar
             tabs={tabItems}
             onSelect={selectTab}
             onClose={closeTab}
+            onReturnHome={id => returnToPinnedHome(tabs.find(tab => tab.id === id))}
             onNew={openNewTab}
             onContextMenu={(event, id) => {
               const { clientX, clientY, currentTarget } = event;
@@ -989,7 +947,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
         items={menuItems}
         onClose={() => setMenu(null)}
         label={{
-          'remove-source': '移除照片来源', tab: '标签页菜单', history: '后退历史', pin: '常驻入口菜单'
+          'remove-source': '移除照片来源', tab: '标签页菜单', history: '后退历史'
         }[menu?.kind] || '选择打开方式'}
       />
     </div>

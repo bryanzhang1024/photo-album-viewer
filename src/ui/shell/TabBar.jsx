@@ -1,13 +1,13 @@
 import React, { useRef, useState } from 'react';
-import { CloseIcon, FolderIcon, GridIcon, HeartIcon, PlusIcon } from '../icons';
+import { ChevronLeftIcon, CloseIcon, FolderIcon, GridIcon, HeartIcon, PlusIcon } from '../icons';
 
-export function LocationIcon({ kind }) {
+function LocationIcon({ kind }) {
   if (kind === 'favorites') return <HeartIcon />;
   if (kind?.startsWith('cos-')) return <GridIcon />;
   return <FolderIcon />;
 }
 
-export function LocationLabel({ title, subtitle }) {
+function LocationLabel({ title, subtitle }) {
   return (
     <span className="sidebar-location">
       <span>{title}</span>
@@ -16,7 +16,7 @@ export function LocationLabel({ title, subtitle }) {
   );
 }
 
-export default function TabBar({ tabs = [], onSelect, onClose, onNew, onContextMenu, onReorder }) {
+function TabSection({ pinned, tabs, onSelect, onClose, onReturnHome, onNew, onContextMenu, onReorder }) {
   const drag = useRef(null);
   const [draggingId, setDraggingId] = useState(null);
   const endDrag = () => {
@@ -24,16 +24,18 @@ export default function TabBar({ tabs = [], onSelect, onClose, onNew, onContextM
     setDraggingId(null);
   };
 
+  const label = pinned ? '固定标签' : '已打开标签';
   return (
-    <section className="sidebar-tabs" aria-label="已打开标签">
-      <div className="sidebar-group">已打开标签</div>
-      <div className="tabbar" role="tablist" aria-label="标签页" aria-orientation="vertical">
+    <section className={pinned ? 'sidebar-pins' : 'sidebar-tabs'} aria-label={label}>
+      <div className="sidebar-group">{label}</div>
+      <div className="tabbar" role="tablist" aria-label={pinned ? label : '标签页'} aria-orientation="vertical">
         {tabs.map((tab) => (
           <div
             key={tab.id}
-            className={draggingId === tab.id ? 'tab-row dragging' : 'tab-row'}
+            className={`tab-row${draggingId === tab.id ? ' dragging' : ''}`}
             draggable={Boolean(onReorder)}
             onDragStart={(event) => {
+              if (!event.dataTransfer) return;
               event.dataTransfer.effectAllowed = 'move';
               event.dataTransfer.setData('application/x-pav-tab', tab.id);
               drag.current = tab.id;
@@ -69,22 +71,44 @@ export default function TabBar({ tabs = [], onSelect, onClose, onNew, onContextM
               <LocationIcon kind={tab.kind} />
               <LocationLabel {...tab} />
             </button>
-            <button
-              className="tab-close"
-              type="button"
-              aria-label={`关闭 ${tab.title}`}
-              title={`关闭 ${tab.title}`}
-              onClick={() => onClose?.(tab.id)}
-            >
-              <CloseIcon />
-            </button>
+            {tab.returnLabel ? (
+              <button
+                className="tab-action"
+                type="button"
+                aria-label={tab.returnLabel}
+                title={tab.returnLabel}
+                onClick={() => onReturnHome?.(tab.id)}
+              >
+                <ChevronLeftIcon />
+              </button>
+            ) : !pinned ? (
+              <button
+                className="tab-action tab-close"
+                type="button"
+                aria-label={`关闭 ${tab.title}`}
+                title={`关闭 ${tab.title}`}
+                onClick={() => onClose?.(tab.id)}
+              >
+                <CloseIcon />
+              </button>
+            ) : null}
           </div>
         ))}
       </div>
-      <button className="sidebar-item tab-add" type="button" aria-label="新建标签页" title="新建标签页" onClick={onNew}>
+      {!pinned ? <button className="sidebar-item tab-add" type="button" aria-label="新建标签页" title="新建标签页" onClick={onNew}>
         <PlusIcon />
         <span className="sidebar-copy">新建标签页</span>
-      </button>
+      </button> : null}
     </section>
+  );
+}
+
+export default function TabBar({ tabs, ...actions }) {
+  const pinned = tabs.filter(tab => tab.pinned);
+  return (
+    <>
+      {pinned.length ? <TabSection pinned tabs={pinned} {...actions} /> : null}
+      <TabSection tabs={tabs.filter(tab => !tab.pinned)} {...actions} />
+    </>
   );
 }

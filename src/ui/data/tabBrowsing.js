@@ -17,6 +17,17 @@ export function pageIdentity(location) {
   return { kind };
 }
 
+export function sameTabLocation(left, right) {
+  return Boolean(left && right
+    && JSON.stringify(pageIdentity(left)) === JSON.stringify(pageIdentity(right))
+    && Boolean(left.fromOtherWorks) === Boolean(right.fromOtherWorks));
+}
+
+export function appendTabVisit(tab, location) {
+  const history = [...tab.history.slice(0, tab.historyIndex + 1), location];
+  return { ...tab, history, historyIndex: history.length - 1 };
+}
+
 // Keep the existing sort-variant keys so old list anchors still restore.
 export function cosListVariant({ sortBy, sortDirection, type, hideSelfies }) {
   const variant = [{ field: sortBy, direction: sortDirection }, normalizeCosPersonSetType(type)];
@@ -84,17 +95,21 @@ function cleanMemory(value, identity, includeVariants = true) {
   return clean;
 }
 
-function encodeHistory(history, referenceQueue) {
+function encodeLocations(history, pinnedHome, referenceQueue) {
   const queues = new Map();
-  const historyJson = JSON.stringify(history.map(location => {
+  const encode = location => {
     const origin = location.origin;
     if (origin?.viewKind !== 'favorites' || !Array.isArray(origin.queue)) return location;
     const { queue, ...entry } = origin;
     const [json, queueId] = referenceQueue(queue);
     queues.set(json, queueId);
     return { ...location, origin: { ...entry, queueId } };
-  }));
-  return { historyJson, queues };
+  };
+  return {
+    historyJson: JSON.stringify(history.map(encode)),
+    pinnedHomeJson: pinnedHome ? JSON.stringify(encode(pinnedHome)) : '',
+    queues
+  };
 }
 
 /** Cache data-only JSON per tab; dirty browsing records are grouped in one pass.
@@ -159,14 +174,18 @@ export function createSessionSerializer() {
     };
     const entries = tabs.map(tab => {
       const previous = cache.get(tab.id);
-      const { historyJson, queues } = previous?.history === tab.history
-        ? previous : encodeHistory(tab.history, referenceQueue);
+      const pinnedHome = tab.pinned ? tab.pinnedHome : null;
+      const locations = previous?.history === tab.history && previous.pinnedHome === pinnedHome
+        ? previous : encodeLocations(tab.history, pinnedHome, referenceQueue);
+      const { historyJson, pinnedHomeJson, queues } = locations;
       for (const [queue, id] of queues) favoriteQueues.set(queue, id);
       const browsingJson = changed.has(tab.id) ? JSON.stringify(changed.get(tab.id)) : previous.browsingJson;
-      const json = previous && historyJson === previous.historyJson && browsingJson === previous.browsingJson && tab.historyIndex === previous.historyIndex
+      const pinJson = pinnedHomeJson ? `,"pinned":true,"pinnedHome":${pinnedHomeJson}` : '';
+      const json = previous && historyJson === previous.historyJson && pinnedHomeJson === previous.pinnedHomeJson
+        && browsingJson === previous.browsingJson && tab.historyIndex === previous.historyIndex
         ? previous.json
-        : `{"history":${historyJson},"historyIndex":${JSON.stringify(tab.historyIndex)},"browsing":${browsingJson}}`;
-      cache.set(tab.id, { history: tab.history, historyJson, queues, historyIndex: tab.historyIndex, browsingJson, json });
+        : `{"history":${historyJson},"historyIndex":${JSON.stringify(tab.historyIndex)},"browsing":${browsingJson}${pinJson}}`;
+      cache.set(tab.id, { history: tab.history, historyJson, pinnedHome, pinnedHomeJson, queues, historyIndex: tab.historyIndex, browsingJson, json });
       return json;
     });
     previousQueues = favoriteQueues;
@@ -251,7 +270,7 @@ export function decodeTabSnapshot(raw, createId) {
     const id = createId();
     const historyIndex = Math.max(0, Math.min(Math.trunc(Number(entry.historyIndex) || 0), entry.history.length - 1));
     loadBrowsing(entry.browsing, id, pageQueries, scrollMemories, entry.history[historyIndex], preferences);
-    const history = entry.history.map(savedLocation => {
+    const decodeLocation = savedLocation => {
       let location = savedLocation;
       if (location.origin?.viewKind === 'favorites' && Number.isSafeInteger(location.origin.queueId)) {
         const { queueId, ...origin } = location.origin;
@@ -281,7 +300,8 @@ export function decodeTabSnapshot(raw, createId) {
         return { ...location, options: { ...options, sortBy, sortDirection: defaultSortDirection(sortBy) } };
       }
       return location;
-    });
+    };
+    const history = entry.history.map(decodeLocation);
     // Only collapse equivalent neighbours created by the homepage migration.
     // Keep the cursor (and any newer per-list visit references) in the new coordinates.
     const indexMap = [];
@@ -294,14 +314,21 @@ export function decodeTabSnapshot(raw, createId) {
       if (!(touchesHome && isPlainAll(location) && isPlainAll(migrated.at(-1)))) migrated.push(location);
       indexMap.push(migrated.length - 1);
     });
-    const remapped = migrated.map(location => {
+    const remapVisit = location => {
       const visit = location.origin?.visit;
       const index = visit && !visit.external ? indexMap[visit.index] : undefined;
       if (index === undefined || index === visit.index) return location;
       return { ...location, origin: { ...location.origin, visit: { ...visit, index } } };
-    });
-    tabs.push({ id, history: remapped, historyIndex: indexMap[historyIndex] });
+    };
+    const tab = { id, history: migrated.map(remapVisit), historyIndex: indexMap[historyIndex] };
+    if (entry.pinned === true && typeof entry.pinnedHome?.kind === 'string') {
+      tab.pinned = true;
+      tab.pinnedHome = remapVisit(decodeLocation(entry.pinnedHome));
+    }
+    tabs.push(tab);
     if (index <= activeIndex || !activeTabId) activeTabId = id;
   });
-  return tabs.length ? { tabs, activeTabId, pageQueries, scrollMemories, preferences } : null;
+  if (!tabs.length) return null;
+  const ordered = [...tabs.filter(tab => tab.pinned), ...tabs.filter(tab => !tab.pinned)];
+  return { tabs: ordered, activeTabId, pageQueries, scrollMemories, preferences };
 }

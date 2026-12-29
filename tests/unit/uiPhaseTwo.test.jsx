@@ -167,6 +167,8 @@ test('菜单接管方向键、字母和 Enter；Esc 关闭后焦点还给网格'
   expect(viewport()).toHaveFocus();
 
   fireEvent.contextMenu(screen.getByRole('tab', { selected: true }));
+  expect(screen.getByRole('menuitem', { name: '固定标签' })).toHaveFocus();
+  key('ArrowDown');
   key('ArrowDown');
   key('ArrowDown');
   expect(screen.getByRole('menuitem', { name: '保存当前标签组' })).toHaveFocus();

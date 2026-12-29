@@ -210,7 +210,7 @@ button {
   margin-left: auto;
 }
 
-.sidebar[data-rail='true'][data-overlay='false'] :is(.sidebar-location, .sidebar-copy, .sidebar-disclosure, .sidebar-group, .sidebar-hint, .tab-close) {
+.sidebar[data-rail='true'][data-overlay='false'] :is(.sidebar-location, .sidebar-copy, .sidebar-disclosure, .sidebar-group, .sidebar-hint, .tab-action) {
   display: none;
 }
 
@@ -387,28 +387,18 @@ button {
   line-height: 1.5;
 }
 
-.tab-row,
-.pin-row {
+.tab-row {
   position: relative;
 }
 
-.sidebar-item.tab,
-.sidebar-pin {
+.sidebar-item.tab {
   min-height: 36px;
   height: auto;
   padding-block: 4px;
 }
 
-.sidebar[data-rail='false'] .tab,
-.sidebar[data-overlay='true'] .tab {
+.sidebar:is([data-rail='false'], [data-overlay='true']) .tab-row:has(.tab-action) .tab {
   padding-right: 34px;
-}
-
-.pin-unavailable {
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--warning);
-  font-size: var(--font-caption);
 }
 
 .tab[aria-selected='true'] {
@@ -432,7 +422,7 @@ button {
   font-size: var(--font-caption);
 }
 
-.tab-close {
+.tab-action {
   position: absolute;
   top: 50%;
   right: 5px;
@@ -449,11 +439,11 @@ button {
   opacity: 0;
 }
 
-.tab-row:is(:hover, :focus-within) .tab-close {
+.tab-row:is(:hover, :focus-within) .tab-action {
   opacity: 1;
 }
 
-.tab-close:hover {
+.tab-action:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -463,12 +453,9 @@ button {
   margin-top: 4px;
 }
 
-:is(.tab-row, .pin-row).dragging {
+.tab-row.dragging {
   background: var(--hover);
 }
-
-.pin-row.drop-before { box-shadow: inset 0 2px var(--accent); }
-.pin-row.drop-after { box-shadow: inset 0 -2px var(--accent); }
 
 /* S0 占位说明，S1 起删除 */
 .s0-note {

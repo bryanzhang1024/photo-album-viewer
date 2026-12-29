@@ -143,7 +143,7 @@ function updateAppMenu(menu, snapshot = {}, { hasWindow = true, fullscreen = fal
   else if (kind === 'cos-set') refreshLabel = '重新读取套图';
   else if (typeof kind === 'string' && kind.startsWith('cos-')) refreshLabel = '刷新图库索引';
   apply('refresh', { enabled: browse && snapshot.refresh === true, label: refreshLabel });
-  apply('close-tab', { label: viewer ? '关闭大图' : snapshot.layer === 'dialog' ? '关闭对话框' : snapshot.layer === 'menu' ? '关闭菜单' : singleTab || kind === 'settings' ? '关闭当前窗口' : '关闭标签页' });
+  apply('close-tab', { label: viewer ? '关闭大图' : snapshot.layer === 'dialog' ? '关闭对话框' : snapshot.layer === 'menu' ? '关闭菜单' : snapshot.returnToPinnedHome ? '回到起点' : singleTab || kind === 'settings' ? '关闭当前窗口' : '关闭标签页' });
   enable('copy-path', hasWindow && (browse || viewer) && snapshot.copyPath === true);
   enable('paste', hasWindow && (snapshot.editable === true || kind === 'settings' || (browse && snapshot.paste === true)));
   enable('move-paste', hasWindow && browse && snapshot.paste === true);
