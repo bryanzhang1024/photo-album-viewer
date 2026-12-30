@@ -15,6 +15,7 @@ const { getFavoriteCosSetId } = require('../common/favorite-locator');
 const { createSourceRootService } = require('./services/SourceRootService');
 const { createFolderCoverService } = require('./services/FolderCoverService');
 const { createPathApprovalService, isFilesystemRootPath } = require('./services/PathApprovalService');
+const { RecentComicsService } = require('./services/RecentComicsService');
 const { buildAppMenu, updateAppMenu } = require('./services/AppMenu');
 const { createDirectoryWatchService, createDirectoryWatchHandler } = require('./services/DirectoryWatchService');
 const { CosLibraryService } = require('./services/CosLibraryService');
@@ -72,6 +73,23 @@ function getDialogWindow(event) {
 const sourceRootService = createSourceRootService({
   registryPath: path.join(app.getPath('userData'), 'library-sources-v3.json')
 });
+const recentComicsService = new RecentComicsService({
+  userData: app.getPath('userData'),
+  sourceRoots: { resolveNavigationTarget: target => sourceRootService.resolveNavigationTarget(target) },
+  onUpdate: snapshot => windows.forEach(window => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(CHANNELS.RECENT_COMICS_UPDATED, snapshot);
+  })
+});
+
+ipcMain.handle(CHANNELS.RECENT_COMICS_GET, async (_event, request = {}) => {
+  const result = await recentComicsService.query(request);
+  recentComicsService.refresh().catch(error => console.warn('[RecentComics] refresh failed:', error?.message));
+  return result;
+});
+ipcMain.handle(CHANNELS.RECENT_COMICS_SAVE_RANGE, async (_event, request) => recentComicsService.saveRange(request));
+ipcMain.handle(CHANNELS.RECENT_COMICS_REMOVE_RANGE, async (_event, request) => recentComicsService.removeRange(request?.rangeId));
+ipcMain.handle(CHANNELS.RECENT_COMICS_REFRESH, async () => { await recentComicsService.refresh(); return recentComicsService.query({}); });
+ipcMain.handle(CHANNELS.RECENT_COMICS_MARK_VIEWED, async (_event, request) => recentComicsService.markViewed(request));
 
 // 性能设置默认值 - 基于 CPU 核心数优化
 const performanceSettings = {

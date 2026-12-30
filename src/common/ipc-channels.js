@@ -71,4 +71,10 @@ module.exports = {
     GET_WINDOW_FULLSCREEN: 'get-window-fullscreen',
     TOGGLE_WINDOW_FULLSCREEN: 'toggle-window-fullscreen',
     WINDOW_FULLSCREEN_CHANGED: 'window-fullscreen-changed'
+    ,RECENT_COMICS_GET: 'recent-comics-get'
+    ,RECENT_COMICS_SAVE_RANGE: 'recent-comics-save-range'
+    ,RECENT_COMICS_REMOVE_RANGE: 'recent-comics-remove-range'
+    ,RECENT_COMICS_REFRESH: 'recent-comics-refresh'
+    ,RECENT_COMICS_MARK_VIEWED: 'recent-comics-mark-viewed'
+    ,RECENT_COMICS_UPDATED: 'recent-comics-updated'
 };

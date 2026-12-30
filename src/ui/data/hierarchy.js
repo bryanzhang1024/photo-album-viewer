@@ -37,6 +37,7 @@ export default function parentLocation(location) {
         siblings: null
       };
     }
+    case 'recent-comics': return { kind: 'roots' };
     case 'cos-set':
       return cosSetParent(location);
     case 'cos-other-works':
@@ -54,6 +55,7 @@ export default function parentLocation(location) {
 export function cosLocationLabel(location) {
   switch (location.kind) {
     case 'favorites': return '我的收藏';
+    case 'recent-comics': return '最近漫画';
     case 'cos-characters': return '按角色';
     case 'cos-cosers': return '按署名';
     case 'cos-works': return '按原作';

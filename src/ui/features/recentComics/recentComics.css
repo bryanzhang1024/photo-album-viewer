@@ -1,0 +1,56 @@
+.recent-comics-page { display:flex; flex:1; min-height:0; flex-direction:column; padding:0 var(--content-pad-x) 22px; color:var(--text); background:var(--background); }
+.recent-comics-filters { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 0 14px; border-bottom:1px solid var(--separator); }
+.recent-comics-filter-group { display:flex; gap:6px; flex-wrap:wrap; }
+.recent-comics-filter-group button, .recent-comics-refresh { display:inline-flex; align-items:center; gap:5px; min-height:29px; padding:0 11px; border:1px solid var(--separator-strong); border-radius:999px; background:var(--panel); color:var(--text-dim); font:inherit; cursor:pointer; }
+.recent-comics-filter-group button:hover, .recent-comics-refresh:hover { background:var(--hover); color:var(--text); }
+.recent-comics-filter-group button.active { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.recent-comics-range-filter i { width:7px; height:7px; border-radius:50%; background:var(--warning); }
+.recent-comics-refresh { margin-left:auto; border-color:transparent; background:transparent; }
+.recent-comics-refresh svg { width:14px; height:14px; }
+.recent-comics-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(176px, 1fr)); gap:var(--grid-gap-y) var(--grid-gap-x); overflow:auto; padding:18px 0; }
+.recent-comic-card { min-width:0; border-radius:var(--radius-card); background:var(--card); overflow:hidden; transition:transform .16s ease, box-shadow .16s ease; }
+.recent-comic-card:hover { transform:translateY(-2px); box-shadow:0 8px 24px rgba(0,0,0,.18); }
+.recent-comic-card-button { display:flex; width:100%; min-width:0; flex-direction:column; padding:0 0 10px; border:0; background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
+.recent-comic-cover { position:relative; display:grid; place-items:center; aspect-ratio:3 / 4; overflow:hidden; background:var(--panel-strong); color:var(--text-dimmer); }
+.recent-comic-cover > img, .recent-comic-cover .thumb { width:100%; height:100%; object-fit:cover; }
+.recent-comic-unread, .recent-comic-pages { position:absolute; z-index:1; padding:4px 7px; border-radius:999px; font-size:10px; line-height:1; }
+.recent-comic-unread { top:8px; right:8px; background:var(--accent-fill); color:var(--on-accent); }
+.recent-comic-pages { bottom:8px; left:8px; background:rgba(0,0,0,.64); color:#fff; }
+.recent-comic-title { display:-webkit-box; overflow:hidden; min-height:34px; margin:9px 10px 0; font-size:var(--font-card-title); font-weight:600; line-height:1.45; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.recent-comic-source, .recent-comic-time { overflow:hidden; margin:3px 10px 0; color:var(--text-dim); font-size:var(--font-caption); line-height:1.3; text-overflow:ellipsis; white-space:nowrap; }
+.recent-comic-time { color:var(--text-dimmer); }
+.recent-comics-empty { display:grid; place-items:center; align-content:center; flex:1; min-height:260px; padding:32px; text-align:center; color:var(--text-dim); }
+.recent-comics-empty svg { width:34px; height:34px; margin-bottom:10px; color:var(--text-dimmer); }
+.recent-comics-empty h2 { margin:0 0 8px; color:var(--text); font-size:15px; }
+.recent-comics-empty p { max-width:380px; margin:0 0 16px; line-height:1.6; }
+.recent-comics-dialog-backdrop { position:fixed; z-index:20; inset:0; display:grid; place-items:center; padding:24px; background:rgba(0,0,0,.45); }
+.recent-comics-dialog { width:min(640px, 100%); max-height:min(720px, 90vh); display:flex; flex-direction:column; overflow:hidden; border:1px solid var(--separator-strong); border-radius:12px; background:var(--panel); box-shadow:0 20px 60px rgba(0,0,0,.3); }
+.recent-comics-dialog header, .recent-comics-dialog footer { display:flex; align-items:center; gap:12px; padding:18px 20px; }
+.recent-comics-dialog header { border-bottom:1px solid var(--separator); }
+.recent-comics-dialog header div, .recent-comics-dialog footer span { flex:1; }
+.recent-comics-dialog h2 { margin:0; color:var(--text); font-size:16px; }
+.recent-comics-dialog p { margin:5px 0 0; color:var(--text-dim); font-size:var(--font-caption); }
+.recent-comics-dialog .icon-button { border:0; background:transparent; color:var(--text-dim); font-size:22px; cursor:pointer; }
+.recent-comics-range-list { overflow:auto; padding:10px 20px; }
+.recent-comics-range { padding:14px 0; border-bottom:1px solid var(--separator); }
+.recent-comics-range-head, .recent-comics-range-options { display:flex; align-items:center; gap:12px; }
+.recent-comics-range-head { justify-content:space-between; }
+.recent-comics-range-head div { min-width:0; display:flex; flex-direction:column; gap:3px; }
+.recent-comics-range-head strong { color:var(--text); font-size:13px; }
+.recent-comics-range-head span:not(.recent-comics-status) { overflow:hidden; color:var(--text-dim); font-size:var(--font-caption); text-overflow:ellipsis; white-space:nowrap; }
+.recent-comics-status { color:var(--success); font-size:var(--font-caption); }
+.recent-comics-status.offline { color:var(--warning); }
+.recent-comics-range-options { flex-wrap:wrap; margin-top:12px; }
+.recent-comics-range-options label { display:flex; align-items:center; gap:7px; color:var(--text-dim); font-size:var(--font-caption); }
+.recent-comics-range-options select { padding:5px 8px; border:1px solid var(--separator-strong); border-radius:var(--radius-control); background:var(--panel-strong); color:var(--text); font:inherit; }
+.recent-comics-switch input { accent-color:var(--accent-fill); }
+.recent-comics-range > .danger { margin-top:10px; color:var(--danger); }
+.recent-comics-dialog footer { border-top:1px solid var(--separator); }
+.btn-primary, .btn-secondary { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:0 12px; border-radius:var(--radius-control); font:inherit; cursor:pointer; }
+.btn-primary { border:1px solid var(--accent-fill); background:var(--accent-fill); color:var(--on-accent); }
+.btn-secondary { border:1px solid var(--separator-strong); background:var(--panel-strong); color:var(--text); }
+.btn-primary svg, .btn-secondary svg { width:14px; height:14px; }
+.text-button { display:inline-flex; align-items:center; gap:6px; border:0; background:transparent; color:var(--accent); font:inherit; cursor:pointer; }
+.text-button svg { width:14px; height:14px; }
+.recent-comics-dialog-empty { padding:30px 0; text-align:center; }
+@media (max-width:600px) { .recent-comics-page { padding:0 14px 16px; } .recent-comics-grid { grid-template-columns:repeat(auto-fill, minmax(145px, 1fr)); } .recent-comics-refresh { margin-left:0; } .recent-comics-dialog-backdrop { padding:10px; } }

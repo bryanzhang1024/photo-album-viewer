@@ -55,6 +55,7 @@ function titleFor(location, sources) {
     return source?.label || '文件夹';
   }
   if (location.kind === 'favorites') return '我的收藏';
+  if (location.kind === 'recent-comics') return '最近漫画';
   if (location.kind.startsWith('cos-') && location.kind !== 'cos-set') return cosLocationLabel(location) || '文件夹';
   if (location.kind === 'cos-set') return location.name || '套图';
   return '文件夹';
@@ -69,7 +70,7 @@ function parentPathLabel(path) {
 }
 
 function routeParentLabels(location) {
-  if (location.kind === 'roots' || location.kind === 'favorites') return ['浏览'];
+  if (location.kind === 'roots' || location.kind === 'favorites' || location.kind === 'recent-comics') return ['浏览'];
   if (!location.kind.startsWith('cos-')) return [];
   const parents = cosAncestors(location);
   const group = parents[0]?.kind === 'favorites' ? '浏览' : 'Cos 图库';
@@ -384,6 +385,10 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
       navigate({ kind: 'favorites' });
       return;
     }
+    if (key === 'recent-comics') {
+      navigate({ kind: 'recent-comics' });
+      return;
+    }
     if (key === 'cos-all') {
       navigate({ kind: 'cos-sets', viewKind: 'all' });
       return;
@@ -654,12 +659,13 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     };
   }, []);
 
-  const searchableKinds = ['folder', 'cos-sets', 'cos-set', ...COS_ENTITY_PAGE_KINDS];
+  const searchableKinds = ['folder', 'recent-comics', 'cos-sets', 'cos-set', ...COS_ENTITY_PAGE_KINDS];
   const searchable = searchableKinds.includes(location.kind) && (location.kind !== 'folder' || Boolean(source));
-  const refreshable = location.kind === 'roots' || location.kind.startsWith('cos-')
+  const refreshable = location.kind === 'roots' || location.kind === 'recent-comics' || location.kind.startsWith('cos-')
     || (location.kind === 'folder' && Boolean(source));
   const searchPlaceholder = {
     folder: '搜索这个文件夹',
+    'recent-comics': '搜索最近漫画或目录',
     'cos-set': '搜索套内照片文件名',
     'cos-characters': '搜索角色名称或别名',
     'cos-cosers': '搜索署名或别名',
@@ -803,6 +809,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     switch (sidebarLocation?.kind) {
       case 'roots': return 'folder';
       case 'favorites': return 'favorites';
+      case 'recent-comics': return 'recent-comics';
       case 'folder': return sidebarLocation.sourceId;
       case 'cos-sets': return sidebarLocation.fromOtherWorks ? 'cos-works' : parentLocation(sidebarLocation)?.kind || 'cos-all';
       default: return undefined;

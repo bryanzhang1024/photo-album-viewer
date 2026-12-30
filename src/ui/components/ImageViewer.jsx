@@ -51,6 +51,7 @@ export default function ImageViewer({
   albumName,
   onClose,
   onDeleted
+  ,onPresented = null
 }) {
   const [position, setPosition] = useState(() => {
     const index = Math.max(0, Math.min(initialIndex, images.length - 1));
@@ -86,6 +87,7 @@ export default function ImageViewer({
   const clickRef = useRef(null);
   const pendingAdvanceRef = useRef(null);
   const [pageError, setPageError] = useState(null);
+  const presentedKey = useRef(null);
   const previousSpreads = useRef(new Map());
   const singleSteps = useRef(new Map());
   const trackedIndex = images[position.index]?.path === position.path
@@ -354,13 +356,18 @@ export default function ImageViewer({
     const visible = pages.filter(page => !page.entry?.failed);
     const presented = visible.find(page => page.image === current) || visible[0];
     if (presented) {
+      const key = `${presented.path}:${position.index}`;
+      if (presentedKey.current !== key) {
+        presentedKey.current = key;
+        onPresented?.(presented);
+      }
       lastFrame.current = {
         pages,
         path: presented.image.path,
         index: presented.image === next ? safeIndex + 1 : safeIndex
       };
     }
-  });
+  }, [loading, pages, current, next, safeIndex, onPresented]);
   const updatePose = (image, change) => {
     if (!image) return;
     setPoses(previous => {
