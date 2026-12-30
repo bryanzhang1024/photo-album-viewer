@@ -389,7 +389,10 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
           kind: 'folder',
           sourceId: source.sourceId,
           relativePath,
-          ...(favoriteOrigin ? { origin: favoriteOrigin } : {})
+          ...(favoriteOrigin ? { origin: favoriteOrigin } : {}),
+          ...(location.comicReadContext && (relativePath === location.relativePath
+            || relativePath.startsWith(`${location.relativePath}/`))
+            ? { comicReadContext: location.comicReadContext } : {})
         })}
         comicReadContext={location.comicReadContext || null}
         onComicPresented={() => {

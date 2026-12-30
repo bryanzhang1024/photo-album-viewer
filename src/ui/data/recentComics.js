@@ -6,6 +6,9 @@ export function getRecentComics(options = {}) {
 export function saveRecentComicsRange(range) {
   return invoke(CHANNELS.RECENT_COMICS_SAVE_RANGE, range);
 }
+export function saveRecentComicsRanges(ranges) {
+  return invoke(CHANNELS.RECENT_COMICS_SAVE_RANGE, { ranges });
+}
 export function removeRecentComicsRange(rangeId) {
   return invoke(CHANNELS.RECENT_COMICS_REMOVE_RANGE, { rangeId });
 }

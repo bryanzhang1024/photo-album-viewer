@@ -29,3 +29,21 @@ export function imageMeta(item) {
   const size = Number.isFinite(item.size) ? Math.round(item.size / 1024) : 0;
   return `${size} KB · ${formatDate(item.mtimeMs || item.lastModified)}`;
 }
+
+export function comicMeta(item) {
+  const pages = `${item.imageCount ?? item.pages?.length ?? 0} 页`;
+  const source = item.group || item.relativePath || '漫画目录';
+  const when = item.recentAt ? formatRelativeDate(item.recentAt) : '';
+  return [item.available === false ? '离线' : source, pages, when].filter(Boolean).join(' · ');
+}
+
+function formatRelativeDate(value, now = Date.now()) {
+  const time = Number(value);
+  if (!Number.isFinite(time)) return '';
+  const days = Math.max(0, Math.floor((now - time) / 86400000));
+  if (days === 0) return '今天';
+  if (days === 1) return '昨天';
+  if (days < 7) return `${days} 天前`;
+  const date = new Date(time);
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+}

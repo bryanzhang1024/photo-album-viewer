@@ -82,11 +82,14 @@ const recentComicsService = new RecentComicsService({
 });
 
 ipcMain.handle(CHANNELS.RECENT_COMICS_GET, async (_event, request = {}) => {
-  const result = await recentComicsService.query(request);
-  recentComicsService.refresh().catch(error => console.warn('[RecentComics] refresh failed:', error?.message));
-  return result;
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('请求格式不正确');
+  if (request.mode !== undefined && !['recent', 'unread', 'all'].includes(request.mode)) throw new Error('筛选模式不正确');
+  for (const key of ['offset', 'limit']) if (request[key] !== undefined && (!Number.isSafeInteger(request[key]) || request[key] < 0)) throw new Error(`${key} 不正确`);
+  for (const key of ['bookId', 'contentVersion']) if (request[key] !== undefined && (typeof request[key] !== 'string' || !request[key])) throw new Error(`${key} 不正确`);
+  return recentComicsService.query(request);
 });
-ipcMain.handle(CHANNELS.RECENT_COMICS_SAVE_RANGE, async (_event, request) => recentComicsService.saveRange(request));
+ipcMain.handle(CHANNELS.RECENT_COMICS_SAVE_RANGE, async (_event, request) => request?.ranges
+  ? recentComicsService.saveRanges(request.ranges) : recentComicsService.saveRange(request));
 ipcMain.handle(CHANNELS.RECENT_COMICS_REMOVE_RANGE, async (_event, request) => recentComicsService.removeRange(request?.rangeId));
 ipcMain.handle(CHANNELS.RECENT_COMICS_REFRESH, async () => { await recentComicsService.refresh(); return recentComicsService.query({}); });
 ipcMain.handle(CHANNELS.RECENT_COMICS_MARK_VIEWED, async (_event, request) => recentComicsService.markViewed(request));

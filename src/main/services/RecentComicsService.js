@@ -65,7 +65,8 @@ async function loadJson(fsApi, filename, valid) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
-  const value = JSON.parse(raw);
+  let value;
+  try { value = JSON.parse(raw); } catch (_) { return null; }
   if (value?.version !== 1 || !valid(value)) throw new Error('最近漫画数据格式不受支持');
   return value;
 }
@@ -83,6 +84,7 @@ class RecentComicsService {
     this.indexVersion = 0;
     this.scanRequested = false;
     this.refreshError = false;
+    this.dirCache = {};
   }
 
   initialize() {
@@ -96,11 +98,16 @@ class RecentComicsService {
   async load() {
     const [state, cache] = await Promise.all([
       loadJson(this.fs, this.statePath, value => Array.isArray(value.ranges) && value.viewed && value.baselines),
-      loadJson(this.fs, this.cachePath, value => Array.isArray(value.books) && value.statuses).catch(() => null)
+      loadJson(this.fs, this.cachePath, value => Array.isArray(value.books) && value.statuses
+        && value.books.every(book => typeof book.bookId === 'string' && Array.isArray(book.memberships)
+          && book.memberships.every(member => member && typeof member.rangeId === 'string')
+          && Array.isArray(book.pages) && book.identity)).catch(() => null)
     ]);
     this.state = state || { version: 1, ranges: [], viewed: {}, baselines: {} };
     this.books = cache?.books || [];
     this.statuses = cache?.statuses || {};
+    this.dirCache = cache?.dirCache && typeof cache.dirCache === 'object' ? cache.dirCache : {};
+    this.persistedDirCache = JSON.parse(JSON.stringify(this.dirCache));
     // A missing cache cannot tell us which never-opened works were already present.
     // Rebuild that baseline instead of flooding unread; viewed records still reconcile by identity.
     this.rebuilding = new Set(cache?.rebuilding || (!cache ? this.state.ranges.map(range => range.rangeId) : []));
@@ -142,7 +149,9 @@ class RecentComicsService {
   saveRange(input) {
     return this.mutate(async () => {
       if (!input || !['standard', 'strict'].includes(input.recognitionMode)) throw new Error('请选择识别方式');
-      const previous = this.state.ranges.find(range => range.rangeId === input.rangeId);
+      const previous = this.state.ranges.find(range => range.rangeId === input.rangeId)
+        || (input.rangeId == null && input.location && this.state.ranges.find(range => range.sourceId === input.location.sourceId
+          && range.sourceGeneration === input.location.sourceGeneration && range.relativePath === (input.location.relativePath || '')));
       if (input.rangeId != null && !previous) throw new Error('关注范围已不存在');
       const target = input.location || previous;
       if (!target) throw new Error('请选择关注目录');
@@ -165,10 +174,59 @@ class RecentComicsService {
       if (previous && ['sourceId', 'relativePath', 'sourceGeneration', 'recognitionMode', 'includeLoosePages']
         .some(key => previous[key] !== range[key])) delete baselines[range.rangeId];
       await this.saveState({ ...this.state, ranges, baselines });
-      this.revision += 1;
+      const scanChanged = !previous || ['sourceId', 'relativePath', 'sourceGeneration', 'recognitionMode', 'includeLoosePages']
+        .some(key => previous[key] !== range[key]);
+      if (scanChanged) { this.revision += 1; this.refresh().catch(() => {}); }
       this.publish();
-      this.refresh().catch(() => {});
       return range;
+    });
+  }
+
+  saveRanges(inputs) {
+    return this.mutate(async () => {
+      if (!Array.isArray(inputs)) throw new Error('关注范围格式不正确');
+      const next = [];
+      const seen = new Set();
+      for (const input of inputs) {
+        if (!input || !['standard', 'strict'].includes(input.recognitionMode)) throw new Error('请选择识别方式');
+        const previous = this.state.ranges.find(range => range.rangeId === input.rangeId);
+        const target = input.location || previous;
+        if (!target) throw new Error('请选择关注目录');
+        const key = `${target.sourceId}:${target.sourceGeneration}:${target.relativePath || ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const resolved = input.location ? await this.resolveDirectory(target) : {};
+        const range = {
+          rangeId: previous?.rangeId || randomUUID(), sourceId: resolved.source?.sourceId || target.sourceId,
+          relativePath: target.relativePath || '', sourceGeneration: target.sourceGeneration,
+          label: (typeof input.label === 'string' && input.label.trim().slice(0, 120)) || previous?.label || path.basename(resolved.directory || target.relativePath || '') || resolved.source?.label,
+          recognitionMode: input.recognitionMode, includeLoosePages: input.includeLoosePages === true,
+          groupByFirstLevel: input.groupByFirstLevel === true
+        };
+        if (resolved.directory && !(await this.fs.lstat(resolved.directory)).isDirectory()) throw new Error('请选择文件夹');
+        next.push(range);
+      }
+      const previousRanges = this.state.ranges;
+      const byId = new Map(next.map(range => [range.rangeId, range]));
+      const ranges = next;
+      const baselines = { ...this.state.baselines };
+      for (const range of previousRanges) if (!byId.has(range.rangeId)) delete baselines[range.rangeId];
+      for (const range of next) {
+        const previous = previousRanges.find(item => item.rangeId === range.rangeId);
+        if (previous && ['sourceId', 'relativePath', 'sourceGeneration', 'recognitionMode', 'includeLoosePages']
+          .some(key => previous[key] !== range[key])) delete baselines[range.rangeId];
+      }
+      const changed = JSON.stringify(previousRanges) !== JSON.stringify(ranges);
+      const scanChanged = previousRanges.length !== ranges.length || ranges.some(range => {
+        const previous = previousRanges.find(item => item.rangeId === range.rangeId);
+        return !previous || ['sourceId', 'relativePath', 'sourceGeneration', 'recognitionMode', 'includeLoosePages']
+          .some(key => previous[key] !== range[key]);
+      });
+      await this.saveState({ ...this.state, ranges, baselines });
+      if (!changed) return ranges;
+      if (scanChanged) { this.revision += 1; this.refresh().catch(() => {}); }
+      this.publish();
+      return ranges;
     });
   }
 
@@ -206,14 +264,14 @@ class RecentComicsService {
     for (const book of this.books) {
       const memberships = book.memberships.filter(item => rangesById.has(item.rangeId));
       if (!memberships.length) continue;
-      total += 1;
       const unread = this.isUnread(book);
-      if (unread) unreadCount += 1;
-      if ((mode === 'unread' && !unread) || (mode === 'recent' && book.recentAt < cutoff)) continue;
       const matching = rangeId ? memberships.filter(item => item.rangeId === rangeId) : memberships;
       if (!matching.length || !terms.every(term => [
         book.title, ...matching.flatMap(item => [item.group, item.relativePath, rangesById.get(item.rangeId).label])
       ].some(text => text.toLowerCase().includes(term)))) continue;
+      if ((mode === 'unread' && !unread) || (mode === 'recent' && book.recentAt < cutoff)) continue;
+      total += 1;
+      if (unread) unreadCount += 1;
       results.push({ book, memberships, matching, unread });
     }
     const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
@@ -313,14 +371,15 @@ class RecentComicsService {
         const revision = this.revision;
         this.scanningRevision = revision;
         const scans = [];
-        // Every window and range shares this budget: at most two directories in flight.
+        // Commit each completed range so fast directories become visible immediately.
         for (const range of this.state.ranges) {
           if (revision !== this.revision) break;
           scans.push(await this.scanRange(range, () => revision !== this.revision));
+          await this.mutate(async () => {
+            if (revision === this.revision) await this.commitScans(scans);
+          });
+          if (revision === this.revision) this.publish();
         }
-        await this.mutate(async () => {
-          if (revision === this.revision) await this.commitScans(scans);
-        });
       } while (this.scanRequested);
     } catch (error) {
       this.refreshError = true;
@@ -408,7 +467,16 @@ class RecentComicsService {
       const stats = await this.fs.lstat(node.directory, { bigint: true });
       if (!stats.isDirectory() || !within(root, node.directory)
         || await this.fs.realpath(node.directory) !== node.directory) throw new Error('目录已移动');
+      const cacheKey = node.directory;
+      const cached = this.dirCache[cacheKey];
+      const currentMtime = Number(stats.mtimeMs);
+      const currentIdentity = identityKey(identityOf(stats));
       const entries = await this.fs.readdir(node.directory, { withFileTypes: true });
+      const entryNames = entries.map(entry => entry.name).filter(name => !isStaging(name) && isPortableRelativePath(name)).sort();
+      if (cached && Number(cached.mtimeMs) === currentMtime && cached.identityKey === currentIdentity
+        && JSON.stringify(cached.entryNames || []) === JSON.stringify(entryNames)) {
+        return { ...node, identity: identityOf(stats), children: cached.children || [], pages: cached.pages || [] };
+      }
       const children = [];
       const pages = [];
       for (const entry of entries) {
@@ -425,6 +493,7 @@ class RecentComicsService {
         }
       }
       pages.sort((a, b) => compareNames(a.name, b.name));
+      this.dirCache[node.directory] = { mtimeMs: Number(stats.mtimeMs), identityKey: identityKey(identityOf(stats)), entryNames, children, pages };
       return { ...node, identity: identityOf(stats), children, pages };
     } catch (_) {
       return { ...node, error: true };
@@ -504,7 +573,12 @@ class RecentComicsService {
       || compareNames(left.title, right.title) || left.bookId.localeCompare(right.bookId));
     // Save the inventory before declaring a first scan complete. A crash in between
     // can repeat baselining, but won't turn the historical inventory into new books.
-    await writeJsonAtomic(this.fs, this.cachePath, { version: 1, books, statuses, rebuilding: [...rebuilding] }, { pretty: false });
+    const nextCache = { version: 1, books, statuses, rebuilding: [...rebuilding], dirCache: this.dirCache };
+    const previousCache = { version: 1, books: this.books, statuses: this.statuses, rebuilding: [...this.rebuilding], dirCache: this.persistedDirCache };
+    if (JSON.stringify(previousCache) !== JSON.stringify(nextCache)) {
+      await writeJsonAtomic(this.fs, this.cachePath, nextCache, { pretty: false });
+      this.persistedDirCache = JSON.parse(JSON.stringify(this.dirCache));
+    }
     if (Object.keys(baselines).length !== Object.keys(this.state.baselines).length) {
       await this.saveState({ ...this.state, baselines });
     }

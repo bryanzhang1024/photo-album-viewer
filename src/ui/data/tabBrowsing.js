@@ -75,6 +75,10 @@ function cleanPreferences(value, identity) {
   }
   if (identity?.kind === 'recent-comics') {
     if (['recent', 'unread', 'all'].includes(value?.recentComicsMode)) clean.recentComicsMode = value.recentComicsMode;
+    if (typeof value?.recentComicsRangeId === 'string' && value.recentComicsRangeId) clean.recentComicsRangeId = value.recentComicsRangeId;
+  }
+  if (identity?.kind === 'recent-comics') {
+    if (['recent', 'unread', 'all'].includes(value?.recentComicsMode)) clean.recentComicsMode = value.recentComicsMode;
     if (value?.recentComicsRangeId === null || typeof value?.recentComicsRangeId === 'string') {
       clean.recentComicsRangeId = value.recentComicsRangeId;
     }
