@@ -234,17 +234,26 @@ const STEPS = [
         const input = document.querySelector('input[type="search"]');
         if (!input) return { ok: false, reason: '找不到搜索框' };
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        const readCount = () => [...document.querySelectorAll('.page-header-count')].map((el) => el.textContent).join(' ');
+        const waitFor = async (predicate, timeout = 1800) => {
+          const end = Date.now() + timeout;
+          while (Date.now() < end) {
+            if (predicate()) return true;
+            await sleep(80);
+          }
+          return predicate();
+        };
         input.focus();
         setter.call(input, 'a.jpg');
         input.dispatchEvent(new Event('input', { bubbles: true }));
-        await sleep(500);
-        const count = [...document.querySelectorAll('.page-header-count')].map((el) => el.textContent).join(' ');
+        await waitFor(() => readCount().includes('个结果'));
+        const count = readCount();
         const hasResultText = count.includes('个结果');
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await sleep(100);
         document.querySelector('[aria-label="清除当前搜索"]')?.click();
-        await sleep(400);
-        const after = [...document.querySelectorAll('.page-header-count')].map((el) => el.textContent).join(' ');
+        await waitFor(() => !readCount().includes('个结果'));
+        const after = readCount();
         return { ok: hasResultText && !after.includes('个结果'), count, after };
       })()`);
       assert(detail.ok, '搜索没有改变计数，或 Esc 没有清空', detail);
