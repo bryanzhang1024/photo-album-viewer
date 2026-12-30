@@ -30,11 +30,20 @@ export function imageMeta(item) {
   return `${size} KB · ${formatDate(item.mtimeMs || item.lastModified)}`;
 }
 
-export function comicMeta(item) {
+function comicAttribution(item) {
+  if (item.group) return item.group;
+  const segments = String(item.relativePath || '').split('/').filter(Boolean);
+  if (segments.length === 0) return '';
+  const parents = segments[segments.length - 1] === item.title ? segments.slice(0, -1) : segments;
+  return parents[parents.length - 1] || '';
+}
+
+export function comicMeta(item, now = Date.now()) {
   const pages = `${item.imageCount ?? item.pages?.length ?? 0} 页`;
-  const source = item.group || item.relativePath || '漫画目录';
-  const when = item.recentAt ? formatRelativeDate(item.recentAt) : '';
-  return [item.available === false ? '离线' : source, pages, when].filter(Boolean).join(' · ');
+  const source = comicAttribution(item);
+  if (item.available === false) return ['离线', pages, source].filter(Boolean).join(' · ');
+  const when = item.recentAt ? formatRelativeDate(item.recentAt, now) : '';
+  return [pages, when, source].filter(Boolean).join(' · ');
 }
 
 function formatRelativeDate(value, now = Date.now()) {
@@ -43,7 +52,11 @@ function formatRelativeDate(value, now = Date.now()) {
   const days = Math.max(0, Math.floor((now - time) / 86400000));
   if (days === 0) return '今天';
   if (days === 1) return '昨天';
-  if (days < 7) return `${days} 天前`;
+  if (days < 7) return `${days}天前`;
   const date = new Date(time);
-  return `${date.getMonth() + 1}月${date.getDate()}日`;
+  const current = new Date(now);
+  if (date.getFullYear() !== current.getFullYear()) {
+    return `${String(date.getFullYear()).slice(-2)}/${date.getMonth() + 1}`;
+  }
+  return `${date.getMonth() + 1}/${date.getDate()}`;
 }
