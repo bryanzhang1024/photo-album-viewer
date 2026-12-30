@@ -7,6 +7,7 @@ export function pageIdentity(location) {
   if (kind === 'folder') {
     return { kind, sourceId: location.sourceId, relativePath: location.relativePath || '' };
   }
+  if (kind === 'recent-comics') return { kind };
   if (kind === 'cos-sets') {
     return {
       kind, viewKind: location.viewKind || 'all', entityId: location.entity?.id || location.entityId || null,
@@ -71,6 +72,12 @@ function cleanPreferences(value, identity) {
   }
   if (identity?.kind === 'cos-characters' && typeof value?.characterPinnedOnly === 'boolean') {
     clean.characterPinnedOnly = value.characterPinnedOnly;
+  }
+  if (identity?.kind === 'recent-comics') {
+    if (['recent', 'unread', 'all'].includes(value?.recentComicsMode)) clean.recentComicsMode = value.recentComicsMode;
+    if (value?.recentComicsRangeId === null || typeof value?.recentComicsRangeId === 'string') {
+      clean.recentComicsRangeId = value.recentComicsRangeId;
+    }
   }
   return clean;
 }

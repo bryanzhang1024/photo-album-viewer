@@ -94,6 +94,6 @@ test('图库与照片来源默认折叠，打开后显示全部五个 Cos 入口
   const heading = screen.getByText('Cos 图库');
   expect(heading).not.toHaveAttribute('type', 'button');
   expect(screen.queryByRole('button', { name: 'Cos 图库' })).not.toBeInTheDocument();
-  const items = [...heading.parentElement.children].slice(4, 9);
+  const items = [...heading.parentElement.children].slice(5, 10);
   expect(items.map(item => item.textContent)).toEqual(['全部作品', '按角色', '按署名', '按原作', '按风格']);
 });

@@ -69,7 +69,9 @@ export default function FolderPage({
   folderPinMenuItem,
   onOpenInNewWindow,
   selectionScope = '',
-  watchPaneId = 'first'
+  watchPaneId = 'first',
+  comicReadContext = null,
+  onComicPresented = null
 }) {
   const {
     status, snapshot, items, error, reload, refreshGeneration, refreshPending,
@@ -757,6 +759,7 @@ export default function FolderPage({
           albumPath={snapshot?.locator?.absolutePath || ''}
           albumName={title}
           onClose={closeViewer}
+          onPresented={image => onComicPresented?.(image)}
           onDeleted={(image) => {
             setDeletedKeys((prev) => new Set(prev).add(image.key));
           }}

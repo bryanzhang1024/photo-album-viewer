@@ -8,7 +8,8 @@ const NAV_GROUPS = [
     title: '浏览',
     items: [
       { key: 'folder', label: '文件夹', icon: FolderIcon },
-      { key: 'favorites', label: '我的收藏', icon: HeartIcon }
+      { key: 'favorites', label: '我的收藏', icon: HeartIcon },
+      { key: 'recent-comics', label: '最近漫画', icon: GridIcon }
     ]
   },
   {

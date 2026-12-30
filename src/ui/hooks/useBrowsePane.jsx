@@ -17,6 +17,8 @@ import { appendTabVisit, cosListVariant } from '../data/tabBrowsing';
 import { openFavoriteFolder } from '../data/favorites';
 import { MenuCapabilitiesContext } from '../hooks/useMenuCapabilities';
 import { SINGLETON_WORKS_ID } from '../../common/cosWorks';
+import RecentComicsPage from '../features/recentComics/RecentComicsPage';
+import { markRecentComicViewed } from '../data/recentComics';
 
 const ROOTS = { kind: 'roots' };
 
@@ -277,7 +279,14 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
     <CosLibraryProvider enabled={location.kind.startsWith('cos-')}>
     <PagePreferencesContext.Provider value={pagePreferences}>
     <ScrollMemoryContext.Provider key={pageKey} value={scrollMemory}>
-    {location.kind === 'favorites' ? (
+    {location.kind === 'recent-comics' ? (
+      <RecentComicsPage
+        searchQuery={searchQuery}
+        onOpenComic={item => navigate({ kind: 'folder', sourceId: item.sourceId, relativePath: item.relativePath, comicReadContext: { bookId: item.bookId, contentVersion: item.contentVersion } })}
+        onOpenInNewTab={item => navigate({ kind: 'folder', sourceId: item.sourceId, relativePath: item.relativePath, comicReadContext: { bookId: item.bookId, contentVersion: item.contentVersion } }, { newTab: true })}
+        onPin={item => folderPinMenuItem?.({ kind: 'folder', sourceId: item.sourceId, relativePath: item.relativePath })?.onSelect?.()}
+      />
+    ) : location.kind === 'favorites' ? (
       <FavoritesPage
         viewMode={favoritesViewMode}
         onOpenFolder={(_item, _collection, queue, index) => openFavorite(queue, index)}
@@ -382,6 +391,11 @@ export default function useBrowsePane(paneId, tab, { visible, focused,
           relativePath,
           ...(favoriteOrigin ? { origin: favoriteOrigin } : {})
         })}
+        comicReadContext={location.comicReadContext || null}
+        onComicPresented={() => {
+          const context = location.comicReadContext;
+          if (context?.bookId && context.contentVersion) markRecentComicViewed(context.bookId, context.contentVersion).catch(() => {});
+        }}
       />
     ) : (
       <div style={{ padding: 48, color: 'var(--text-dim)', textAlign: 'center', fontSize: 12.5 }}>
