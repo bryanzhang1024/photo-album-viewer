@@ -38,7 +38,7 @@ Photo Album Viewer 是维护者在宿舍 Mac（Mac Studio）上长期日用的�
   - 仅 webpack 配置调整或用户明确要求时，可只跑 `npm run build:webpack`。
   - 仅当用户明确要求 DMG/ZIP 分发产物，或合并到 `main` 且需要安装包交付时，运行 `npm run build:release`。
   - `dist/` 为本地构建输出，默认不入库；缺少 macOS Developer ID 证书导致跳过签名时记为分发风险，不视为构建失败。
-- **本机安装与可恢复交付**：影响软件的功能、修复或配置在测试与构建通过后，默认将本次生成的 `.app` 安装到 `/Applications/Photo Album Viewer.app`（无需再次确认，除非用户明确说明本次不安装）。替换前先正常退出旧版并保留可恢复旧版副本，安装后核对版本号并做真实启动验收；仅文档或规则更新无需构建与安装。
+- **本机安装**：影响软件的功能、修复或配置在测试与构建通过后，默认将本次生成的 `.app` 直接覆盖安装到 `/Applications/Photo Album Viewer.app`（无需再次确认，除非用户明确说明本次不安装）。替换前先正常退出旧版，**不要在 `~/Applications`、`Application Support` 或 `/tmp` 保留历史 `.app` 备份副本**（历史版本依赖 Git 随时重编），安装后核对版本号并做真实启动验收；仅文档或规则更新无需构建与安装。
 - **性能基线纪律**：性能优化须基于 `npm run perf:report` 与固定负载基线做 A/B 对比，以实测数据与正确性门槛决定是否晋级（参考 `.3things/plan-performance-system.md`）。
 
 ## 版本、分支与提交
