@@ -8,8 +8,25 @@ import {
   invalidateThumbnailKey,
   retainThumbnailPath,
   subscribeThumbnailCacheInvalidation,
-  getThumbnailCacheGeneration
+  getThumbnailCacheGeneration,
+  peekThumbnail,
+  peekThumbnailByPath,
+  peekLatestThumbnailByPath
 } from '../data/thumbnails';
+
+function resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl }) {
+  if (retryUrl) return '';
+  try {
+    const exact = absolutePath
+      ? peekThumbnailByPath(absolutePath, modifiedAt, { size })
+      : peekThumbnail(rootPath, relativePath, modifiedAt, { size });
+    if (exact || coverRevision === undefined) return exact;
+    const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
+    return peekLatestThumbnailByPath(path);
+  } catch {
+    return '';
+  }
+}
 
 /** 异步缩略图：先占位，拿到 URL 后替换；加载失败淘汰该结果并重试一次。 */
 export default function Thumb({
@@ -19,7 +36,7 @@ export default function Thumb({
     : Number.isFinite(lastModified) ? lastModified
     : lastModified instanceof Date ? lastModified.getTime()
     : typeof lastModified === 'string' ? Date.parse(lastModified) : undefined;
-  const [src, setSrc] = useState('');
+  const [src, setSrc] = useState(() => resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl: '' }));
   const [retryUrl, setRetryUrl] = useState('');
   const retriedRef = useRef(false);
   const versionRef = useRef(null);
@@ -32,7 +49,7 @@ export default function Thumb({
 
   useEffect(() => {
     let alive = true;
-    setSrc('');
+    setSrc(resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl }));
     let path;
     try {
       path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
@@ -84,8 +101,6 @@ export default function Thumb({
       className={`thumb ${className}`}
       src={src}
       alt=""
-      loading="lazy"
-      decoding="async"
       draggable={false}
       onError={() => {
         if (retriedRef.current) {

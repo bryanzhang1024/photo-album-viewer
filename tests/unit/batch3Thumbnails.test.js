@@ -59,6 +59,31 @@ describe('thumbnail consumers', () => {
       .toEqual([[CHANNELS.GET_THUMBNAIL, imagePath, 0, 100], [CHANNELS.GET_THUMBNAIL, imagePath, 0, 200]]);
   });
 
+  test('renders a cached thumbnail synchronously when a card remounts', async () => {
+    api.invoke.mockResolvedValue(thumbnailUrl);
+    await loadThumbnail('/photos', 'cover.jpg', 0, 100);
+
+    const { container } = render(<Thumb rootPath="/photos" relativePath="cover.jpg" mtimeMs={100} />);
+    expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl);
+    expect(container.querySelector('.thumb-empty')).toBeNull();
+  });
+
+  test('keeps a cached folder cover visible while its version is revalidated', async () => {
+    const version = deferred();
+    api.invoke.mockImplementation((channel) => (
+      channel === CHANNELS.GET_IMAGE_METADATA ? version.promise : Promise.resolve(thumbnailUrl)
+    ));
+    await loadThumbnail('/photos', 'cover.jpg', 0, 100);
+
+    const { container } = render(
+      <Thumb rootPath="/photos" relativePath="cover.jpg" mtimeMs={100} coverRevision={1} />
+    );
+    expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl);
+    expect(container.querySelector('.thumb-empty')).toBeNull();
+    version.resolve({ mtimeMs: 100 });
+    await waitFor(() => expect(container.querySelector('img')).toHaveAttribute('src', thumbnailUrl));
+  });
+
   test('only cancels when the last folder or Cos card for the same path unmounts', async () => {
     const pending = deferred();
     api.invoke.mockImplementation((channel) => {

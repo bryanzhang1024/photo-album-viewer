@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CollectionsIcon } from '../icons';
-import { loadMediaThumbnail, invalidateMediaThumbnail, getCosCoverRevision, subscribeCosCoverChanges } from '../data/cos';
+import { loadMediaThumbnail, invalidateMediaThumbnail, peekMediaThumbnail, getCosCoverRevision, subscribeCosCoverChanges } from '../data/cos';
 import { retainThumbnailPath, subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration } from '../data/thumbnails';
 
 /** Cos 封面缩略图：先占位，拿到 URL 后替换；失效时自动重试一次。 */
 export default function CosThumb({ mediaId, className = '', deferRequest = false }) {
-  const [src, setSrc] = useState('');
   const [retryUrl, setRetryUrl] = useState('');
+  const [src, setSrc] = useState(() => (!retryUrl && mediaId ? peekMediaThumbnail(mediaId) : ''));
   const thumbRef = useRef(null);
   const retriedRef = useRef(false);
   const generation = useSyncExternalStore(subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration);
@@ -19,7 +19,8 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
 
   useEffect(() => {
     let alive = true;
-    setSrc('');
+    const cachedSrc = !retryUrl && mediaId ? peekMediaThumbnail(mediaId) : '';
+    setSrc(cachedSrc);
     if (!mediaId) return undefined;
 
     let release;
@@ -67,8 +68,6 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
       className={`thumb ${className}`}
       src={src}
       alt=""
-      loading="lazy"
-      decoding="async"
       draggable={false}
       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       onError={() => {
