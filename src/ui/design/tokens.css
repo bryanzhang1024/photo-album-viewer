@@ -40,7 +40,7 @@
   --success-border: #42735d;
 
   /* 尺寸 */
-  --toolbar-height: 46px;
+  --toolbar-height: 52px;
   --traffic-light-space: 78px;
   --header-height: 56px;
   --statusbar-height: 24px;
@@ -57,11 +57,11 @@
   --radius-window: 11px;
 
   /* 字号 */
-  --font-ui: 12.5px;
-  --font-caption: 11px;
+  --font-ui: 13.5px;
+  --font-caption: 12px;
   --font-title: 20px;
   --font-title-compact: 14.5px;
-  --font-card-title: 12px;
+  --font-card-title: 13px;
 
   --font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
 }

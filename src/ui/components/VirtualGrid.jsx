@@ -28,6 +28,7 @@ export default function VirtualGrid({
   selection = null,
   scrollToIndex = null,
   onColumnsChange,
+  onWheel,
   preservePositionScope = null,
   renderItem
 }) {
@@ -293,6 +294,7 @@ export default function VirtualGrid({
       className={`folder-scroll${selection ? ' image-selection-grid' : ''}`}
       tabIndex={0}
       aria-label="文件网格"
+      onWheel={onWheel}
       onPointerDown={event => {
         if (!selection || event.isPrimary === false) return;
         const target = event.target;

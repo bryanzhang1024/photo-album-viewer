@@ -1,5 +1,6 @@
 import React from 'react';
 import { SortAscIcon, SortDescIcon } from '../../icons';
+import DensitySlider from '../../components/DensitySlider';
 import { defaultSortDirection } from '../../data/prefs';
 
 /**
@@ -47,16 +48,7 @@ export default function CosHeaderControls({
           </button>
         </>
       ) : null}
-      <input
-        className="ctrl-range"
-        type="range"
-        min="0"
-        max="2"
-        step="1"
-        value={density}
-        aria-label="缩略图大小"
-        onChange={(event) => onDensityChange?.(Number(event.target.value))}
-      />
+      <DensitySlider value={density} onChange={onDensityChange} />
     </>
   );
 }

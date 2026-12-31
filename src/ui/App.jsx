@@ -197,7 +197,11 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
   const openNewTab = () => navigate(effectiveLocation, { newTab: true });
 
   const selectTab = id => {
-    if (id === activeTabId) return;
+    if (id === activeTabId) {
+      const current = tabs.find(tab => tab.id === id);
+      if (current?.pinned && homeAwayFromCurrent(current)) returnToPinnedHome(current);
+      return;
+    }
     if (document.activeElement === searchInputRef.current) searchInputRef.current.blur();
     setLayout(previous => selectPaneTab(previous, id));
   };
@@ -229,7 +233,7 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     const pane = Object.values(panes).find(item => item.activeTabId === tab.id);
     if (pane) pane.navigate(home);
     else setTabs(previous => previous.map(item => item.id === tab.id ? appendTabVisit(item, home) : item));
-    selectTab(tab.id);
+    if (tab.id !== activeTabId) selectTab(tab.id);
   };
 
   const setTabPinned = (target, pinned) => {
@@ -826,15 +830,19 @@ export default function App({ startup = getBrowseWindowStartup(window.location) 
     const folder = current.kind === 'folder';
     const absolutePath = folder && root && isPortableRelativePath(relativePath)
       ? resolvePortableRelativePath(root.rootPath, relativePath) : '';
-    const title = titleFor(current, sources);
+    const title = tab.pinned ? titleFor(tab.pinnedHome || current, sources) : titleFor(current, sources);
     const parents = routeParentLabels(current);
-    const subtitle = folder ? parentPathLabel(absolutePath || relativePath) : [...parents].reverse().join(' ‹ ');
     const home = homeAwayFromCurrent(tab);
+    const subtitle = home
+      ? titleFor(current, sources)
+      : (folder ? parentPathLabel(absolutePath || relativePath) : [...parents].reverse().join(' ‹ '));
     return {
       id: tab.id, kind: current.kind, title, subtitle,
       path: absolutePath || (folder ? relativePath || title : [...parents, title].join(' / ')),
       pinned: tab.pinned,
       returnLabel: home ? `回到起点：${titleFor(home, sources)}` : null,
+      returnTitle: home ? `回到 ${titleFor(home, sources)}` : null,
+      drifted: Boolean(home),
       active: tab.id === activeTabId
     };
   });

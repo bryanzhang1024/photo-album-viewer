@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { cosListVariant, createSessionSerializer, decodeTabSnapshot, limitScrollMemories, pageIdentity } from '../data/tabBrowsing';
+import { cosListVariant, createSessionSerializer, decodeTabSnapshot, limitScrollMemories, pageIdentity, sameTabLocation } from '../data/tabBrowsing';
 import { isCosPersonPage, normalizeCosPersonSetType } from '../data/prefs';
 
 let tabSequence = 0;
@@ -16,9 +16,22 @@ export function createTab(location) {
 const TAB_SESSION_KEY = 'pav.tabs.v1';
 const TAB_GROUP_KEY = 'pav.tabgroup.v1';
 
+function resetDriftedPinnedTabs(session) {
+  if (!session?.tabs) return session;
+  return {
+    ...session,
+    tabs: session.tabs.map((tab) => {
+      if (!tab?.pinned || !tab.pinnedHome) return tab;
+      const current = tab.history?.[tab.historyIndex];
+      if (sameTabLocation(current, tab.pinnedHome)) return tab;
+      return { ...tab, history: [tab.pinnedHome], historyIndex: 0 };
+    })
+  };
+}
+
 function loadTabSession() {
   try {
-    return decodeTabSnapshot(window.localStorage.getItem(TAB_SESSION_KEY), createTabId);
+    return resetDriftedPinnedTabs(decodeTabSnapshot(window.localStorage.getItem(TAB_SESSION_KEY), createTabId));
   } catch (_error) {
     return null;
   }

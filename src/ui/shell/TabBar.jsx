@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { ChevronLeftIcon, CloseIcon, FolderIcon, GridIcon, HeartIcon, PlusIcon } from '../icons';
+import { CloseIcon, FolderIcon, GridIcon, HeartIcon, PlusIcon, RotateIcon } from '../icons';
 
-function LocationIcon({ kind }) {
-  if (kind === 'favorites') return <HeartIcon />;
-  if (kind?.startsWith('cos-')) return <GridIcon />;
-  return <FolderIcon />;
+function LocationIcon({ kind, drifted }) {
+  let icon = <FolderIcon />;
+  if (kind === 'favorites') icon = <HeartIcon />;
+  else if (kind?.startsWith('cos-')) icon = <GridIcon />;
+  return <span className={`tab-icon${drifted ? ' is-drifted' : ''}`}>{icon}{drifted ? <i className="tab-drift-dot" aria-hidden="true" /> : null}</span>;
 }
 
 function LocationLabel({ title, subtitle }) {
@@ -68,7 +69,7 @@ function TabSection({ pinned, tabs, onSelect, onClose, onReturnHome, onNew, onCo
                 onContextMenu(event, tab.id);
               }}
             >
-              <LocationIcon kind={tab.kind} />
+              <LocationIcon kind={tab.kind} drifted={tab.drifted} />
               <LocationLabel {...tab} />
             </button>
             {tab.returnLabel ? (
@@ -76,10 +77,10 @@ function TabSection({ pinned, tabs, onSelect, onClose, onReturnHome, onNew, onCo
                 className="tab-action"
                 type="button"
                 aria-label={tab.returnLabel}
-                title={tab.returnLabel}
+                title={tab.returnTitle || tab.returnLabel}
                 onClick={() => onReturnHome?.(tab.id)}
               >
-                <ChevronLeftIcon />
+                <RotateIcon />
               </button>
             ) : !pinned ? (
               <button
