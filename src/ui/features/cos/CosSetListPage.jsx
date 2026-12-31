@@ -23,6 +23,7 @@ import { RECENT_COS_OPTIONS } from '../../../common/cosFirstIntake';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import { minWidthForDensity, useCosDensity, useCosHideSelfies, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
+import { useDensityWheel } from '../../components/DensitySlider';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
 import useCharacterPins from './useCharacterPins';
@@ -71,6 +72,7 @@ export default function CosSetListPage({
   const [hideSelfies, setHideSelfies] = useCosHideSelfies();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
+  const onDensityWheel = useDensityWheel(density, setDensity);
   const options = useMemo(() => ({
     ...(recentOnly ? RECENT_COS_OPTIONS : { sortBy: sort.field, sortDirection: sort.direction }),
     ...(viewKind === 'characters' && entity?.id ? { characterId: entity.id } : {}),
@@ -252,6 +254,7 @@ export default function CosSetListPage({
         {cards.length > 0 ? (
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
             onColumnsChange={setColumns}
+            onWheel={onDensityWheel}
             items={cards}
             scrollToIndex={scrollRequest}
             textHeight={62}

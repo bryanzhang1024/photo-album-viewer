@@ -231,7 +231,7 @@ button {
   align-items: center;
   gap: 9px;
   width: 100%;
-  height: 28px;
+  height: 32px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-control);
@@ -350,7 +350,7 @@ button {
 .page-header-compact {
   gap: 9px;
   padding: 8px 18px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-dim);
 }
 .page-header-sep {
@@ -382,7 +382,7 @@ button {
 }
 .sidebar-hint {
   padding: 6px 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-dimmer);
   line-height: 1.5;
 }
@@ -771,7 +771,7 @@ button.list-head-cell.active {
 }
 
 .ctrl-select {
-  height: 24px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-control);
@@ -780,9 +780,35 @@ button.list-head-cell.active {
   font-size: 12px;
 }
 
-.ctrl-range {
+.density-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+}
+
+.density-step {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.density-step:hover:not(:disabled) { color: var(--text); }
+.density-step:disabled { opacity: .35; cursor: default; }
+.density-grid { display: inline-flex; }
+.density-grid-small { transform: scale(.78); }
+.density-grid-large { transform: scale(1.12); }
+.density-slider .ctrl-range {
   width: 74px;
+  margin: 0;
   accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .album-nav {
@@ -795,7 +821,7 @@ button.list-head-cell.active {
 .album-pos {
   min-width: 64px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -966,3 +992,6 @@ button.list-head-cell.active {
 .pane-move-notice details[open] { flex-basis: 100%; order: 1; }
 .pane-move-notice ul { max-height: 8em; overflow: auto; margin: 5px 0 0; padding-left: 20px; }
 .pane-move-notice li { overflow-wrap: anywhere; }
+
+.tab-icon { position: relative; display: inline-flex; flex: 0 0 auto; }
+.tab-drift-dot { position: absolute; right: -3px; bottom: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--sidebar); }

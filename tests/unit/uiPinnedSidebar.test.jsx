@@ -122,10 +122,11 @@ test.each([false, true])('pins a folder card with an existing ordinary tab: %s',
   expect(tabCount()).toBe(2);
   if (existing) {
     fireEvent.click(screen.getByRole('button', { name: '后退' }));
-    expect(pins().getByRole('tab', { name: '文件夹' })).toBe(activeTab());
+    expect(pins().getByRole('tab', { name: '同名' })).toBe(activeTab());
+    expect(activeTab()).toHaveAccessibleDescription('文件夹');
     fireEvent.click(ordinary().getByRole('tab', { name: 'Downloads' }));
     tabAction(await folderCard('同名'), '固定为常驻标签');
-    expect(activeTab()).toHaveAccessibleName('文件夹');
+    expect(activeTab()).toHaveAccessibleName('同名');
     expect(tabCount()).toBe(2);
   }
 });
@@ -139,37 +140,44 @@ test('a folder-card action matches a pin by its home and focuses the other pane 
   tabAction(await folderCard('002-画师'), '固定为常驻标签');
   expect(main).toHaveAttribute('data-focused', 'false');
   expect(other).toHaveAttribute('data-focused', 'true');
-  expect(activeTab()).toHaveAccessibleName('寺田');
+  expect(activeTab()).toHaveAccessibleName('002-画师');
   expect(tabCount()).toBe(2);
 });
 
-test('the pinned tab follows navigation and returns via button, menu, and close-tab without closing', async () => {
+test('the pinned tab follows navigation and returns via click-again, button, menu, and close-tab without closing', async () => {
   const { emit } = setup({ tabs: [pinned(onArtists)] });
   const closeWindow = jest.spyOn(window, 'close').mockImplementation(() => {});
   const homeAction = () => pins().queryByRole('button', { name: '回到起点：002-画师' });
   expect(homeAction()).toBeNull();
   fireEvent.click(await folderCard('寺田'));
-  expect(activeTab()).toHaveAccessibleName('寺田');
-  expect(activeTab()).toHaveAccessibleDescription('002-画师 ‹ 兴趣 ‹ Collection ‹ 1TB');
-  expect(homeAction()).toHaveAttribute('title', '回到起点：002-画师');
-  fireEvent.click(homeAction());
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(activeTab()).toHaveAccessibleDescription('寺田');
+  expect(activeTab().querySelector('.tab-drift-dot')).not.toBeNull();
+  expect(homeAction()).toHaveAttribute('title', '回到 002-画师');
+  // Clicking the active drifted pinned tab returns it directly to pinnedHome (Arc anchor behavior)
+  fireEvent.click(activeTab());
   expect(activeTab()).toHaveAccessibleName('002-画师');
   expect(homeAction()).toBeNull();
   const back = screen.getByRole('button', { name: '后退' });
   const forward = screen.getByRole('button', { name: '前进' });
   fireEvent.click(back);
-  expect(activeTab()).toHaveAccessibleName('寺田');
+  expect(activeTab()).toHaveAccessibleDescription('寺田');
+  expect(homeAction()).not.toBeNull();
+  fireEvent.click(homeAction());
+  expect(homeAction()).toBeNull();
+  fireEvent.click(back);
+  expect(activeTab()).toHaveAccessibleDescription('寺田');
   fireEvent.click(forward);
-  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(homeAction()).toBeNull();
   fireEvent.click(back);
   tabAction(activeTab(), '回到起点');
-  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(homeAction()).toBeNull();
   fireEvent.click(back);
   fireEvent.keyDown(window, { key: 'w', metaKey: true });
-  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(homeAction()).toBeNull();
   fireEvent.click(back);
   act(() => emit(CHANNELS.MENU_COMMAND, { command: 'close-tab' }));
-  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(homeAction()).toBeNull();
   flush();
   const atHome = localStorage.getItem('pav.tabs.v1');
   fireEvent.keyDown(window, { key: 'w', metaKey: true });
@@ -181,7 +189,7 @@ test('the pinned tab follows navigation and returns via button, menu, and close-
   expect(closeWindow).toHaveBeenCalledTimes(1);
 });
 
-test('restores the pin and its current visit from both automatic and manually saved sessions', async () => {
+test('restores pinned tabs back to home on launch while preserving ordinary tabs and manual tab groups', async () => {
   const app = setup({ tabs: [tab(roots), tab(onArtists)], activeIndex: 1 });
   await folderCard('寺田');
   flush(); // Prime the session cache before adding pin metadata to the same history.
@@ -196,12 +204,15 @@ test('restores the pin and its current visit from both automatic and manually sa
   expect(JSON.parse(localStorage.getItem('pav.tabgroup.v1')).tabs[0]).toMatchObject(saved);
   app.unmount();
   setup({ restore: true });
-  expect(activeTab()).toHaveAccessibleName('寺田');
-  expect(pins().getByRole('button', { name: '回到起点：002-画师' })).toBeInTheDocument();
+  // Launch restore resets drifted pinned tab back to its pinnedHome anchor
+  expect(activeTab()).toHaveAccessibleName('002-画师');
+  expect(pins().queryByRole('button', { name: '回到起点：002-画师' })).toBeNull();
   expect(ordinary().getByRole('tab', { name: '文件夹' })).toBeInTheDocument();
   tabAction(activeTab(), '取消固定');
   tabAction(activeTab(), '恢复已保存标签组');
-  expect(pins().getByRole('tab', { name: '寺田' })).toBe(activeTab());
+  expect(pins().getByRole('tab', { name: '002-画师' })).toBe(activeTab());
+  expect(activeTab()).toHaveAccessibleDescription('寺田');
+  expect(pins().getByRole('button', { name: '回到起点：002-画师' })).toBeInTheDocument();
 });
 
 test('dragging can reorder either group but cannot move a tab across groups', async () => {
@@ -333,7 +344,8 @@ test('rail preserves layout, survives menus and drag, and consumes Esc before di
   expect(container.querySelector('.browse-panes')).toBe(main);
   expect(main).toHaveAttribute('data-direction', direction);
   escape();
-  expect(activeTab()).toHaveAccessibleName('下载');
+  expect(activeTab()).toHaveAccessibleName('同名');
+  expect(activeTab()).toHaveAccessibleDescription('下载');
 });
 
 test('narrow overlay never writes the wide-window preference; legacy tab shortcuts still work', async () => {

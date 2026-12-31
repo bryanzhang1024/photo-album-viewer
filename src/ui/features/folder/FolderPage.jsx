@@ -3,6 +3,7 @@ import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, us
 import PageHeader from '../../shell/PageHeader';
 import StatusBar from '../../shell/StatusBar';
 import { FitIcon, ChevronLeftIcon, ChevronRightIcon, HeartIcon, SortAscIcon, SortDescIcon } from '../../icons';
+import DensitySlider, { useDensityWheel } from '../../components/DensitySlider';
 import useFolderSnapshot from './useFolderSnapshot';
 import useFolderSiblings from './useFolderSiblings';
 import useOtherFiles from './useOtherFiles';
@@ -93,6 +94,11 @@ export default function FolderPage({
   });
   const [sortState, setSortState] = useState(() => getFolderSort(source.sourceId, relativePath));
   const [density, setDensity] = useState(() => getFolderDensity(source.sourceId, relativePath));
+  const changeDensity = useCallback((next) => {
+    setDensity(next);
+    setFolderDensity(source.sourceId, relativePath, next);
+  }, [source.sourceId, relativePath]);
+  const onDensityWheel = useDensityWheel(density, changeDensity);
   const [selectedKey, setSelectedKey] = useState('');
   const [scrollRequest, setScrollRequest] = useState(null);
   const [viewerIndex, setViewerIndex] = useState(null);
@@ -540,20 +546,7 @@ export default function FolderPage({
       >
         {sortState.direction === 'asc' ? <SortAscIcon /> : <SortDescIcon />}
       </button>
-      {viewMode === 'grid' ? <input
-        className="ctrl-range"
-        type="range"
-        min="0"
-        max="2"
-        step="1"
-        value={density}
-        aria-label="缩略图大小"
-        onChange={(event) => {
-          const next = Number(event.target.value);
-          setDensity(next);
-          setFolderDensity(source.sourceId, relativePath, next);
-        }}
-      /> : null}
+      {viewMode === 'grid' ? <DensitySlider value={density} onChange={changeDensity} /> : null}
     </>
   );
 
@@ -677,6 +670,7 @@ export default function FolderPage({
               clear: () => { multi.clear(); setSelectedKey(''); setBatchMessage(''); },
               setBoxSelection: (keys, snapshot) => { multi.setBoxSelection(keys, snapshot); setBatchMessage(''); }
             }}
+            onWheel={onDensityWheel}
             minItemWidth={windowWidth < 760
               ? Math.max(200, DENSITIES[density].minWidth)
               : DENSITIES[density].minWidth}

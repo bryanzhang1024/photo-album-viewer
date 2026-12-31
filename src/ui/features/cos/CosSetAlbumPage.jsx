@@ -30,6 +30,7 @@ import useWindowWidth from '../../hooks/useWindowWidth';
 import useImageMultiSelection from '../../hooks/useImageMultiSelection';
 import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, useCosHideSelfies, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
+import { useDensityWheel } from '../../components/DensitySlider';
 import { cosAncestors, cosLocationLabel } from '../../data/hierarchy';
 import './cos.css';
 
@@ -75,6 +76,7 @@ export default function CosSetAlbumPage({
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
+  const onDensityWheel = useDensityWheel(density, setDensity);
   const [fit, setFit] = useCosFit(setId);
   const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto, favoriteNotice } = useCosFavorites();
   const manualRefreshRef = useRef(null);
@@ -669,6 +671,7 @@ export default function CosSetAlbumPage({
           <VirtualGrid
             items={cards}
             onColumnsChange={setColumns}
+            onWheel={onDensityWheel}
             scrollToIndex={scrollRequest}
             selection={{ ...multi, clear: () => { multi.clear(); setSelectedKey(''); } }}
             minItemWidth={minItemWidth}

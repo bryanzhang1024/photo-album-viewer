@@ -15,6 +15,7 @@ import { cosLocationLabel } from '../../data/hierarchy';
 import useWindowWidth from '../../hooks/useWindowWidth';
 import { COS_CHARACTER_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosSort } from './useCosPrefs';
 import CosHeaderControls from './CosHeaderControls';
+import { useDensityWheel } from '../../components/DensitySlider';
 import './cos.css';
 import usePersonLikes from './usePersonLikes';
 import useCharacterPins from './useCharacterPins';
@@ -82,6 +83,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
   const [density, setDensity] = useCosDensity();
   const windowWidth = useWindowWidth();
   const minItemWidth = minWidthForDensity(density, windowWidth);
+  const onDensityWheel = useDensityWheel(density, setDensity);
 
   const fetcher = FETCHERS[kind] || listCharacters;
   const options = {
@@ -189,6 +191,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
         {cards.length > 0 ? (
           <ScrollMemoryContext.Provider key={scopeKey} value={listMemory}><VirtualGrid
             onColumnsChange={setColumns}
+            onWheel={onDensityWheel}
             scrollToIndex={scrollRequest}
             items={cards}
             preservePositionScope={scopeKey}
