@@ -5,9 +5,10 @@ import FolderPage from '../../src/ui/features/folder/FolderPage';
 import CosSetListPage from '../../src/ui/features/cos/CosSetListPage';
 import CosSetAlbumPage from '../../src/ui/features/cos/CosSetAlbumPage';
 import { getFolderDensity, setFolderDensity, DEFAULT_DENSITY } from '../../src/ui/data/prefs';
+import { formatImageSize } from '../../src/ui/components/cardModel';
 
 const SOURCE = { sourceId: 'src_a', label: 'A-库', rootPath: '/A' };
-const SIZE = 844800; // 825 KB
+const SIZE = 845000; // 845 KB (macOS decimal)
 const MTIME = new Date(2022, 11, 7).getTime();
 
 function installMock(handler) {
@@ -73,7 +74,7 @@ describe('网格与卡片一致性（S1）', () => {
     const folderCard = folder.container.querySelector('.grid-card');
     expect(folderCard.querySelector('.grid-card-cover')).toBeTruthy();
     expect(folderCard.querySelector('.grid-card-name').textContent).toBe('001.jpg');
-    expect(folderCard.querySelector('.grid-card-meta').textContent).toBe('825 KB · 2022年12月7日');
+    expect(folderCard.querySelector('.grid-card-meta').textContent).toBe('845 KB · 2022年12月7日');
     folder.unmount();
 
     const cos = render(<CosSetAlbumPage setId="s1" setName="套图一" options={null} />);
@@ -81,7 +82,18 @@ describe('网格与卡片一致性（S1）', () => {
     const cosCard = cos.container.querySelector('.grid-card');
     expect(cosCard.querySelector('.grid-card-cover')).toBeTruthy();
     expect(cosCard.querySelector('.grid-card-name').textContent).toBe('001.jpg');
-    expect(cosCard.querySelector('.grid-card-meta').textContent).toBe('825 KB · 2022年12月7日');
+    expect(cosCard.querySelector('.grid-card-meta').textContent).toBe('845 KB · 2022年12月7日');
+  });
+
+  test('formatImageSize 按 macOS 十进制口径自动切换 KB / MB / GB', () => {
+    expect(formatImageSize(0)).toBe('0 KB');
+    expect(formatImageSize(184000)).toBe('184 KB');
+    expect(formatImageSize(999499)).toBe('999 KB');
+    expect(formatImageSize(1000000)).toBe('1.0 MB');
+    expect(formatImageSize(1450000)).toBe('1.4 MB');
+    expect(formatImageSize(12840000)).toBe('12.8 MB');
+    expect(formatImageSize(128400000)).toBe('128 MB');
+    expect(formatImageSize(1250000000)).toBe('1.3 GB');
   });
 
   test('套图列表用同一套卡片结构，名字与次行仍走 Cos 规则', async () => {

@@ -22,12 +22,23 @@ export function folderMeta(item) {
 }
 
 /**
+ * 按 macOS 访达十进制口径格式化图片文件大小：
+ * < 1 MB 用整数 KB；1–99.9 MB 用 1 位小数 MB；≥ 100 MB 用整数 MB；≥ 1000 MB 用 1 位小数 GB。
+ */
+export function formatImageSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 KB';
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+  if (bytes >= 100_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1_000)} KB`;
+}
+
+/**
  * 照片卡次行：大小与修改日期。
  * item 可以是目录快照的图片（mtimeMs），也可以是 Cos 媒体（lastModified 为 Date）。
  */
 export function imageMeta(item) {
-  const size = Number.isFinite(item.size) ? Math.round(item.size / 1024) : 0;
-  return `${size} KB · ${formatDate(item.mtimeMs || item.lastModified)}`;
+  return `${formatImageSize(item.size)} · ${formatDate(item.mtimeMs || item.lastModified)}`;
 }
 
 function comicAttribution(item) {

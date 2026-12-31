@@ -14,12 +14,12 @@ import { useUILayer } from '../hooks/useUILayers';
 import useSettings from '../hooks/useSettings';
 import useViewerPreloads from './useViewerPreloads';
 import { pageGeometry, POSE_FIT, zoomAt } from './viewerGeometry';
+import { formatImageSize } from './cardModel';
 import './viewer.css';
 
 function formatSize(bytes) {
   if (!bytes) return '—';
-  if (bytes > 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
+  return formatImageSize(bytes);
 }
 
 function formatDate(value) {
