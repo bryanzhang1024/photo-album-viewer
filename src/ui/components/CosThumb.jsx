@@ -68,6 +68,7 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
       src={src}
       alt=""
       loading="lazy"
+      decoding="async"
       draggable={false}
       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       onError={() => {

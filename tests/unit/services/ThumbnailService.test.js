@@ -87,6 +87,7 @@ const setupThumbnailService = (options = {}) => {
     autoOrient: jest.fn().mockReturnThis(),
     resize: jest.fn().mockReturnThis(),
     webp: jest.fn().mockReturnThis(),
+    jpeg: jest.fn().mockReturnThis(),
     toFile: jest.fn(options.sharpToFileImpl || ((file) => fs.promises.writeFile(file, 'encoded-webp')))
   };
   sharp.mockImplementation(() => sharpInstance);
@@ -167,7 +168,7 @@ describe('ThumbnailService', () => {
 
       const url = await service.generateThumbnail(imagePath, 900, 900);
 
-      expect(url).toMatch(/^thumbnail-protocol:\/\/.*\.webp$/);
+      expect(url).toMatch(/^thumbnail-protocol:\/\/.*\.jpg$/);
       const { width: outputWidth, height: outputHeight } = await realSharp(
         path.join(service.cacheDir, path.basename(url))
       ).metadata();
@@ -188,7 +189,7 @@ describe('ThumbnailService', () => {
 
       const url = await service.generateThumbnail(imagePath, 600, 900, 0, mtimeMs);
 
-      expect(url).toMatch(/^thumbnail-protocol:\/\/.*\.webp$/);
+      expect(url).toMatch(/^thumbnail-protocol:\/\/.*\.jpg$/);
       expect(path.basename(url)).not.toBe(`${legacyHash}.webp`);
       await expect(realSharp(path.join(service.cacheDir, path.basename(url))).metadata())
         .resolves.toMatchObject({ width: 600, height: 400 });
@@ -239,7 +240,7 @@ describe('ThumbnailService', () => {
       }
     });
 
-    const webpPath = buildCachePath(service, imagePath, width, height, 'webp');
+    const webpPath = buildCachePath(service, imagePath, width, height, 'jpg');
 
     const result = await service.thumbnailService.generateThumbnail(imagePath, width, height);
 
@@ -251,10 +252,42 @@ describe('ThumbnailService', () => {
       fit: 'inside',
       withoutEnlargement: true
     });
-    // quality 决定量化表与观感，保持 80；effort 只影响编码搜索强度（实测 −12% 端到端）
-    expect(service.sharpInstance.webp).toHaveBeenCalledWith({ quality: 80, effort: 2 });
+    // quality 决定量化表与观感，保持 80；effort 只影响编码搜索强度（低 effort 优先冷加载速度）
+    expect(service.sharpInstance.jpeg).toHaveBeenCalledWith({ quality: 84, mozjpeg: false, chromaSubsampling: '4:2:0' });
     expect(service.sharpInstance.toFile).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${webpPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..*\\.tmp$`)));
     expect(result).toBe(`thumbnail-protocol://${path.basename(webpPath)}`);
+  });
+
+  test('keeps webp encoding for non-JPEG sources', async () => {
+    const imagePath = '/photos/new.png';
+    const service = setupThumbnailService({
+      fsStructure: {
+        '/photos': { 'new.png': 'new-image' },
+        '/mock': { userData: { 'thumbnail-cache': {} } }
+      }
+    });
+
+    const webpPath = buildCachePath(service, imagePath, 300, 300, 'webp');
+    const result = await service.thumbnailService.generateThumbnail(imagePath, 300, 300);
+
+    expect(service.sharpInstance.webp).toHaveBeenCalledWith({ quality: 80, effort: 1 });
+    expect(service.sharpInstance.jpeg).not.toHaveBeenCalled();
+    expect(result).toBe(`thumbnail-protocol://${path.basename(webpPath)}`);
+  });
+
+  test('counts and clears jpg cache files', async () => {
+    const service = setupThumbnailService({
+      fsStructure: {
+        '/mock': { userData: { 'thumbnail-cache': {} } }
+      }
+    });
+    await service.thumbnailService.ensureCacheDir();
+    await fs.promises.writeFile(path.join(service.thumbnailService.cacheDir, 'one.jpg'), 'jpg');
+    await fs.promises.writeFile(path.join(service.thumbnailService.cacheDir, 'two.webp'), 'webp');
+
+    await expect(service.thumbnailService.getCacheStats()).resolves.toMatchObject({ count: 2 });
+    await expect(service.thumbnailService.clearCache()).resolves.toMatchObject({ deletedCount: 2 });
+    await expect(service.thumbnailService.getCacheStats()).resolves.toMatchObject({ count: 0 });
   });
 
   test('falls back to native thumbnail when sharp fails', async () => {
