@@ -3,6 +3,7 @@ import { invoke, CHANNELS } from './ipc';
 
 const MAX_CACHE_ENTRIES = 4000;
 const cache = new Map();
+const latestUrlByPath = new Map();
 const pending = new Map();
 const invalidationListeners = new Set();
 const subscribersByPath = new Map();
@@ -13,12 +14,15 @@ let cacheGeneration = 0;
 function rememberThumbnail(key, url) {
   cache.delete(key);
   cache.set(key, url);
+  const separator = key.indexOf('\u0000');
+  if (separator >= 0) latestUrlByPath.set(key.slice(0, separator), url);
   if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
 }
 
 export function clearRendererThumbnailCaches() {
   cacheGeneration++;
   cache.clear();
+  latestUrlByPath.clear();
   pending.clear();
   for (const listener of invalidationListeners) {
     try { listener(); } catch {}
@@ -113,6 +117,8 @@ export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mti
   const key = thumbnailCacheKey(path, mtimeMs, size);
   // Another card may already be retrying or have cached a replacement URL.
   if (cache.get(key) === failedUrl) cache.delete(key);
+  const pathKey = thumbnailPathKey(path);
+  if (latestUrlByPath.get(pathKey) === failedUrl) latestUrlByPath.delete(pathKey);
 }
 
 function loadPathThumbnail(absolutePath, priority, mtimeMs, options) {
@@ -145,6 +151,21 @@ function loadPathThumbnail(absolutePath, priority, mtimeMs, options) {
  * 取缩略图 URL。主进程负责生成并返回 thumbnail-protocol 地址；
  * 结果按绝对路径和文件版本有界缓存，同一张图不会重复请求。
  */
+export function peekThumbnail(rootPath, relativePath, mtimeMs, options) {
+  if (!rootPath || !relativePath) return '';
+  return peekThumbnailByPath(resolvePortableRelativePath(rootPath, relativePath), mtimeMs, options);
+}
+
+export function peekThumbnailByPath(absolutePath, mtimeMs, options) {
+  if (!absolutePath) return '';
+  return cache.get(thumbnailCacheKey(absolutePath, mtimeMs, options?.size)) || '';
+}
+
+export function peekLatestThumbnailByPath(absolutePath) {
+  if (!absolutePath) return '';
+  return latestUrlByPath.get(thumbnailPathKey(absolutePath)) || '';
+}
+
 export async function loadThumbnail(rootPath, relativePath, priority = 0, mtimeMs, options) {
   if (!rootPath || !relativePath) return null;
   return loadPathThumbnail(resolvePortableRelativePath(rootPath, relativePath), priority, mtimeMs, options);

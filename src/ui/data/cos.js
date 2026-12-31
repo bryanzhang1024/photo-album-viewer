@@ -73,6 +73,10 @@ subscribeThumbnailCacheInvalidation(() => {
   mediaThumbnailCache.clear();
 });
 
+export function peekMediaThumbnail(mediaId) {
+  return mediaThumbnailCache.get(mediaId)?.url || '';
+}
+
 export function invalidateMediaThumbnail(mediaId, failedUrl) {
   if (mediaThumbnailCache.get(mediaId)?.url === failedUrl) mediaThumbnailCache.delete(mediaId);
 }
