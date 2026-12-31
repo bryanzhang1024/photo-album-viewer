@@ -1,5 +1,6 @@
-const { app, nativeImage } = require('electron');
+const { app, nativeImage, utilityProcess } = require('electron');
 const path = require('path');
+const os = require('os');
 const fs = require('fs');
 const { promisify } = require('util');
 const sharp = require('sharp');
@@ -13,6 +14,154 @@ const openFile = promisify(fs.open);
 const readFileHandle = promisify(fs.read);
 const closeFile = promisify(fs.close);
 let atomicTempSeq = 0;
+
+class ThumbnailEncoderPool {
+  constructor() {
+    this.child = null;
+    this.childReady = false;
+    this.disabled = false;
+    this.readyPromise = null;
+    this.pending = new Map();
+    this.nextId = 0;
+  }
+
+  canUseWorker() {
+    return !this.disabled
+      && process.env.PAV_DISABLE_THUMB_WORKER !== '1'
+      && typeof utilityProcess?.fork === 'function';
+  }
+
+  fallbackEncode(payload) {
+    if (!process.versions?.electron && typeof sharp.concurrency === 'function') {
+      sharp.concurrency(1);
+    }
+    return sharp(payload.imagePath, { failOnError: false })
+      .autoOrient()
+      .resize({ width: payload.width, height: payload.height, fit: 'inside', withoutEnlargement: true })
+      [payload.format === 'jpg' ? 'jpeg' : 'webp'](payload.encodeOptions)
+      .toFile(payload.tempPath);
+  }
+
+  ensureChild() {
+    if (this.child) return this.child;
+    const poolSize = Math.max(12, Math.min(16, os.cpus().length + 4));
+    const child = utilityProcess.fork(path.join(__dirname, 'thumbnailEncoderWorker.js'), [], {
+      env: { ...process.env, UV_THREADPOOL_SIZE: String(poolSize) }
+    });
+    this.childReady = false;
+    let resolveReady;
+    let rejectReady;
+    this.readyPromise = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    this.readyPromise.catch(() => {});
+    const failActiveChild = (error) => {
+      if (this.child !== child) return;
+      if (!this.childReady) {
+        this.disabled = true;
+      }
+      this.child = null;
+      this.childReady = false;
+      this.readyPromise = null;
+      rejectReady?.(error);
+      for (const pending of this.pending.values()) pending.reject(error);
+      this.pending.clear();
+    };
+    child.on('error', (error) => {
+      failActiveChild(error);
+    });
+    child.on('message', (event) => {
+      if (this.child !== child) return;
+      if (event?.type === 'ready') {
+        this.childReady = true;
+        resolveReady?.(true);
+        return;
+      }
+      const pending = this.pending.get(event?.id);
+      if (!pending) return;
+      this.pending.delete(event.id);
+      if (event.ok) pending.resolve();
+      else {
+        const error = new Error(event.error || '缩略图编码失败');
+        if (event.code) error.code = event.code;
+        pending.reject(error);
+      }
+    });
+    child.on('exit', (code, signal) => {
+      const error = new Error(`缩略图编码子进程退出 (${code ?? 'unknown'}${signal ? `, ${signal}` : ''})`);
+      failActiveChild(error);
+    });
+    this.child = child;
+    return child;
+  }
+
+  async prewarm() {
+    if (!this.canUseWorker()) return false;
+    try {
+      this.ensureChild();
+    } catch {
+      this.child = null;
+      this.childReady = false;
+      this.readyPromise = null;
+      return false;
+    }
+    if (!this.readyPromise) return false;
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), 2000);
+      timer.unref?.();
+    });
+    return Promise.race([this.readyPromise, timeout])
+      .then(Boolean, () => false)
+      .finally(() => clearTimeout(timer));
+  }
+
+  encode(payload) {
+    if (!this.canUseWorker()) return this.fallbackEncode(payload);
+    let child;
+    try {
+      child = this.ensureChild();
+    } catch (error) {
+      this.child = null;
+      this.childReady = false;
+      this.readyPromise = null;
+      return this.fallbackEncode(payload);
+    }
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        child.postMessage({ id, ...payload });
+      } catch (error) {
+        this.pending.delete(id);
+        if (this.child === child) {
+          this.child = null;
+          this.childReady = false;
+          this.readyPromise = null;
+        }
+        try { child.kill(); } catch {}
+        reject(error);
+      }
+    });
+  }
+
+  dispose() {
+    const child = this.child;
+    this.child = null;
+    this.childReady = false;
+    this.readyPromise = null;
+    if (!child) return;
+    const error = new Error('缩略图编码子进程已关闭');
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+    try { child.kill(); } catch {}
+  }
+
+  shutdown() { this.dispose(); }
+}
+
+const thumbnailEncoderPool = new ThumbnailEncoderPool();
 
 // 文件头长度：JPEG/PNG/GIF/BMP/WEBP/TIFF 用前 4 字节即可判定，
 // ISO-BMFF 系（HEIC/HEIF/AVIF）需要看到 offset 8 起的 brand，故取 16。
@@ -99,10 +248,20 @@ const DEFAULT_NATIVE_CALL_TIMEOUT_MS = 3000;
 
 // WebP 编码参数。
 //
-// effort 是编码耗时的主控项：实测 600x900 下 effort 4（sharp 默认）编码 p50 51ms，
-// effort 2 为 22ms（-57%），而同一 quality 下输出只大 3%（71KB → 73KB）。
+// effort 是编码耗时的主控项：低 effort 优先保证缩略图冷加载速度，
+// 同一 quality 下输出体积差异很小。
 // quality 决定量化表、直接影响观感，保持 80 不变。
-const DEFAULT_WEBP_OPTIONS = { quality: 80, effort: 2 };
+const DEFAULT_WEBP_OPTIONS = { quality: 80, effort: 1 };
+const DEFAULT_JPEG_OPTIONS = { quality: 84, mozjpeg: false, chromaSubsampling: '4:2:0' };
+
+function isJpegSourcePath(imagePath) {
+  const extension = typeof imagePath === 'string' ? path.extname(imagePath).toLowerCase() : '';
+  return extension === '.jpg' || extension === '.jpeg';
+}
+
+function getDefaultMaxWorkers() {
+  return Math.max(2, Math.min(10, os.cpus().length));
+}
 
 function createDeferred() {
   let resolve;
@@ -171,16 +330,18 @@ class ThumbnailService {
     this.repairSequence = 0;
     this.priorityQueues = Array.from({ length: PRIORITY_LEVEL_COUNT }, () => []);
     this.activeWorkers = 0;
-    this.MAX_WORKERS = 3; // 最大并发解码任务
+    this.MAX_WORKERS = getDefaultMaxWorkers(); // 最大并发解码任务
     this.TASK_TIMEOUT_MS = DEFAULT_TASK_TIMEOUT_MS;
     this.NATIVE_CALL_TIMEOUT_MS = DEFAULT_NATIVE_CALL_TIMEOUT_MS;
     this.WEBP_OPTIONS = { ...DEFAULT_WEBP_OPTIONS };
+    this.JPEG_OPTIONS = { ...DEFAULT_JPEG_OPTIONS };
     this.MAX_CACHE_SIZE = 2 * 1024 * 1024 * 1024; // 2GB
     this.CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7天
     this.metrics = {
       requestCount: 0,
       cacheHits: {
         total: 0,
+        jpg: 0,
         webp: 0,
         png: 0
       },
@@ -207,7 +368,7 @@ class ThumbnailService {
       return;
     }
 
-    const safeValue = Math.max(1, Math.min(8, Math.floor(numeric)));
+    const safeValue = Math.max(1, Math.min(Math.max(8, Math.min(12, os.cpus().length)), Math.floor(numeric)));
     if (safeValue === this.MAX_WORKERS) {
       return;
     }
@@ -226,6 +387,8 @@ class ThumbnailService {
       this.cacheDirSetup = mkdir(this.cacheDir, { recursive: true }).then(() => {
         this.cacheDirReady = true;
         this.cacheDirError = null;
+        // 非阻塞预热编码子进程，与窗口创建并行，不拖慢启动建窗
+        void thumbnailEncoderPool.prewarm().catch(() => false);
         return true;
       }, (error) => {
         if (!this.cacheDirError) console.warn('缩略图缓存不可用，原图访问不受影响:', error.message);
@@ -338,7 +501,9 @@ class ThumbnailService {
       sourceVersion = source?.mtimeMs ?? mtimeMs;
       if (Number.isFinite(size)) sourceSize = source?.size ?? size;
     }
+    const jpegSource = isJpegSourcePath(imagePath);
     task.cacheFilenames = {
+      ...(jpegSource ? { jpg: this.generateCacheFilename(imagePath, width, height, 'jpg', sourceVersion, sourceSize) } : {}),
       webp: this.generateCacheFilename(imagePath, width, height, 'webp', sourceVersion, sourceSize),
       png: this.generateCacheFilename(imagePath, width, height, 'png', sourceVersion, sourceSize)
     };
@@ -358,11 +523,16 @@ class ThumbnailService {
       });
       if (task.state !== 'checking') return;
     }
-    for (const [format, cacheFile] of Object.entries(task.cacheFilenames)) {
-      const fresh = await this.isFreshCache(imagePath, cacheFile, sourceVersion);
-      if (task.state !== 'checking') return;
-      if (!fresh) continue;
-
+    const cacheCandidates = jpegSource
+      ? [['jpg', task.cacheFilenames.jpg], ['webp', task.cacheFilenames.webp]]
+      : [['webp', task.cacheFilenames.webp], ['png', task.cacheFilenames.png]];
+    const freshnessResults = await Promise.all(
+      cacheCandidates.map(([, cacheFile]) => this.isFreshCache(imagePath, cacheFile, sourceVersion))
+    );
+    if (task.state !== 'checking') return;
+    for (let i = 0; i < cacheCandidates.length; i += 1) {
+      if (!freshnessResults[i]) continue;
+      const [format, cacheFile] = cacheCandidates[i];
       if (format === 'png') {
         let usable = false;
         try {
@@ -379,9 +549,8 @@ class ThumbnailService {
           continue;
         }
       }
-
       this.metrics.cacheHits.total++;
-      this.metrics.cacheHits[format]++;
+      this.metrics.cacheHits[format] = (this.metrics.cacheHits[format] || 0) + 1;
       this.settleTask(task, this.toProtocolUrl(cacheFile));
       return;
     }
@@ -552,7 +721,15 @@ class ThumbnailService {
   }
 
   async processThumbnail(imagePath, width, height, cacheFilenames, generation) {
-    const sharpResult = await this.doGenerate(imagePath, width, height, cacheFilenames.webp, generation);
+    const primaryFormat = cacheFilenames.jpg ? 'jpg' : 'webp';
+    const sharpResult = await this.doGenerate(
+      imagePath,
+      width,
+      height,
+      cacheFilenames[primaryFormat],
+      generation,
+      primaryFormat
+    );
     if (sharpResult || generation !== this.cacheGeneration) return sharpResult;
 
     console.warn(`Sharp生成缩略图失败，尝试系统缩略图: ${imagePath}`);
@@ -745,24 +922,19 @@ class ThumbnailService {
   /**
    * 实际生成逻辑
    */
-  async doGenerate(imagePath, width, height, cacheFilename, generation) {
-    try {
-      // 检查源文件
-      await fs.promises.stat(imagePath);
-    } catch (err) {
-      console.error(`源图片文件不存在: ${imagePath}`, err);
-      return null;
-    }
-
+  async doGenerate(imagePath, width, height, cacheFilename, generation, format = 'webp') {
     if (generation !== this.cacheGeneration) return null;
     const tempWebp = `${cacheFilename}.${process.pid}.${++atomicTempSeq}.tmp`;
     let published = false;
     try {
-      await sharp(imagePath, { failOnError: false })
-        .autoOrient()
-        .resize({ width, height, fit: sharp.fit.inside, withoutEnlargement: true })
-        .webp(this.WEBP_OPTIONS)
-        .toFile(tempWebp);
+      await thumbnailEncoderPool.encode({
+        imagePath,
+        tempPath: tempWebp,
+        width,
+        height,
+        format,
+        encodeOptions: format === 'jpg' ? this.JPEG_OPTIONS : this.WEBP_OPTIONS
+      });
       published = await this.publishCacheFile(tempWebp, cacheFilename, generation);
       if (!published) return null;
 
@@ -1017,5 +1189,7 @@ module.exports = {
   looksLikeImageHeader,
   THUMBNAIL_CACHE_DIR,
   FULL_PREVIEW_DIRNAME,
-  setMaxWorkers: (count) => thumbnailService.setMaxWorkers(count)
+  setMaxWorkers: (count) => thumbnailService.setMaxWorkers(count),
+  getDefaultMaxWorkers,
+  shutdown: () => thumbnailEncoderPool.shutdown()
 };

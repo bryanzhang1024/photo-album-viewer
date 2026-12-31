@@ -85,6 +85,7 @@ export default function Thumb({
       src={src}
       alt=""
       loading="lazy"
+      decoding="async"
       draggable={false}
       onError={() => {
         if (retriedRef.current) {

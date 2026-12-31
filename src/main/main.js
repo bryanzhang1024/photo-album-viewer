@@ -103,7 +103,10 @@ const performanceSettings = {
   thumbnailResolution: 600 // 缩略图分辨率基准，长边上限为其 1.5 倍
 };
 
-ThumbnailService.setMaxWorkers(performanceSettings.concurrentTasks);
+const defaultThumbnailWorkers = typeof ThumbnailService.getDefaultMaxWorkers === 'function'
+  ? ThumbnailService.getDefaultMaxWorkers()
+  : Math.max(2, Math.min(10, os.cpus().length));
+ThumbnailService.setMaxWorkers(defaultThumbnailWorkers);
 
 // Cos 索引预热延迟。
 //
@@ -528,15 +531,13 @@ app.whenReady().then(async () => {
       return;
     }
 
-    fs.promises.access(resolvedPath, fs.constants.F_OK)
-      .then(() => {
-        thumbnailProtocolStats.hitCount++;
-        callback({ path: path.normalize(resolvedPath) });
-      })
-      .catch(() => {
-        thumbnailProtocolStats.missCount++;
-        callback(-6); // FILE_NOT_FOUND
-      });
+    if (fs.existsSync(resolvedPath)) {
+      thumbnailProtocolStats.hitCount++;
+      callback({ path: path.normalize(resolvedPath) });
+    } else {
+      thumbnailProtocolStats.missCount++;
+      callback(-6); // FILE_NOT_FOUND
+    }
   });
 
   // 注册安全的本地图片协议，用于查看器加载原图（替代 file://）
@@ -616,6 +617,9 @@ app.on('before-quit', () => {
     cosPrewarmTimer = null;
   }
   FavoritesService.stopFavoritesWatcher();
+  if (typeof ThumbnailService.shutdown === 'function') {
+    ThumbnailService.shutdown();
+  }
 });
 
 app.on('window-all-closed', () => {
