@@ -389,7 +389,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
     ];
   };
 
-  function renderCard(row, width, coverHeight) {
+  function renderCard(row, width, coverHeight, _index, thumbOptions) {
     const { item, collection, key, path } = row;
     const location = locationOf(item, collection);
     const unavailable = locationBadge(location);
@@ -400,7 +400,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
       <GridCard key={key} dataKey={key} width={width} coverHeight={coverHeight}
         name={item.name} showName={!photoTab || settings.showFilename} selected={selected(key)}
         meta={photoTab ? item.albumName || '图片' : `${kind}${Number.isFinite(item.imageCount) ? ` · ${item.imageCount} 张` : ''}`}
-        cover={photoTab && path && !unavailable ? <Thumb absolutePath={path} /> : (
+        cover={photoTab && path && !unavailable ? <Thumb absolutePath={path} maxEdge={thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} /> : (
           <FavoriteCover samples={photoTab ? [] : single ? samples.slice(0, 1) : samples}
             location={location} image={photoTab} />
         )}
@@ -418,7 +418,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         key={key} data-key={key} onClick={event => choose(row, event)} onContextMenu={event => showMenu(event, row)}
         onDoubleClick={event => { if (!event.metaKey && !event.shiftKey) openRow(row); }}>
         <div className="fav-row-name">
-          {photoTab ? (path && !locationBadge(location) ? <Thumb absolutePath={path} className="row-thumb" /> : <ImageIcon />) : <FolderIcon />}
+          {photoTab ? (path && !locationBadge(location) ? <Thumb absolutePath={path} maxEdge={240} className="row-thumb" /> : <ImageIcon />) : <FolderIcon />}
           <span className="fav-row-title">{item.name}</span>
           <LocationBadge location={location} />
         </div>

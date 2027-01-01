@@ -199,7 +199,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
             hasMore={hasMore && !error}
             loadingMore={loading}
             onLoadMore={loadMore}
-            renderItem={(card, width, coverHeight) => (
+            renderItem={(card, width, coverHeight, _index, thumbOptions) => (
               <GridCard
                 key={card.key}
                 dataKey={card.key}
@@ -214,7 +214,7 @@ export default function CosEntityPage({ kind, onOpenEntity, onNavigate, searchQu
                 onToggleFavorite={canPin(card) ? () => pinActions.toggle(card.key, isPinned(card)) : undefined}
                 name={card.name}
                 meta={card.meta}
-                cover={<CosThumb mediaId={card.coverMediaId} />}
+                cover={<CosThumb mediaId={card.coverMediaId} maxEdge={thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} />}
                 onClick={() => openEntity(card)}
                 onContextMenu={(event) => setMenu({
                   point: { x: event.clientX, y: event.clientY },

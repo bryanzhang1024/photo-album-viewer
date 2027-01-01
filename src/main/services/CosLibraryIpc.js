@@ -93,10 +93,14 @@ function registerCosLibraryIpcHandlers({
     if (!imagePath) return null;
     return withThumbnailLease(event?.sender, imagePath, async (isCurrent) => {
       if (!await assertAllowedPath(imagePath) || !isCurrent()) return null;
-      const maxEdge = Math.round((Number(thumbnailResolution()) || 600) * 1.5);
+      const defaultMaxEdge = Math.round((Number(thumbnailResolution()) || 600) * 1.5);
+      const requested = Number(options?.maxEdge);
+      const maxEdge = Number.isInteger(requested) && requested > 0
+        ? Math.max(128, Math.min(defaultMaxEdge, requested)) : defaultMaxEdge;
       if (!options) return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge);
-      return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, 0, options.mtimeMs, {
-        size: options.size, retryUrl: options.retryUrl
+      const priority = Number(options.priority) > 0 ? 1 : 0;
+      return thumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, options.mtimeMs, {
+        size: options.size, retryUrl: options.retryUrl, ...(Number.isInteger(requested) && requested > 0 ? { maxEdge } : {})
       });
     });
   }));

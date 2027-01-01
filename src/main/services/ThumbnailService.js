@@ -591,7 +591,7 @@ class ThumbnailService {
     for (let level = 0; level < PRIORITY_LEVEL_COUNT; level += 1) {
       const queue = this.priorityQueues[level];
       while (queue.length > 0) {
-        const task = queue.shift();
+        const task = level === PRIORITY_VISIBLE ? queue.pop() : queue.shift();
         if (task.state === 'queued') {
           return task;
         }

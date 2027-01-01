@@ -674,7 +674,7 @@ export default function FolderPage({
             minItemWidth={windowWidth < 760
               ? Math.max(200, DENSITIES[density].minWidth)
               : DENSITIES[density].minWidth}
-            renderItem={(item, width, coverHeight) => (
+            renderItem={(item, width, coverHeight, _index, thumbOptions) => (
               <GridCard
                 key={item.key}
                 item={item}
@@ -691,6 +691,7 @@ export default function FolderPage({
                 onDragStart={item.kind === 'image' ? dragImages : undefined}
                 onToggleFavorite={toggleItemFavorite}
                 onContextMenu={openMenu}
+                thumbOptions={thumbOptions}
               />
             )}
           />

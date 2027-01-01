@@ -23,7 +23,8 @@ export default function GridCard({
   onToggleFavorite,
   onContextMenu,
   onDragStart,
-  dragOriginal
+  dragOriginal,
+  thumbOptions
 }) {
   const isFolder = item.kind === 'folder';
   return (
@@ -38,8 +39,8 @@ export default function GridCard({
       name={item.name}
       meta={isFolder ? folderMeta(item) : imageMeta(item)}
       cover={isFolder
-        ? <FolderCover item={item} rootPath={rootPath} coverMode={coverMode} />
-        : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} />}
+        ? <FolderCover item={item} rootPath={rootPath} coverMode={coverMode} width={width} coverHeight={coverHeight} thumbOptions={thumbOptions} />
+        : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} maxEdge={thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} />}
       onClick={(event) => onClick?.(item, event)}
       onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(item) : undefined}
       coverAction={dragOriginal ? <OriginalDragHandle onDrag={() => dragOriginal(item)} /> : null}

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { isHandledKey } from '../hooks/interactionKeys';
 import useScrollMemory from '../hooks/useScrollMemory';
 import './card.css';
+import { getCurrentThumbnailMaxEdge } from '../../common/thumbnail-resolution';
 
 const PAD_X = 22;
 const PAD_TOP = 16;
@@ -36,6 +37,10 @@ export default function VirtualGrid({
   const ref = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [scrollTop, setScrollTop] = useState(0);
+  const [fastScrolling, setFastScrolling] = useState(false);
+  const fastScrollingRef = useRef(false);
+  const fastScrollTimer = useRef(null);
+  const lastScroll = useRef({ top: 0, time: 0 });
   const scrollFrame = useRef(null);
   const loadRequested = useRef(false);
   const drag = useRef(null);
@@ -44,6 +49,7 @@ export default function VirtualGrid({
   const [selectionBox, setSelectionBox] = useState(null);
 
   useLayoutEffect(() => () => {
+    if (fastScrollTimer.current !== null) clearTimeout(fastScrollTimer.current);
     if (scrollFrame.current !== null) {
       cancelAnimationFrame(scrollFrame.current);
       scrollFrame.current = null;
@@ -283,7 +289,14 @@ export default function VirtualGrid({
           columnGap: gapX
         }}
       >
-        {slice.map((item, index) => renderItem(item, itemWidth, coverHeight, start + index))}
+        {slice.map((item, index) => {
+          const rowIsVisible = row >= rowAtOffset(scrollTop) && row <= rowAtOffset(scrollTop + size.h);
+          return renderItem(item, itemWidth, coverHeight, start + index, {
+            priority: rowIsVisible ? 0 : 1,
+            fastScrolling: fastScrollingRef.current,
+            maxEdge: getCurrentThumbnailMaxEdge(itemWidth, coverHeight)
+          });
+        })}
       </div>
     );
   }
@@ -328,6 +341,15 @@ export default function VirtualGrid({
         if (!event.metaKey && !event.shiftKey && !event.target.closest?.('.grid-card')) selection?.clear();
       }}
       onScroll={(event) => {
+        const now = performance.now();
+        const delta = Math.abs(event.currentTarget.scrollTop - lastScroll.current.top);
+        const elapsed = now - lastScroll.current.time;
+        lastScroll.current = { top: event.currentTarget.scrollTop, time: now };
+        if (delta > 24 && elapsed < 120) {
+          fastScrollingRef.current = true;
+          if (fastScrollTimer.current !== null) clearTimeout(fastScrollTimer.current);
+          fastScrollTimer.current = setTimeout(() => { fastScrollTimer.current = null; fastScrollingRef.current = false; setFastScrolling(value => !value); }, 85);
+        }
         updateSelectionBox();
         if (scrollFrame.current === null) {
           scrollFrame.current = requestAnimationFrame(() => {

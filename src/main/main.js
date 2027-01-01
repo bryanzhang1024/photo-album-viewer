@@ -960,10 +960,15 @@ ipcMain.handle(CHANNELS.RESOLVE_DROPPED_FOLDERS, async (event, droppedPaths) => 
 ipcMain.handle(CHANNELS.GET_THUMBNAIL, (event, imagePath, priority = 0, mtimeMs, options) =>
   thumbnailLeases.run(event.sender, imagePath, async (isCurrent) => {
     if (!await assertApprovedPath(imagePath) || !isCurrent()) return null;
-    const maxEdge = Math.round(performanceSettings.thumbnailResolution * 1.5);
-    return options === undefined
+    const defaultMaxEdge = Math.round(performanceSettings.thumbnailResolution * 1.5);
+    const requested = Number(options?.maxEdge);
+    const maxEdge = Number.isInteger(requested) && requested > 0
+      ? Math.max(128, Math.min(defaultMaxEdge, requested)) : defaultMaxEdge;
+    const normalizedOptions = options && typeof options === 'object'
+      ? { ...options, ...(Number.isInteger(requested) && requested > 0 ? { maxEdge } : {}) } : undefined;
+    return normalizedOptions === undefined
       ? ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs)
-      : ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs, options);
+      : ThumbnailService.generateThumbnail(imagePath, maxEdge, maxEdge, priority, mtimeMs, normalizedOptions);
   })
 );
 

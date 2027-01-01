@@ -262,7 +262,7 @@ export default function CosSetListPage({
             hasMore={hasMore && !error}
             loadingMore={loading}
             onLoadMore={loadMore}
-            renderItem={(card, width, coverHeight) => {
+            renderItem={(card, width, coverHeight, _index, thumbOptions) => {
               const entry = setFavoriteEntry(card.payload);
               const entityLinks = onOpenEntity
                 ? buildCardEntityLinks(card.payload, { viewKind, currentEntityId: entity?.id || null })
@@ -312,7 +312,7 @@ export default function CosSetListPage({
                   name={card.name}
                   meta={metaNode}
                   badge={card.badge}
-                  cover={<CosThumb mediaId={card.coverMediaId} deferRequest={recentOnly} />}
+                  cover={<CosThumb mediaId={card.coverMediaId} deferRequest={recentOnly} maxEdge={thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} />}
                   favorited={entry ? isAlbumFavorited(entry.path, entry.cosSetId) : false}
                   onToggleFavorite={entry ? () => toggleAlbum(entry) : undefined}
                   onClick={() => openSet(card)}

@@ -73,36 +73,40 @@ subscribeThumbnailCacheInvalidation(() => {
   mediaThumbnailCache.clear();
 });
 
-export function peekMediaThumbnail(mediaId) {
-  return mediaThumbnailCache.get(mediaId)?.url || '';
+function mediaThumbnailKey(mediaId, maxEdge) { return `${mediaId}\u0000${Number.isFinite(maxEdge) ? maxEdge : ''}`; }
+
+export function peekMediaThumbnail(mediaId, maxEdge) {
+  return mediaThumbnailCache.get(mediaThumbnailKey(mediaId, maxEdge))?.url || '';
 }
 
-export function invalidateMediaThumbnail(mediaId, failedUrl) {
-  if (mediaThumbnailCache.get(mediaId)?.url === failedUrl) mediaThumbnailCache.delete(mediaId);
+export function invalidateMediaThumbnail(mediaId, failedUrl, maxEdge) {
+  const key = mediaThumbnailKey(mediaId, maxEdge);
+  if (mediaThumbnailCache.get(key)?.url === failedUrl) mediaThumbnailCache.delete(key);
 }
 
 /** 套图封面缩略图：同一物理路径与内容版本时复用。 */
-export async function loadMediaThumbnail(mediaId, retainPath = () => true, retryUrl) {
+export async function loadMediaThumbnail(mediaId, retainPath = () => true, retryUrl, maxEdge, priority = 0) {
   if (!mediaId) return '';
   const generation = getThumbnailCacheGeneration();
   const media = await getMediaPath(mediaId, { withVersion: true }).catch(() => null);
   const path = typeof media === 'string' ? media : media?.path;
   const version = mediaContentVersion(media);
   if (generation !== getThumbnailCacheGeneration() || !retainPath(path)) return '';
-  const hit = mediaThumbnailCache.get(mediaId);
+  const cacheKey = mediaThumbnailKey(mediaId, maxEdge);
+  const hit = mediaThumbnailCache.get(cacheKey);
   if (hit?.path === path && hit?.version === version) {
-    mediaThumbnailCache.delete(mediaId);
-    mediaThumbnailCache.set(mediaId, hit);
+    mediaThumbnailCache.delete(cacheKey);
+    mediaThumbnailCache.set(cacheKey, hit);
     return hit.url;
   }
-  const options = version || retryUrl ? { mtimeMs: media?.mtimeMs, size: media?.size, retryUrl } : undefined;
-  const load = () => getMediaThumbnail(mediaId, options);
+  const options = version || retryUrl || Number.isFinite(maxEdge) ? { mtimeMs: media?.mtimeMs, size: media?.size, retryUrl, ...(Number.isFinite(maxEdge) ? { maxEdge } : {}) } : undefined;
+  const load = () => options ? getMediaThumbnail(mediaId, { ...options, priority }) : getMediaThumbnail(mediaId);
   // Keep the existing media-ID request if the path isn't available to track.
   const request = path ? requestThumbnail(path, load) : load();
   const url = await request.catch(() => null);
   if (generation !== getThumbnailCacheGeneration()) return '';
   if (url) {
-    mediaThumbnailCache.set(mediaId, { path, version, url });
+    mediaThumbnailCache.set(cacheKey, { path, version, url });
     if (mediaThumbnailCache.size > MAX_COS_THUMB_CACHE) {
       const oldest = mediaThumbnailCache.keys().next().value;
       if (oldest !== undefined) mediaThumbnailCache.delete(oldest);

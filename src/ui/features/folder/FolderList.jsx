@@ -3,6 +3,7 @@ import {
   FolderIcon, VideoIcon, ArchiveIcon, DocumentIcon, AudioIcon, InstallerIcon, FileIcon, HeartIcon
 } from '../../icons';
 import Thumb from '../../components/Thumb';
+import { getCurrentThumbnailMaxEdge } from '../../../common/thumbnail-resolution';
 import OriginalDragHandle from './OriginalDragHandle';
 import { formatDate } from '../../components/cardModel';
 import { fileKindLabel, formatFileSize } from '../../data/files';
@@ -134,7 +135,7 @@ export default function FolderList({
           }}
         >
           <div className="c-name">
-            {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} className="row-thumb" />}
+            {isFolder ? <FolderIcon /> : <Thumb rootPath={rootPath} relativePath={item.relativePath} mtimeMs={item.mtimeMs} size={item.size} maxEdge={getCurrentThumbnailMaxEdge(48, 48)} className="row-thumb" />}
             <span>{item.name}</span>
             {!isFolder && dragOriginal ? <OriginalDragHandle onDrag={() => dragOriginal(item)} /> : null}
             {onToggleFavorite ? (

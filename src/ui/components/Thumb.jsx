@@ -14,12 +14,12 @@ import {
   peekLatestThumbnailByPath
 } from '../data/thumbnails';
 
-function resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl }) {
+function resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl, maxEdge }) {
   if (retryUrl) return '';
   try {
     const exact = absolutePath
-      ? peekThumbnailByPath(absolutePath, modifiedAt, { size })
-      : peekThumbnail(rootPath, relativePath, modifiedAt, { size });
+      ? peekThumbnailByPath(absolutePath, modifiedAt, { size, maxEdge })
+      : peekThumbnail(rootPath, relativePath, modifiedAt, { size, maxEdge });
     if (exact || coverRevision === undefined) return exact;
     const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
     return peekLatestThumbnailByPath(path);
@@ -30,13 +30,14 @@ function resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, s
 
 /** 异步缩略图：先占位，拿到 URL 后替换；加载失败淘汰该结果并重试一次。 */
 export default function Thumb({
-  rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, size, coverRevision, className = ''
+  rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, size, coverRevision, className = '',
+  maxEdge, priority = 0, fastScrolling = false
 }) {
   const modifiedAt = Number.isFinite(mtimeMs) ? mtimeMs
     : Number.isFinite(lastModified) ? lastModified
     : lastModified instanceof Date ? lastModified.getTime()
     : typeof lastModified === 'string' ? Date.parse(lastModified) : undefined;
-  const [src, setSrc] = useState(() => resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl: '' }));
+  const [src, setSrc] = useState(() => resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl: '', maxEdge }));
   const [retryUrl, setRetryUrl] = useState('');
   const retriedRef = useRef(false);
   const versionRef = useRef(null);
@@ -45,11 +46,12 @@ export default function Thumb({
   useEffect(() => {
     retriedRef.current = false;
     setRetryUrl('');
-  }, [rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, generation]);
+  }, [rootPath, relativePath, absolutePath, modifiedAt, size, maxEdge, coverRevision, generation]);
 
   useEffect(() => {
     let alive = true;
-    setSrc(resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl }));
+    const initial = resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, size, maxEdge, coverRevision, retryUrl });
+    setSrc(initial);
     let path;
     try {
       path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
@@ -65,29 +67,31 @@ export default function Thumb({
       versionRef.current = { mtimeMs: resolvedMtime, size: resolvedSize };
       const options = {
         ...(Number.isFinite(resolvedSize) ? { size: resolvedSize } : {}),
+        ...(Number.isFinite(maxEdge) ? { maxEdge } : {}),
         ...(retryUrl ? { retryUrl } : {})
       };
       const requestOptions = Object.keys(options).length ? options : undefined;
       const loader = absolutePath
-        ? loadThumbnailByPath(absolutePath, undefined, 0, resolvedMtime, requestOptions)
-        : loadThumbnail(rootPath, relativePath, 0, resolvedMtime, requestOptions);
+        ? loadThumbnailByPath(absolutePath, undefined, priority, resolvedMtime, requestOptions)
+        : loadThumbnail(rootPath, relativePath, priority, resolvedMtime, requestOptions);
       loader
         .then((url) => {
           if (alive && generation === getThumbnailCacheGeneration()) setSrc(url || '');
         })
         .catch(() => {});
     };
-    if (coverRevision !== undefined) {
-      // A parent directory's mtime does not track overwrites of its cover files.
-      loadImageVersion(path).then(load);
-    } else {
-      load();
-    }
+    const request = () => {
+      if (coverRevision !== undefined) loadImageVersion(path).then(load);
+      else load();
+    };
+    const delay = fastScrolling && !initial ? 85 : 0;
+    const timer = delay ? setTimeout(request, delay) : (request(), null);
     return () => {
+      if (timer) clearTimeout(timer);
       alive = false;
       release();
     };
-  }, [rootPath, relativePath, absolutePath, modifiedAt, size, coverRevision, retryUrl, generation]);
+  }, [rootPath, relativePath, absolutePath, modifiedAt, size, maxEdge, priority, fastScrolling, coverRevision, retryUrl, generation]);
 
   if (!src) {
     return (
@@ -109,7 +113,7 @@ export default function Thumb({
         }
         retriedRef.current = true;
         const version = versionRef.current;
-        invalidateThumbnailKey(rootPath, relativePath, absolutePath, version?.mtimeMs, src, version?.size);
+        invalidateThumbnailKey(rootPath, relativePath, absolutePath, version?.mtimeMs, src, version?.size, maxEdge);
         setRetryUrl(src);
       }}
     />

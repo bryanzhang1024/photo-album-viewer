@@ -678,7 +678,7 @@ export default function CosSetAlbumPage({
             hasMore={hasMore && !error && !viewerOpen}
             loadingMore={loading}
             onLoadMore={loadMoreInGrid}
-            renderItem={(card, width, coverHeight) => {
+            renderItem={(card, width, coverHeight, _index, thumbOptions) => {
               const image = card.payload.image;
               const imageEntry = {
                 path: image.path,
@@ -698,7 +698,7 @@ export default function CosSetAlbumPage({
                   name={card.name}
                   showName={settings.showFilename}
                   meta={card.meta}
-                  cover={<Thumb absolutePath={image.path} mtimeMs={image.mtimeMs} size={image.size} lastModified={image.lastModified} />}
+                  cover={<Thumb absolutePath={image.path} mtimeMs={image.mtimeMs} size={image.size} lastModified={image.lastModified} maxEdge={thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} />}
                   favorited={isPhotoFavorited(image.path)}
                   onToggleFavorite={() => togglePhoto(imageEntry, albumPath, title)}
                   onClick={event => {

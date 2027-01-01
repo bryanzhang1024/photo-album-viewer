@@ -624,16 +624,16 @@ describe('ThumbnailService', () => {
 
       control.pending.shift().resolve('url-first');
       await flush();
-      control.pending.shift().resolve('url-second');
+      control.pending.shift().resolve('url-third');
       await flush();
 
-      // 前两张已各自完成：图块自己的单张请求走的是
-      // 同一个 per-path promise，此时就能拿到 URL，不必等第三张。
+      // 可视队列为 LIFO，后入队的 third 先于 second 出队；
+      // 前两张已各自完成，图块自己的单张请求走的是同一个 per-path promise，此时就能拿到 URL，不必等剩余一张。
       await expect(first).resolves.toBe('url-first');
-      await expect(second).resolves.toBe('url-second');
+      await expect(third).resolves.toBe('url-third');
       expect(batchSettled).toBe(false);
 
-      control.pending.shift().resolve('url-third');
+      control.pending.shift().resolve('url-second');
       await expect(batch).resolves.toEqual(['url-first', 'url-second', 'url-third']);
       expect(batchSettled).toBe(true);
     });

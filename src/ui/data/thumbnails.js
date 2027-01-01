@@ -106,15 +106,15 @@ function ensureInvalidationListener() {
   });
 }
 
-function thumbnailCacheKey(absolutePath, mtimeMs, size) {
+function thumbnailCacheKey(absolutePath, mtimeMs, size, maxEdge) {
   const version = Number.isFinite(mtimeMs) ? mtimeMs : '';
-  return `${thumbnailPathKey(absolutePath)}\u0000${version}:${Number.isFinite(size) ? size : ''}`;
+  return `${thumbnailPathKey(absolutePath)}\u0000${version}:${Number.isFinite(size) ? size : ''}:${Number.isFinite(maxEdge) ? maxEdge : ''}`;
 }
 
-export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mtimeMs, failedUrl, size) {
+export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mtimeMs, failedUrl, size, maxEdge) {
   const path = absolutePath || (rootPath && relativePath && resolvePortableRelativePath(rootPath, relativePath));
   if (!path || !failedUrl) return;
-  const key = thumbnailCacheKey(path, mtimeMs, size);
+  const key = thumbnailCacheKey(path, mtimeMs, size, maxEdge);
   // Another card may already be retrying or have cached a replacement URL.
   if (cache.get(key) === failedUrl) cache.delete(key);
   const pathKey = thumbnailPathKey(path);
@@ -123,7 +123,7 @@ export function invalidateThumbnailKey(rootPath, relativePath, absolutePath, mti
 
 function loadPathThumbnail(absolutePath, priority, mtimeMs, options) {
   ensureInvalidationListener();
-  const key = thumbnailCacheKey(absolutePath, mtimeMs, options?.size);
+  const key = thumbnailCacheKey(absolutePath, mtimeMs, options?.size, options?.maxEdge);
   const hit = cache.get(key);
   if (hit) {
     rememberThumbnail(key, hit);
@@ -158,7 +158,7 @@ export function peekThumbnail(rootPath, relativePath, mtimeMs, options) {
 
 export function peekThumbnailByPath(absolutePath, mtimeMs, options) {
   if (!absolutePath) return '';
-  return cache.get(thumbnailCacheKey(absolutePath, mtimeMs, options?.size)) || '';
+  return cache.get(thumbnailCacheKey(absolutePath, mtimeMs, options?.size, options?.maxEdge)) || '';
 }
 
 export function peekLatestThumbnailByPath(absolutePath) {

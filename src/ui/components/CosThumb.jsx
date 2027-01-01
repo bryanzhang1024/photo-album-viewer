@@ -4,9 +4,9 @@ import { loadMediaThumbnail, invalidateMediaThumbnail, peekMediaThumbnail, getCo
 import { retainThumbnailPath, subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration } from '../data/thumbnails';
 
 /** Cos 封面缩略图：先占位，拿到 URL 后替换；失效时自动重试一次。 */
-export default function CosThumb({ mediaId, className = '', deferRequest = false }) {
+export default function CosThumb({ mediaId, className = '', deferRequest = false, maxEdge, priority = 0, fastScrolling = false }) {
   const [retryUrl, setRetryUrl] = useState('');
-  const [src, setSrc] = useState(() => (!retryUrl && mediaId ? peekMediaThumbnail(mediaId) : ''));
+  const [src, setSrc] = useState(() => (!retryUrl && mediaId ? peekMediaThumbnail(mediaId, maxEdge) : ''));
   const thumbRef = useRef(null);
   const retriedRef = useRef(false);
   const generation = useSyncExternalStore(subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration);
@@ -15,11 +15,11 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
   useEffect(() => {
     retriedRef.current = false;
     setRetryUrl('');
-  }, [mediaId, generation, coverRevision]);
+  }, [mediaId, maxEdge, generation, coverRevision]);
 
   useEffect(() => {
     let alive = true;
-    const cachedSrc = !retryUrl && mediaId ? peekMediaThumbnail(mediaId) : '';
+    const cachedSrc = !retryUrl && mediaId ? peekMediaThumbnail(mediaId, maxEdge) : '';
     setSrc(cachedSrc);
     if (!mediaId) return undefined;
 
@@ -32,11 +32,12 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
         if (!alive || generation !== getThumbnailCacheGeneration()) return false;
         release = retainThumbnailPath(path);
         return true;
-      }, retryUrl).then((url) => {
+      }, retryUrl, maxEdge, priority).then((url) => {
         if (alive && generation === getThumbnailCacheGeneration()) setSrc(url);
       }).catch(() => {});
     };
     let observer;
+    let timer;
     const cover = thumbRef.current?.parentElement;
     if (deferRequest && cover && typeof IntersectionObserver === 'function') {
       observer = new IntersectionObserver((entries) => {
@@ -45,15 +46,18 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
         load();
       });
       observer.observe(cover);
+    } else if (fastScrolling && !cachedSrc) {
+      timer = setTimeout(load, 85);
     } else {
       load();
     }
     return () => {
       alive = false;
       observer?.disconnect();
+      if (timer) clearTimeout(timer);
       release?.();
     };
-  }, [mediaId, deferRequest, retryUrl, generation, coverRevision]);
+  }, [mediaId, deferRequest, retryUrl, maxEdge, priority, fastScrolling, generation, coverRevision]);
 
   if (!src) {
     return (
@@ -76,7 +80,7 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
           return;
         }
         retriedRef.current = true;
-        invalidateMediaThumbnail(mediaId, src);
+        invalidateMediaThumbnail(mediaId, src, maxEdge);
         setRetryUrl(src);
       }}
     />
