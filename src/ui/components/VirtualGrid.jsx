@@ -26,6 +26,7 @@ export default function VirtualGrid({
   hasMore = false,
   loadingMore = false,
   onLoadMore,
+  onIdlePrefetch,
   selection = null,
   scrollToIndex = null,
   onColumnsChange,
@@ -40,6 +41,9 @@ export default function VirtualGrid({
   const [fastScrolling, setFastScrolling] = useState(false);
   const fastScrollingRef = useRef(false);
   const fastScrollTimer = useRef(null);
+  const idlePrefetchTimer = useRef(null);
+  const prefetchCancel = useRef(null);
+  const scrollDirection = useRef(1);
   const lastScroll = useRef({ top: 0, time: 0 });
   const scrollFrame = useRef(null);
   const loadRequested = useRef(false);
@@ -54,6 +58,9 @@ export default function VirtualGrid({
       cancelAnimationFrame(scrollFrame.current);
       scrollFrame.current = null;
     }
+    if (idlePrefetchTimer.current !== null) clearTimeout(idlePrefetchTimer.current);
+    prefetchCancel.current?.();
+    prefetchCancel.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -264,6 +271,46 @@ export default function VirtualGrid({
     }
   }, [hasMore, loadingMore, onLoadMore]);
 
+  const cancelIdlePrefetch = useCallback(() => {
+    if (idlePrefetchTimer.current !== null) {
+      clearTimeout(idlePrefetchTimer.current);
+      idlePrefetchTimer.current = null;
+    }
+    prefetchCancel.current?.();
+    prefetchCancel.current = null;
+  }, []);
+
+  const scheduleIdlePrefetch = useCallback(() => {
+    cancelIdlePrefetch();
+    if (typeof onIdlePrefetch !== 'function') return;
+    idlePrefetchTimer.current = setTimeout(() => {
+      idlePrefetchTimer.current = null;
+      const el = ref.current;
+      if (!el || el.clientHeight === 0 || !items.length || fastScrollingRef.current || !columns || !rowHeight) return;
+      const visibleFirst = rowAtOffset(el.scrollTop);
+      const visibleLast = rowAtOffset(el.scrollTop + el.clientHeight);
+      const screenItems = Math.max(columns, Math.ceil(el.clientHeight / rowHeight) * columns);
+      const count = Math.min(120, screenItems * 2);
+      let slice;
+      if (scrollDirection.current >= 0) {
+        const start = Math.min(items.length, rowEnd(visibleLast));
+        slice = items.slice(start, start + count);
+      } else {
+        const end = Math.max(0, rowStart(visibleFirst));
+        slice = items.slice(Math.max(0, end - count), end);
+      }
+      if (!slice.length) return;
+      const maxEdge = getCurrentThumbnailMaxEdge(itemWidth, coverHeight);
+      const cancel = onIdlePrefetch(slice, maxEdge);
+      if (typeof cancel === 'function') prefetchCancel.current = cancel;
+    }, 250);
+  }, [cancelIdlePrefetch, onIdlePrefetch, items, columns, rowHeight, itemWidth, coverHeight]);
+
+  useEffect(() => {
+    scheduleIdlePrefetch();
+    return cancelIdlePrefetch;
+  }, [scheduleIdlePrefetch, cancelIdlePrefetch, items, preservePositionScope, onIdlePrefetch]);
+
   // 每次有数据进来或加载结束，允许下一次请求，避免一次滚动里重复触发
   useEffect(() => {
     loadRequested.current = false;
@@ -342,6 +389,8 @@ export default function VirtualGrid({
       }}
       onScroll={(event) => {
         const now = performance.now();
+        const signedDelta = event.currentTarget.scrollTop - lastScroll.current.top;
+        if (signedDelta) scrollDirection.current = signedDelta > 0 ? 1 : -1;
         const delta = Math.abs(event.currentTarget.scrollTop - lastScroll.current.top);
         const elapsed = now - lastScroll.current.time;
         lastScroll.current = { top: event.currentTarget.scrollTop, time: now };
@@ -360,6 +409,7 @@ export default function VirtualGrid({
         }
         rememberScroll(event.currentTarget);
         maybeLoadMore();
+        scheduleIdlePrefetch();
       }}
     >
       <div className="folder-scroll-inner" style={{ height: totalHeight, paddingLeft: PAD_X, paddingRight: PAD_X }}>

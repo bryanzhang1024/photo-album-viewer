@@ -4,7 +4,7 @@ import { loadMediaThumbnail, invalidateMediaThumbnail, peekMediaThumbnail, getCo
 import { retainThumbnailPath, subscribeThumbnailCacheInvalidation, getThumbnailCacheGeneration } from '../data/thumbnails';
 
 /** Cos 封面缩略图：先占位，拿到 URL 后替换；失效时自动重试一次。 */
-export default function CosThumb({ mediaId, className = '', deferRequest = false, maxEdge, priority = 0, fastScrolling = false }) {
+export default function CosThumb({ mediaId, className = '', deferRequest = false, maxEdge, priority = 0, fastScrolling = false, deferMs = 0 }) {
   const [retryUrl, setRetryUrl] = useState('');
   const [src, setSrc] = useState(() => (!retryUrl && mediaId ? peekMediaThumbnail(mediaId, maxEdge) : ''));
   const thumbRef = useRef(null);
@@ -39,17 +39,20 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
     let observer;
     let timer;
     const cover = thumbRef.current?.parentElement;
+    const delay = cachedSrc ? 0 : fastScrolling ? 85 : Math.max(deferMs, priority > 0 ? 60 : 0);
+    const schedule = () => {
+      if (delay) timer = setTimeout(load, delay);
+      else load();
+    };
     if (deferRequest && cover && typeof IntersectionObserver === 'function') {
       observer = new IntersectionObserver((entries) => {
         if (!alive || !entries.some((entry) => entry.isIntersecting)) return;
         observer.disconnect();
-        load();
+        schedule();
       });
       observer.observe(cover);
-    } else if (fastScrolling && !cachedSrc) {
-      timer = setTimeout(load, 85);
     } else {
-      load();
+      schedule();
     }
     return () => {
       alive = false;
@@ -57,7 +60,7 @@ export default function CosThumb({ mediaId, className = '', deferRequest = false
       if (timer) clearTimeout(timer);
       release?.();
     };
-  }, [mediaId, deferRequest, retryUrl, maxEdge, priority, fastScrolling, generation, coverRevision]);
+  }, [mediaId, deferRequest, retryUrl, maxEdge, priority, fastScrolling, deferMs, generation, coverRevision]);
 
   if (!src) {
     return (

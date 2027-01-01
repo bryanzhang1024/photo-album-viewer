@@ -335,8 +335,8 @@ class ThumbnailService {
     this.NATIVE_CALL_TIMEOUT_MS = DEFAULT_NATIVE_CALL_TIMEOUT_MS;
     this.WEBP_OPTIONS = { ...DEFAULT_WEBP_OPTIONS };
     this.JPEG_OPTIONS = { ...DEFAULT_JPEG_OPTIONS };
-    this.MAX_CACHE_SIZE = 2 * 1024 * 1024 * 1024; // 2GB
-    this.CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7天
+    this.MAX_CACHE_SIZE = 4 * 1024 * 1024 * 1024; // 4GB
+    this.CACHE_TTL = 30 * 24 * 60 * 60 * 1000; // 30天
     this.metrics = {
       requestCount: 0,
       cacheHits: {

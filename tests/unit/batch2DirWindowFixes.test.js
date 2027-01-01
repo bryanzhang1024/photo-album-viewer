@@ -187,7 +187,7 @@ test('a mounted card replaces its old deep cover when directory refresh finds fe
   window.electronAPI = { invoke };
   const cover = () => <FolderCover item={toFolderItems(snapshot)[0]} rootPath={SOURCE.rootPath} />;
   const { rerender, container } = render(cover());
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.GET_THUMBNAIL, '/batch2/card/deep/old3.jpg', 0));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.GET_THUMBNAIL, '/batch2/card/deep/old3.jpg', 1));
 
   samples = ['card/deep/new.jpg'];
   snapshot.revision = 'refreshed';

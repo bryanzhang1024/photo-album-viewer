@@ -31,8 +31,8 @@ export default function FolderCover({ item, rootPath, coverMode = 'auto', width,
   if (collage && samples.length >= 3) {
     return (
       <div className="collage">
-        {samples.map((sample) => (
-          <Thumb key={sample} rootPath={rootPath} relativePath={sample} coverRevision={coverRevision ?? null} maxEdge={collageMaxEdge || thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} />
+        {samples.map((sample, index) => (
+          <Thumb key={sample} rootPath={rootPath} relativePath={sample} coverRevision={coverRevision ?? null} maxEdge={collageMaxEdge || thumbOptions?.maxEdge} priority={index === 0 ? thumbOptions?.priority : 1} deferMs={index === 0 ? 0 : 120} fastScrolling={thumbOptions?.fastScrolling} />
         ))}
       </div>
     );

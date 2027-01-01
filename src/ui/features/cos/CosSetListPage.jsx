@@ -29,6 +29,7 @@ import usePersonLikes from './usePersonLikes';
 import useCharacterPins from './useCharacterPins';
 import useCosListMemory from './useCosListMemory';
 import { PagePreferencesContext, ScrollMemoryContext } from '../../hooks/useScrollMemory';
+import { loadMediaThumbnail, peekMediaThumbnail } from '../../data/cos';
 
 const SORT_FIELDS = [
   { key: 'intakeAt', label: '入库时间' },
@@ -85,6 +86,16 @@ export default function CosSetListPage({
   }), [recentOnly, sort.field, sort.direction, viewKind, entity?.id, type, hideSelfies, searchQuery]);
   const scopeKey = cosListVariant(options);
   const listMemory = useCosListMemory(scopeKey);
+
+  const onIdlePrefetch = useCallback((slice, maxEdge) => {
+    let cancelled = false;
+    for (const card of slice) {
+      const mediaId = card.coverMediaId;
+      if (!mediaId || peekMediaThumbnail(mediaId, maxEdge)) continue;
+      loadMediaThumbnail(mediaId, () => !cancelled, undefined, maxEdge, 1).catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, []);
 
   const { items, total, loading, error, loadMore, reload, hasMore } = useCosPagedList(listSets, options, listMemory);
   const library = useCosLibrary({
@@ -256,6 +267,7 @@ export default function CosSetListPage({
             onColumnsChange={setColumns}
             onWheel={onDensityWheel}
             items={cards}
+            onIdlePrefetch={onIdlePrefetch}
             scrollToIndex={scrollRequest}
             textHeight={62}
             minItemWidth={minItemWidth}

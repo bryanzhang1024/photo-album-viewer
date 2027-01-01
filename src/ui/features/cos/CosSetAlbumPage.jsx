@@ -32,6 +32,7 @@ import { COS_ALBUM_SORT_FIELDS, minWidthForDensity, useCosDensity, useCosFit, us
 import CosHeaderControls from './CosHeaderControls';
 import { useDensityWheel } from '../../components/DensitySlider';
 import { cosAncestors, cosLocationLabel } from '../../data/hierarchy';
+import { loadThumbnailByPath, peekThumbnailByPath, retainThumbnailPath } from '../../data/thumbnails';
 import './cos.css';
 
 const PAGE_SIZE = 120;
@@ -78,6 +79,16 @@ export default function CosSetAlbumPage({
   const minItemWidth = minWidthForDensity(density, windowWidth);
   const onDensityWheel = useDensityWheel(density, setDensity);
   const [fit, setFit] = useCosFit(setId);
+  const onIdlePrefetch = useCallback((slice, maxEdge) => {
+    const releases = [];
+    for (const card of slice) {
+      const image = card.payload?.image;
+      if (!image?.path || peekThumbnailByPath(image.path, image.mtimeMs, { size: image.size, maxEdge })) continue;
+      releases.push(retainThumbnailPath(image.path));
+      loadThumbnailByPath(image.path, undefined, 1, image.mtimeMs, { size: image.size, maxEdge }).catch(() => {});
+    }
+    return () => releases.forEach(release => release());
+  }, []);
   const { isAlbumFavorited, isPhotoFavorited, toggleAlbum, togglePhoto, favoriteNotice } = useCosFavorites();
   const manualRefreshRef = useRef(null);
   const boundCopy = useRef(null);
@@ -670,6 +681,7 @@ export default function CosSetAlbumPage({
         {cards.length > 0 ? (
           <VirtualGrid
             items={cards}
+            onIdlePrefetch={onIdlePrefetch}
             onColumnsChange={setColumns}
             onWheel={onDensityWheel}
             scrollToIndex={scrollRequest}

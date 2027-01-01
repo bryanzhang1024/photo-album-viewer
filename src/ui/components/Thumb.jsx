@@ -31,7 +31,7 @@ function resolveInitialSrc({ rootPath, relativePath, absolutePath, modifiedAt, s
 /** 异步缩略图：先占位，拿到 URL 后替换；加载失败淘汰该结果并重试一次。 */
 export default function Thumb({
   rootPath, relativePath, absolutePath = '', mtimeMs, lastModified, size, coverRevision, className = '',
-  maxEdge, priority = 0, fastScrolling = false
+  maxEdge, priority = 0, fastScrolling = false, deferMs = 0
 }) {
   const modifiedAt = Number.isFinite(mtimeMs) ? mtimeMs
     : Number.isFinite(lastModified) ? lastModified
@@ -84,7 +84,7 @@ export default function Thumb({
       if (coverRevision !== undefined) loadImageVersion(path).then(load);
       else load();
     };
-    const delay = fastScrolling && !initial ? 85 : 0;
+    const delay = initial ? 0 : fastScrolling ? 85 : Math.max(deferMs, priority > 0 ? 60 : 0);
     const timer = delay ? setTimeout(request, delay) : (request(), null);
     return () => {
       if (timer) clearTimeout(timer);

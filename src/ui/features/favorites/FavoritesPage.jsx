@@ -59,7 +59,7 @@ function updateInspection(previous, snapshot, checkedRows, order, partial = fals
   return { snapshot, items };
 }
 
-function FavoriteCover({ samples, location, image = false }) {
+function FavoriteCover({ samples, location, image = false, thumbOptions }) {
   const taken = samples.slice(0, 4);
   return (
     <>
@@ -67,8 +67,8 @@ function FavoriteCover({ samples, location, image = false }) {
         <div className="fav-noCover">{image ? <ImageIcon /> : <FolderIcon />}</div>
       ) : (
         <div className={`collage${taken.length === 1 ? ' single' : ''}`}>
-          {taken.map((sample) => (
-            <div key={sample} className="fav-tile"><Thumb absolutePath={sample} /></div>
+          {taken.map((sample, index) => (
+            <div key={sample} className="fav-tile"><Thumb absolutePath={sample} priority={index === 0 ? thumbOptions?.priority : 1} deferMs={index === 0 ? 0 : 120} maxEdge={thumbOptions?.maxEdge} fastScrolling={thumbOptions?.fastScrolling} /></div>
           ))}
         </div>
       )}
@@ -402,7 +402,7 @@ export default function FavoritesPage({ onOpenFolder, viewMode = 'grid' }) {
         meta={photoTab ? item.albumName || '图片' : `${kind}${Number.isFinite(item.imageCount) ? ` · ${item.imageCount} 张` : ''}`}
         cover={photoTab && path && !unavailable ? <Thumb absolutePath={path} maxEdge={thumbOptions?.maxEdge} priority={thumbOptions?.priority} fastScrolling={thumbOptions?.fastScrolling} /> : (
           <FavoriteCover samples={photoTab ? [] : single ? samples.slice(0, 1) : samples}
-            location={location} image={photoTab} />
+            location={location} image={photoTab} thumbOptions={thumbOptions} />
         )}
         favorited onToggleFavorite={() => removeItems([item], photoTab)}
         onClick={event => choose(row, event)} onContextMenu={event => showMenu(event, row)}

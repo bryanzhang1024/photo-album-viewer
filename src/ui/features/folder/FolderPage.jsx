@@ -22,6 +22,7 @@ import ImageViewer from '../../components/ImageViewer';
 import Menu from '../../components/Menu';
 import { confirmAction } from '../../data/dialog';
 import { loadFolderCover } from '../../data/directory';
+import { loadThumbnail, peekThumbnail, retainThumbnailPath } from '../../data/thumbnails';
 import { albumImageAbsolutePath, favoriteFolderEntry } from '../../data/album';
 import {
   useFavoritesSnapshot,
@@ -433,6 +434,25 @@ export default function FolderPage({
     selectRow(viewed.key, rowKeys.indexOf(viewed.key));
   };
 
+  const onIdlePrefetch = useCallback((slice, maxEdge) => {
+    const releases = [];
+    for (const item of slice) {
+      const isImage = item.kind === 'image';
+      const relativePath = isImage ? item.relativePath : item.coverSamples?.[0];
+      if (!relativePath) continue;
+      const path = albumImageAbsolutePath(source.rootPath, relativePath);
+      const mtimeMs = isImage ? item.mtimeMs : undefined;
+      const options = {
+        ...(isImage && Number.isFinite(item.size) ? { size: item.size } : {}),
+        ...(Number.isFinite(maxEdge) ? { maxEdge } : {})
+      };
+      if (peekThumbnail(source.rootPath, relativePath, mtimeMs, options)) continue;
+      releases.push(retainThumbnailPath(path));
+      loadThumbnail(source.rootPath, relativePath, 1, mtimeMs, options).catch(() => {});
+    }
+    return () => releases.forEach(release => release());
+  }, [source.rootPath]);
+
   useEffect(() => {
     const canHandleBrowsingEvent = (event) => !viewerOpen && !menu && !ignoreSelectionKey(event);
     const onKey = (event) => {
@@ -663,6 +683,7 @@ export default function FolderPage({
         {ready && filtered.length > 0 && viewMode === 'grid' ? (
           <VirtualGrid
             items={filtered}
+            onIdlePrefetch={onIdlePrefetch}
             onColumnsChange={setColumns}
             scrollToIndex={scrollRequest?.scope === gridScope ? scrollRequest : null}
             preservePositionScope={gridScope}
